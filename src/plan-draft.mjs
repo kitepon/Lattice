@@ -343,7 +343,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
   const pairs = (keys) => keys.map((key) => { const [from, to] = key.split('->'); return { from: from.split('/')[1], to: to.split('/')[1] }; });
   return { chain, authoring, report: {
     summary: {
-      mode: plan === null ? (store === null ? 'create' : 'add') : 'revise',
+      mode: plan === null ? (store === null ? 'create' : 'add') : 'revise', plan_key: planKey,
       added_task_ids: [...tasks.keys()].filter((id) => !baseIds.has(id)),
       retired_task_ids: [...retired].sort(),
       edge_changes: {

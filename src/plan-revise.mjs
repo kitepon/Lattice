@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { planEditAdvice } from './plan-edit-advice.mjs';
 import path from 'node:path';
 
 import { canonicalizeTodoArtifact, exactRecord, isTodoIdentifier, todoSelfDigest } from './todo-contracts.mjs';
@@ -413,6 +414,8 @@ export async function applyPlanRevision({
   }
   const declarations = dryRun || touches.length === 0 ? null
     : await (await import('./todo-cli.mjs')).declareTouches({ repoRoot, planKey: revision.plan_key, touches });
+  const advice = unchanged ? null : await planEditAdvice({ repoRoot, before: member.plan,
+    after: revision.desired_plan, states: member.tasks });
   const result = {
     schema: unchanged ? 'lattice.plan_revise_unchanged.v1' : 'lattice.plan_revise_result.v1',
     project_id: revision.project_id, plan_key: revision.plan_key,
@@ -420,6 +423,7 @@ export async function applyPlanRevision({
     dry_run: dryRun, revision: unchanged ? null : revision, applied,
     continuity, rebound_task_ids: reboundTaskIds,
     ...(featureChainFindings === null ? {} : { feature_chain_findings: featureChainFindings }),
+    ...(advice === null ? {} : { advice }),
     ...(declarations === null ? {} : { declarations }),
     result_digest: '',
   };

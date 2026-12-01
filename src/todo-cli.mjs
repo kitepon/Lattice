@@ -1783,7 +1783,8 @@ async function dependencyRevision({
     schema: 'lattice.todo_dependency_revision_result.v1', project_id: store.project_id,
     plan_key: planKey, operation, from, to, reason, actor: desired.actor,
     plan_version: applied.plan_version, revision_digest: applied.revision.revision_digest,
-    rebound_task_ids: applied.rebound_task_ids, result_digest: '',
+    rebound_task_ids: applied.rebound_task_ids, ...(applied.advice === undefined ? {} : { advice: applied.advice }),
+    result_digest: '',
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');
   return result;
@@ -1848,7 +1849,8 @@ async function addTask({ repoRoot, env, planKey, flags }) {
     schema: 'lattice.todo_task_add_result.v2', project_id: store.project_id, plan_key: planKey,
     task_id: taskId, after, before, reason, actor: desired.actor, declaration,
     plan_version: applied.plan_version, revision_digest: applied.revision?.revision_digest ?? null,
-    rebound_task_ids: applied.rebound_task_ids, result_digest: '',
+    rebound_task_ids: applied.rebound_task_ids, ...(applied.advice === undefined ? {} : { advice: applied.advice }),
+    result_digest: '',
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');
   return result;
@@ -2725,10 +2727,22 @@ async function revise({ repoRoot, env, planKey, inputRef }) {
   if (revision.plan_key !== planKey) {
     throw new TodoStoreError('REVISION_INVALID', 'requested_plan_mismatch');
   }
-  return applyTodoRevision({
+  const member = (await readTodoStore({ repoRoot }).catch(() => null))?.members.find(({ plan }) => plan.plan_key === planKey);
+  return withEditAdvice({ repoRoot, member, desired: revision.desired_plan, receipt: await applyTodoRevision({
     repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }), revision,
     actor: resolveTodoActor(env), recordedAt: new Date().toISOString(),
-  });
+  }) });
+}
+
+/** The advisory of an ordinary plan edit (docs/architecture/dfd-finding-handoff.md) rides on the receipt; it never changes the write. */
+async function withEditAdvice({ repoRoot, member, desired, receipt }) {
+  if (member === undefined || desired === undefined) return receipt;
+  const { planEditAdvice } = await import('./plan-edit-advice.mjs');
+  const advice = await planEditAdvice({ repoRoot, before: member.plan, after: desired, states: member.tasks }).catch(() => null);
+  if (advice === null) return receipt;
+  const next = { ...receipt, advice };
+  if (typeof receipt.result_digest === 'string') next.result_digest = todoSelfDigest({ ...next, result_digest: '' }, 'result_digest');
+  return next;
 }
 
 async function reviseSet({ repoRoot, env, inputRef }) {
@@ -2760,8 +2774,10 @@ async function revisePhase({ repoRoot, env, planKey, inputRef }) {
     },
   });
   if (revision.plan_key !== planKey) throw new TodoStoreError('REVISION_INVALID', 'requested_plan_mismatch');
-  return applyPhaseTodoRevision({ repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
-    revision, actor: resolveTodoActor(env), recordedAt: new Date().toISOString() });
+  const member = (await readTodoStore({ repoRoot }).catch(() => null))?.members.find(({ plan }) => plan.plan_key === planKey);
+  return withEditAdvice({ repoRoot, member, desired: revision.desired_plan, receipt: await applyPhaseTodoRevision({
+    repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
+    revision, actor: resolveTodoActor(env), recordedAt: new Date().toISOString() }) });
 }
 
 async function splitTodo({ repoRoot, env, planKey, inputRef }) {
@@ -5918,11 +5934,19 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
         kind: 'done', dropped: (recorded) => doneDropped({ repoRoot, flags, recorded }),
         action: async () => {
           await splitDoneGate({ repoRoot, planKey: flags.plan, taskId: flags.task, deps: splitDeps(repoRoot, flags.plan) });
-          const result = await mutate({
+          // Read before the write so the advisory sees the plan as the completer saw it; it never changes the completion.
+          const before = (await readTodoStore({ repoRoot }).catch(() => null))?.members.find(({ plan }) => plan.plan_key === flags.plan);
+          const written = await mutate({
             repoRoot, env, planKey: flags.plan, taskId: flags.task, kind: 'done', payload: 'authored',
             message: await doneMessage({ repoRoot, flags }),
             testResultRef: flags['test-result'] ?? null,
           });
+          const evidence = flags.message === undefined && flags.evidence === undefined && flags['test-result'] === undefined ? null
+            : { message: flags.message !== undefined, evidence_file: flags.evidence ?? null, test_result: flags['test-result'] ?? null };
+          const advice = before === undefined ? null : await (await import('./plan-edit-advice.mjs')).completionAdvice({
+            repoRoot, member: before, taskId: flags.task, evidence }).catch(() => null);
+          const result = advice === null ? written : { ...written, advice,
+            ...(typeof written.result_digest === 'string' ? { result_digest: todoSelfDigest({ ...written, advice, result_digest: '' }, 'result_digest') } : {}) };
           return flags.evidence === undefined ? result : retiredEvidenceFlag(stderr, 'todo done', result);
         } });
     }
