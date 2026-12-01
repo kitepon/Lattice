@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.117.0 — 2026-12-01
+
+Build a plan from the goal side, or start at the downstream end of an existing branch and add the predecessors it needs. [PR #285](https://github.com/kitepon/Lattice/pull/285), [plan draft contract](docs/architecture/dfd-plan-draft.md).
+
+- `lattice plan backchain --template [--plan <key>]` shows the draft format. Pass the draft as `--input <file>` or `--draft <file>`, with optional `--dry-run` to inspect the changes before publishing. The same `--input` works for finished backchains and the seat's structured JSON input.
+- Draft findings flag unused outputs, matching declared results, and referenced or missing observations. An existing join keeps the branch it still uses. Findings are advisory. `plan show` includes the recorded goal when one is available.
+
 ## 0.116.0 — 2026-11-28
 
 大きな計画で工程を見る・始める・メモを読み書きする時間を、版の数に比例しないようにし、BugHub への故障報告を認証仲介の鍵で署名するようにした版（ルドミラ #281・#282、トーブ #283、計画 `lattice-pending-hidden-20261128`・`lattice-added-creator-20261128`・`lattice-bughub-es256-20261128`）。ホストへの変更：計画を作った時からある工程にも `added` に計画の作成者が入る（`null` は記録が読めない時だけ）。版を上げた後の最初の `todo show` と表示の読み出しは、大きな計画で一度だけ時間がかかる（bellteam-dev-added の写しで約26秒、その後は約1秒）。故障報告を送る端末は `runtime-errors reporting enable --key-id … -- <signer argv>` で署名者を設定するまで送らない（`signer_missing`）。
