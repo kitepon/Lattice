@@ -817,7 +817,7 @@ export function validatePlanCreateInput(input) {
 }
 
 /** a17: repo root名をtodo identifierへ寄せる。小文字化し、使えない文字は'-'へ、前後の記号は落とす。 */
-function identifierFromRepoRoot(repoRoot, fallback) {
+export function identifierFromRepoRoot(repoRoot, fallback) {
   const name = path.basename(repoRoot).toLowerCase().replace(/[^0-9a-z._-]+/gu, '-')
     .replace(/^[^0-9a-z]+|[^0-9a-z]+$/gu, '').slice(0, 128);
   return isTodoIdentifier(name) ? name : fallback;
@@ -1070,6 +1070,8 @@ export async function runPlanShow({ cwd, planKey, stdout }) {
       max_frontier_width: dispatchShape.max_frontier_width,
       serialization_ratio: dispatchShape.serialization_ratio,
     },
+    // The goal bound by `plan backchain` (null when the plan has none or its binding is unreadable), so the next author starts from it.
+    goal: (await (await import('./plan-backchain.mjs')).readPlanBackchainBinding({ repoRoot, plan }).catch(() => null))?.chain.goal ?? null,
     result_digest: '',
   };
   result.result_digest = resultDigest(result);

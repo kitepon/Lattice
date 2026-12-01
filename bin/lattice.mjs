@@ -195,7 +195,12 @@ if (help !== null) {
   }
 } else if (args[0] === 'plan' && args[1] === 'backchain') {
   const { matchFlagCommand } = await import('../src/todo-authoring-input.mjs');
-  const spec = {
+  // One entry, three inputs: a finished chain (--input), a goal-side draft (--draft), or the draft skeleton (--template).
+  const spec = args.includes('--template') ? {
+    known: ['template', 'plan', 'json'], required: [], booleans: ['template', 'json'],
+  } : args.includes('--draft') ? {
+    known: ['draft', 'dry-run', 'json'], required: ['draft'], booleans: ['dry-run', 'json'],
+  } : {
     known: ['input', 'dry-run', 'json'], required: ['input'],
     booleans: ['dry-run', 'json'],
   };
@@ -207,10 +212,13 @@ if (help !== null) {
     const { runPlanBackchain } = await import('../src/plan-backchain.mjs');
     const { projectCliFailure } = await import('../src/project-cli.mjs');
     try {
-      process.exitCode = await runPlanBackchain({
-        cwd: process.cwd(), inputRef: flags.input, dryRun: flags['dry-run'] === true,
-        stdout: process.stdout, env: process.env,
-      });
+      process.exitCode = flags.template === true
+        ? await (await import('../src/plan-backchain.mjs')).runPlanBackchainTemplate({
+          cwd: process.cwd(), planKey: flags.plan ?? null, stdout: process.stdout })
+        : await runPlanBackchain({
+          cwd: process.cwd(), inputRef: flags.input ?? null, draftRef: flags.draft ?? null,
+          dryRun: flags['dry-run'] === true, stdout: process.stdout, env: process.env,
+        });
     } catch (error) {
       process.exitCode = projectCliFailure(process.stderr, error, { command: 'backchain', flags });
     }
@@ -325,11 +333,12 @@ function withImpliedJson(argv) {
   if (argv.includes('--json') || argv.includes('--help') || argv.includes('-h')) return argv;
   const [command, sub] = argv;
   const bare = !argv.some((word) => word.startsWith('-'));
-  const input = argv.indexOf('--input');
+  const input = Math.max(argv.indexOf('--input'), argv.indexOf('--draft'));
   const implied = (bare && argv.length === 1 && (command === 'status' || command === 'session-context'))
     || (bare && argv.length === 3 && command === 'plan' && sub === 'show')
     || (bare && command === 'sensor' && (sub === 'init' || sub === 'sync') && argv.length <= 3)
     || (command === 'sensor' && (sub === 'diff' || sub === 'resolve' || sub === 'touched'))
+    || (command === 'plan' && sub === 'backchain' && argv.includes('--template'))
     || (command === 'plan' && (sub === 'revise' || sub === 'backchain')
       && input > 1 && typeof argv[input + 1] === 'string' && !argv[input + 1].startsWith('-'));
   return implied ? [...argv, '--json'] : argv;

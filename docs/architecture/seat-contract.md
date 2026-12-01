@@ -30,7 +30,7 @@ predecessor add / connect condition add, add one task (`todo add`) and retire on
 Flags such as `--json` never change the outcome of a write command; a flag that
 does not apply is ignored or reported by name, never a refusal of the command.
 Reads and sensor commands that only ever print JSON (`status`, `session-context`,
-`plan show <key>`, `sensor init|sync|diff`, and `plan revise|backchain --input <file>`)
+`plan show <key>`, `sensor init|sync|diff`, and `plan revise|backchain --input <file>`; `plan backchain --draft <file>` and `--template [--plan <key>]` write the plan goal-side: see [plan draft](dfd-plan-draft.md))
 imply a missing `--json` (a20, a24); `plan scope-review` takes it optionally, and `plan create`
 and `todo independence mode` accept it as a no-op (a37).
 
