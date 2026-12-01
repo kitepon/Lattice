@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.118.0 — 2026-12-01
+
+Plan findings now tell the author which tasks to bring to the chart representative, why they were flagged, and what change to propose. [PR #287](https://github.com/kitepon/Lattice/pull/287) · [CLI contract](docs/architecture/dfd-finding-handoff.md)
+
+- Draft preview and publication name the affected tasks. Ordinary plan edits return advice when they cut off work from the plan's goals. The representative is the recorded chart creator, with a lookup prompt when the identity is unavailable.
+- `todo done` can point to a pending task with the same declared capability and acceptance as the completed task. The advisory includes evidence from the committed completion for comparing scope. Editing and completion remain available, and the author makes the handoff.
+
 ## 0.117.0 — 2026-12-01
 
 Build a plan from the goal side, or start at the downstream end of an existing branch and add the predecessors it needs. [PR #285](https://github.com/kitepon/Lattice/pull/285), [plan draft contract](docs/architecture/dfd-plan-draft.md).
