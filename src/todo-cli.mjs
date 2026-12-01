@@ -922,6 +922,17 @@ async function mutate({
   // 導出ビュー`phases`から読む。
   const resolvedAdvisory = advisory ?? (kind === 'done' ? terminalAuditDoneAdvisory(plan, phases)
     : kind === 'reopen' ? reopenAdvisory(plan, phases, event.task_id) : null);
+  // The completion advisory reads what this write committed (plan version + task states returned by the Store), so it adds
+  // no chart read and cannot describe another version. Evidence-free completion skips it; it never changes the completion.
+  const recordedMessage = kind === 'done' && payload === 'authored' && message !== DONE_WITHOUT_MESSAGE ? message : null;
+  const completionAdvice = recordedMessage === null && testResult === null ? null
+    : kind !== 'done' || payload !== 'authored' ? null
+      : await (await import('./plan-edit-advice.mjs')).completionAdvice({
+        repoRoot, plan, states: snapshot.tasks, taskId: event.task_id, planVersion: event.plan_version,
+        evidence: { event_digest: event.event_digest,
+          message: recordedMessage === null ? null : recordedMessage.slice(0, 400),
+          test_result: testResult === null ? null : String(testResult).slice(0, 400) },
+      }).catch(() => null);
   const includesNoteContext = kind === 'start';
   if (includesNoteContext && noteContext === null) {
     throw new TypeError('start mutation requires note context');
@@ -941,6 +952,7 @@ async function mutate({
     snapshot_digest: snapshot.snapshot_digest,
     status: task.status,
     advisory: resolvedAdvisory,
+    ...(completionAdvice === null ? {} : { advice: completionAdvice }),
     ...(includesNoteContext ? {
       design_memo: designMemoProjection(authoredTask),
       done_condition: authoredTask.done_condition ?? null,
@@ -5934,19 +5946,11 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
         kind: 'done', dropped: (recorded) => doneDropped({ repoRoot, flags, recorded }),
         action: async () => {
           await splitDoneGate({ repoRoot, planKey: flags.plan, taskId: flags.task, deps: splitDeps(repoRoot, flags.plan) });
-          // Read before the write so the advisory sees the plan as the completer saw it; it never changes the completion.
-          const before = (await readTodoStore({ repoRoot }).catch(() => null))?.members.find(({ plan }) => plan.plan_key === flags.plan);
-          const written = await mutate({
+          const result = await mutate({
             repoRoot, env, planKey: flags.plan, taskId: flags.task, kind: 'done', payload: 'authored',
             message: await doneMessage({ repoRoot, flags }),
             testResultRef: flags['test-result'] ?? null,
           });
-          const evidence = flags.message === undefined && flags.evidence === undefined && flags['test-result'] === undefined ? null
-            : { message: flags.message !== undefined, evidence_file: flags.evidence ?? null, test_result: flags['test-result'] ?? null };
-          const advice = before === undefined ? null : await (await import('./plan-edit-advice.mjs')).completionAdvice({
-            repoRoot, member: before, taskId: flags.task, evidence }).catch(() => null);
-          const result = advice === null ? written : { ...written, advice,
-            ...(typeof written.result_digest === 'string' ? { result_digest: todoSelfDigest({ ...written, advice, result_digest: '' }, 'result_digest') } : {}) };
           return flags.evidence === undefined ? result : retiredEvidenceFlag(stderr, 'todo done', result);
         } });
     }

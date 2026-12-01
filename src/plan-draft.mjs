@@ -392,10 +392,14 @@ async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope, e
   const byCapability = new Map();
   for (const feature of chain.features.filter(inScope)) {
     const key = `${feature.capability.trim()}\u0000${feature.acceptance.trim()}`; // same capability with another acceptance/scope is a different result
-    byCapability.set(key, [...(byCapability.get(key) ?? []), feature.feature_id]);
+    byCapability.set(key, [...(byCapability.get(key) ?? []), feature]);
   }
-  for (const [capability, ids] of byCapability) {
-    if (ids.length > 1) found.push({ reason: 'duplicate_result', pointer: '/features', capability: capability.split('\u0000')[0], feature_ids: ids.sort() });
+  for (const [capability, group] of byCapability) {
+    if (group.length > 1) {
+      found.push({ reason: 'duplicate_result', pointer: '/features', capability: capability.split('\u0000')[0],
+        feature_ids: group.map((f) => f.feature_id).sort(),
+        task_ids: group.filter((f) => f.provider.kind === 'task').map((f) => f.provider.task_id).sort() });
+    }
   }
   const canonicalRoot = await realpath(repoRoot);
   for (const [index, entry] of (draft.observations ?? []).entries()) {

@@ -111,7 +111,8 @@ test('todo done returns the affected work and who to tell; the identical planned
   assert.equal(done.status, 0, done.err);
   const hits = done.out.advice.findings.filter(({ reason }) => reason === 'completed_result_matches_planned');
   assert.deepEqual(hits.map(({ task_id: id }) => id), ['same']); // 'real' has another acceptance: a different result
-  assert.equal(hits[0].evidence.message, true);
+  assert.equal(hits[0].evidence.message, 'simulator run recorded'); // the accepted record, not a flag
+  assert.equal(done.out.advice.plan_version, done.out.plan_version); // the committed completion version
   assert.equal(done.out.status, 'done'); // completion and its recorded state are untouched
   assert.equal(done.out.advice.handoff.recipient.created_by, 'bot-chart-rep');
   assert.match(done.out.advice.handoff.ask, /same/u);
@@ -121,4 +122,29 @@ test('todo done returns the affected work and who to tell; the identical planned
   const bare = run(['todo', 'done', '--plan', 'twin', '--task', 'real']); // no evidence given: no equivalence claim
   assert.equal(bare.status, 0, bare.err);
   assert.equal(bare.out.advice?.findings.some(({ reason }) => reason === 'completed_result_matches_planned') ?? false, false);
+});
+
+test('a duplicate handoff names the real provider tasks, never a result id as a task; observation-only duplicates have no task to change', async (context) => {
+  const { run, root } = await repo(context, 'bot-chart-rep');
+  const res = { capability: 'same capability', acceptance: 'same acceptance' };
+  const task = (id) => ({ task_id: id, title: id, design_memo: id + 'を作る。' });
+  await writeFile(path.join(root, 'd.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dup',
+    goal: { purpose: 'p', outcome: 'o', acceptance: 'a' }, final: { task: task('goal'), result: { capability: 'goal', acceptance: 'goal ok' } },
+    steps: [{ before: 'goal', task: task('stable'), result: { ...res, feature_id: 'current-capability' } },
+      { before: 'goal', task: task('fallback'), result: { ...res, feature_id: 'second-capability' } }] }));
+  const dry = run(['plan', 'backchain', '--draft', 'd.json', '--dry-run']);
+  assert.equal(dry.status, 0, dry.err);
+  const dup = dry.out.draft_findings.find(({ reason }) => reason === 'duplicate_result');
+  assert.deepEqual([dup.feature_ids, dup.task_ids], [['current-capability', 'second-capability'], ['fallback', 'stable']]); // original finding kept
+  assert.deepEqual(dry.out.finding_handoff.items.map(({ task_id: id }) => id).sort(), ['fallback', 'stable']);
+  assert.ok(dry.out.finding_handoff.items.every(({ why }) => why.includes('current-capability') && /stable|fallback/u.test(why)));
+  assert.equal(run(['plan', 'backchain', '--draft', 'd.json']).out.finding_handoff.items.length, 2);
+  await writeFile(path.join(root, 'o.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'obs',
+    goal: { purpose: 'p', outcome: 'o', acceptance: 'a' }, final: { task: task('goal'), result: { capability: 'goal', acceptance: 'goal ok' } },
+    steps: [{ before: 'goal', existing: { evidence_ref: 'x.md' }, result: { ...res, feature_id: 'seen' } },
+      { before: 'goal', unknown: { reason: 'r', question: 'q' }, result: { ...res, feature_id: 'open' } }] }));
+  const only = run(['plan', 'backchain', '--draft', 'o.json', '--dry-run']);
+  assert.equal(only.status, 0, only.err);
+  assert.equal(only.out.draft_findings.some(({ reason }) => reason === 'duplicate_result'), true);
+  assert.equal(only.out.finding_handoff, null);
 });

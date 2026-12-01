@@ -60,7 +60,6 @@ const WHY = {
   unused_output: (f) => f.cause === 'cut_off_by_edit'
     ? 'this edit left nothing waiting for its result, so no goal of the plan needs it any more'
     : 'no goal result of the plan reaches its result',
-  duplicate_result: (f) => `results ${(f.feature_ids ?? []).join(', ')} declare the identical capability and acceptance`,
   planned_provider_has_observation: (f) => `its result was matched to the observation ${f.evidence_ref}`,
   completed_result_matches_planned: (f) => `${f.completed_task} already completed a result with the identical capability and acceptance and recorded completion evidence (an evidence file or message alone does not prove equivalence)`,
 };
@@ -78,15 +77,21 @@ const PROPOSE = (planKey) => ({
  */
 export async function findingHandoff({ repoRoot, planKey, findings }) {
   const eligible = findings.filter(({ reason }) => HANDOFF_REASONS.has(reason));
-  if (eligible.length === 0) return null;
+  const items = eligible.flatMap((finding) => {
+    if (finding.reason === 'duplicate_result') {
+      // One item per provider task; results provided by an observation or an open question have no task to change.
+      const others = (tid) => finding.task_ids.filter((id) => id !== tid);
+      return (finding.task_ids ?? []).map((tid) => ({ task_id: tid, finding: finding.reason,
+        why: `${tid} provides the result "${finding.capability}" (${finding.feature_ids.join(', ')}), declared with the identical capability and acceptance${others(tid).length > 0 ? ` as ${others(tid).join(', ')}` : ' by another result'}`,
+        proposed_change: PROPOSE(planKey).duplicate_result() }));
+    }
+    return [{ task_id: finding.task_id ?? null, finding: finding.reason,
+      why: WHY[finding.reason](finding), proposed_change: PROPOSE(planKey)[finding.reason](finding),
+      ...(finding.task_state === undefined ? {} : { task_state: finding.task_state }) }];
+  });
+  if (items.length === 0) return null;
   const meta = await readTodoChartMeta({ repoRoot }).catch(() => null);
   const createdBy = typeof meta?.created_by === 'string' && meta.created_by !== '' ? meta.created_by : null;
-  const propose = PROPOSE(planKey);
-  const items = eligible.map((finding) => ({
-    task_id: finding.task_id ?? null, finding: finding.reason,
-    why: WHY[finding.reason](finding), proposed_change: propose[finding.reason](finding),
-    ...(finding.task_state === undefined ? {} : { task_state: finding.task_state }),
-  }));
   return {
     schema: HANDOFF_SCHEMA, request: 'advisory', delivery: 'none',
     recipient: {
@@ -106,10 +111,11 @@ export async function findingHandoff({ repoRoot, planKey, findings }) {
  * With recorded evidence and a feature chain, a live task that
  * provides a feature with the identical capability and acceptance as one the completed task provides. Scope differences keep
  * results distinct; missing evidence never creates a candidate. Null when nothing is affected. The completion itself is untouched.
+ * `plan` and `states` are the committed completion version (what the Store returned from the write), so no chart read is added
+ * and a concurrent edit cannot make the advisory describe another version.
  */
-export async function completionAdvice({ repoRoot, member, taskId, evidence }) {
-  const plan = member.plan;
-  const state = new Map(member.tasks.map((task) => [task.task_id, task.status]));
+export async function completionAdvice({ repoRoot, plan, states, taskId, planVersion, evidence }) {
+  const state = new Map(states.map((task) => [task.task_id, task.status]));
   const live = (id) => id !== taskId && !['done', 'retired'].includes(state.get(id));
   const findings = [];
   const binding = evidence === null ? null
@@ -133,6 +139,6 @@ export async function completionAdvice({ repoRoot, member, taskId, evidence }) {
     }
   }
   if (findings.length === 0) return null;
-  return { schema: ADVICE_SCHEMA, advisory: true, trigger: 'done', plan_key: plan.plan_key, completed_task: taskId, findings,
+  return { schema: ADVICE_SCHEMA, advisory: true, trigger: 'done', plan_key: plan.plan_key, plan_version: planVersion, completed_task: taskId, findings,
     handoff: await findingHandoff({ repoRoot, planKey: plan.plan_key, findings }) };
 }
