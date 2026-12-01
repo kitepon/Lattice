@@ -22,7 +22,7 @@ async function repo(context) {
 
 function run(root, args) {
   const out = spawnSync(process.execPath, [BIN, ...args], {
-    cwd: root, encoding: 'utf8', env: {
+    cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: {
       ...process.env, LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0', NO_COLOR: '1',
     },
   });
@@ -128,7 +128,7 @@ test('findings are advisory: unused output, missing observation, matched observa
   await draft(root, 'd.json', { plan_key: 'ship', goal: GOAL, final: { task: task('goal'), result: result('goal') },
     steps: [
       { before: 'goal', task: task('lab'), result: result('lab') },
-      { before: 'goal', task: task('release'), result: { ...result('release'), capability: 'labの結果' } },
+      { before: 'goal', task: task('release'), result: { ...result('release'), capability: 'labの結果', acceptance: 'labを確認できる' } },
     ],
     observations: [{ feature_id: 'lab', evidence_ref: 'observed.md' }, { feature_id: 'release', evidence_ref: 'nowhere.md' }] });
   const dry = run(root, ['plan', 'backchain', '--draft', 'd.json', '--dry-run']);
@@ -176,4 +176,79 @@ test('a plan that carries function-split metadata (v9) is revised by a draft and
   assert.equal(after.plan_schema, 'lattice.todo_plan.v9');
   assert.deepEqual(after.tasks.map(({ task_id: id }) => id).sort(), [...before.tasks.map(({ task_id: id }) => id), 'V'].sort());
   assert.equal(after.tasks.find(({ task_id: id }) => id === 'U').state, 'in-progress');
+});
+
+async function legacy(root, key, tasks, edges) {
+  await writeFile(path.join(root, key + '.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v4',
+    project_id: 'x', plan_key: key, plan_version: 'v1', actor: ACTOR, recorded_at: new Date().toISOString(),
+    tasks: tasks.map((id) => ({ ...task(id), lane: 'main', narrative_ref: null, narrative_anchor: null,
+      compile_binding: null, parent_task_id: null, phase_id: 'p' })),
+    phases: [{ phase_id: 'p', title: 'p', gate_policy: 'heavy', predecessor_phase_ids: [], required_evidence_slots: ['proof'] }],
+    hard_dependencies: edges.map(([from, to]) => ({ from: { task_id: from }, to: { task_id: to } })),
+    joins: [], phase_accept_dependencies: [] }));
+  const made = run(root, ['plan', 'create', '--input', key + '.json']);
+  assert.equal(made.status, 0, JSON.stringify(made.err));
+}
+
+test('same capability with different acceptance is two results, not a duplicate', async (context) => {
+  const root = await repo(context);
+  await draft(root, 'd.json', { plan_key: 'ship', goal: GOAL, final: { task: task('goal'), result: result('goal') },
+    steps: [
+      { before: 'goal', task: task('fixture'), result: { capability: '同じ文', acceptance: 'simulator で確認できる' } },
+      { before: 'goal', task: task('native'), result: { capability: '同じ文', acceptance: '実機の provider で確認できる' } },
+    ] });
+  const dry = run(root, ['plan', 'backchain', '--draft', 'd.json', '--dry-run']);
+  assert.equal(dry.status, 0, JSON.stringify(dry.err));
+  assert.deepEqual(dry.out.draft_findings, []);
+});
+
+test('unreadable evidence is a finding: the result stays unresolved and the plan is published', async (context) => {
+  const root = await repo(context);
+  await draft(root, 'd.json', { plan_key: 'ship', goal: GOAL, final: { task: task('goal'), result: result('goal') },
+    steps: [
+      { before: 'goal', existing: { evidence_ref: 'missing.md' }, result: { ...result('seen'), feature_id: 'seen' } },
+      { before: 'goal', existing: { evidence_ref: 'observed.md' }, result: { ...result('ok'), feature_id: 'ok' } },
+    ],
+    observations: [{ feature_id: 'ok', evidence_ref: 'observed.md' }, { feature_id: 'nothing', evidence_ref: 'observed.md' }] });
+  const dry = run(root, ['plan', 'backchain', '--draft', 'd.json', '--dry-run']);
+  assert.equal(dry.status, 0, JSON.stringify(dry.err));
+  assert.deepEqual(dry.out.unknown_feature_ids, ['seen']);
+  assert.deepEqual(dry.out.draft_findings.map(({ reason }) => reason).sort(),
+    ['observation_noted', 'observation_unresolved', 'observation_unresolved']);
+  assert.equal(run(root, ['plan', 'backchain', '--draft', 'd.json']).status, 0);
+});
+
+test('cutting a branch off the goal names that branch as unused and keeps other purposes', async (context) => {
+  const root = await repo(context);
+  await legacy(root, 'lab', ['lab-account', 'lab-test', 'old-release', 'goal', 'native-run'],
+    [['lab-account', 'lab-test'], ['lab-test', 'old-release'], ['old-release', 'goal']]);
+  await draft(root, 'd.json', { plan_key: 'lab', steps: [{ before: 'goal', existing: { evidence_ref: 'observed.md' },
+    result: { ...result('deployed'), feature_id: 'deployed' }, unlink: [{ from: 'old-release', to: 'goal' }] }] });
+  const dry = run(root, ['plan', 'backchain', '--draft', 'd.json', '--dry-run']);
+  assert.equal(dry.status, 0, JSON.stringify(dry.err));
+  const unused = dry.out.draft_findings.filter(({ reason }) => reason === 'unused_output').map(({ task_id: id }) => id).sort();
+  assert.deepEqual(unused, ['lab-account', 'lab-test', 'old-release']);
+  assert.equal(dry.out.draft.unassessed_task_count, 1); // native-run is another purpose: untouched, unjudged
+  assert.equal(run(root, ['plan', 'backchain', '--draft', 'd.json']).status, 0);
+  assert.equal(run(root, ['plan', 'show', 'lab']).out.tasks.length, 5);
+});
+
+test('a large ordinary plan takes one local insertion', async (context) => {
+  const root = await repo(context);
+  const ids = Array.from({ length: 2050 }, (_, i) => `t${i}`);
+  await legacy(root, 'big', ids, ids.slice(1).filter((_, i) => (i + 1) % 10 !== 0).map((id, k) => [ids[ids.indexOf(id) - 1], id]));
+  await draft(root, 'd.json', { plan_key: 'big', steps: [{ before: 't5', task: task('inserted'), result: result('inserted') }] });
+  const dry = run(root, ['plan', 'backchain', '--draft', 'd.json', '--dry-run']);
+  assert.equal(dry.status, 0, JSON.stringify(dry.err));
+  const made = run(root, ['plan', 'backchain', '--draft', 'd.json']);
+  assert.equal(made.status, 0, JSON.stringify(made.err));
+  assert.equal(run(root, ['plan', 'show', 'big']).out.tasks.length, 2051);
+});
+
+test('the structured-input route (--input) takes a draft too', async (context) => {
+  const root = await repo(context);
+  await draft(root, 'd.json', { plan_key: 'ship', goal: GOAL, final: { task: task('goal'), result: result('goal') } });
+  const made = run(root, ['plan', 'backchain', '--input', 'd.json']);
+  assert.equal(made.status, 0, JSON.stringify(made.err));
+  assert.equal(made.out.draft.mode, 'create');
 });

@@ -18,7 +18,6 @@ import {
 
 export const BACKCHAIN_SCHEMA = 'lattice.plan_backchain.v1';
 const CREATE_SCHEMA = 'lattice.plan_create_input.v4';
-const MAX_FEATURES = 2_048;
 const MAX_TEXT_BYTES = 16_384;
 const MAX_BINDING_BYTES = 8_388_608;
 const BINDING_SCHEMA = 'lattice.plan_backchain_binding.v1';
@@ -36,7 +35,7 @@ function text(value) {
 
 function identifiers(value, { nonempty = false } = {}) {
   return Array.isArray(value) && (!nonempty || value.length > 0)
-    && value.length <= MAX_FEATURES && value.every(isTodoIdentifier)
+    && value.every(isTodoIdentifier)
     && new Set(value).size === value.length;
 }
 
@@ -128,8 +127,7 @@ export function validatePlanBackchain(chain, authoring) {
     || !identifiers(chain.goal.required_feature_ids, { nonempty: true })) {
     fail('goal_invalid', '/goal');
   }
-  if (!Array.isArray(chain.features) || chain.features.length === 0
-    || chain.features.length > MAX_FEATURES) fail('features_invalid', '/features');
+  if (!Array.isArray(chain.features) || chain.features.length === 0) fail('features_invalid', '/features'); // no count cap (ADR 0201); bytes bound it
   const features = new Map();
   for (const [index, feature] of chain.features.entries()) {
     if (!exactRecord(feature, [
@@ -648,8 +646,14 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
   let authoring;
   let store;
   let draftReport = null;
+  // The seat's structured-input route passes JSON through --input: a draft is recognized by its schema.
+  let given = draftRef !== null ? await readAuthoringJsonFile(repoRoot, draftRef, { invalidCode: 'PLAN_BACKCHAIN_INVALID' }) : null;
+  if (given === null) {
+    given = await readAuthoringJsonFile(repoRoot, inputRef, { invalidCode: 'PLAN_BACKCHAIN_INVALID' });
+    if (given?.schema === 'lattice.plan_draft.v1') draftRef = inputRef; else draftRef = null;
+  }
   if (draftRef !== null) {
-    const draft = await readAuthoringJsonFile(repoRoot, draftRef, { invalidCode: 'PLAN_BACKCHAIN_INVALID' });
+    const draft = given;
     store = await loadStore();
     const { compilePlanDraft } = await import('./plan-draft.mjs');
     ({ chain, authoring, report: draftReport } = await compilePlanDraft({
@@ -657,7 +661,7 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
       member: store?.members.find(({ plan }) => plan.plan_key === draft?.plan_key) ?? null,
     }));
   } else {
-    chain = await readAuthoringJsonFile(repoRoot, inputRef, { invalidCode: 'PLAN_BACKCHAIN_INVALID' });
+    chain = given;
     failOnShape(chain);
     authoring = completeCreateInput(await readAuthoringJsonFile(repoRoot, chain.authoring_ref, {
       invalidCode: 'PLAN_BACKCHAIN_INVALID',

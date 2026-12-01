@@ -96,6 +96,8 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
   const ctasks = new Map((oldChain?.tasks ?? []).map((t) => [t.task_id, {
     task_id: t.task_id, requires_feature_ids: [...t.requires_feature_ids],
     provides_feature_ids: [...t.provides_feature_ids] }]));
+  const placeFindings = [];
+  const canonicalRoot = await realpath(repoRoot);
   const doneField = plan !== null && DONE_PLANS.includes(plan.schema);
   const defaultPhase = draft.phases?.[0]?.phase_id ?? 'main';
 
@@ -146,7 +148,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
     const edge = { from: ref(from), to: ref(to) };
     if (!edges.some((e) => edgeKey(e) === edgeKey(edge))) edges.push(edge);
   };
-  const place = (step, pointer, phase) => {
+  const place = async (step, pointer, phase) => {
     const result0 = result(step.result, `${pointer}/result`, step.task === undefined);
     const provided = [step.task, step.existing, step.unknown].filter((x) => x !== undefined).length;
     if (provided !== 1) fail('draft_provider_invalid', pointer, { expected: 'exactly one of task, existing, unknown' });
@@ -168,8 +170,16 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
         ...(doneField ? { done_condition: task.done ?? null } : {}) });
     } else if (step.existing !== undefined) {
       only(step.existing, ['evidence_ref'], `${pointer}/existing`, ['evidence_ref']);
-      if (!isTodoRef(step.existing.evidence_ref)) fail('draft_provider_invalid', `${pointer}/existing/evidence_ref`);
-      provider = { kind: 'existing', evidence_ref: step.existing.evidence_ref };
+      const given = step.existing.evidence_ref;
+      // An observation that cannot be read is a finding, not a refusal: the result stays unresolved and the plan usable.
+      const cause = typeof given === 'string' && isTodoRef(given)
+        ? await existingReferenceProblem(canonicalRoot, given) : 'not_a_repo_file';
+      if (cause === null) provider = { kind: 'existing', evidence_ref: given };
+      else {
+        provider = { kind: 'unknown', reason: `observation ${typeof given === 'string' ? given : '(invalid)'} is not readable (${cause})`,
+          question: 'Which readable repo file records this result, or is it still unobserved?' };
+        placeFindings.push({ reason: 'observation_unresolved', pointer: `${pointer}/existing`, evidence_ref: given, cause });
+      }
     } else {
       only(step.unknown, ['reason', 'question'], `${pointer}/unknown`, ['reason', 'question']);
       if (!text(step.unknown.reason) || !text(step.unknown.question)) fail('draft_provider_invalid', `${pointer}/unknown`);
@@ -184,12 +194,15 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
     return { featureId, provider };
   };
 
-  let goalIds = oldChain?.goal.required_feature_ids ?? null;
+  // Goals of a plan with no chain are its own sinks as they stand before the draft: an edit that cuts a branch off a goal
+  // must not turn that branch into a new goal (it is reported as unused instead), and unrelated goals are not rewritten.
+  let goalIds = oldChain?.goal.required_feature_ids ?? (plan === null ? null
+    : [...features.keys()].filter((id) => ![...features.values()].some((f) => f.requires_feature_ids.includes(id))));
   if (plan === null) {
-    const { featureId } = place(draft.final, '/final', defaultPhase);
+    const { featureId } = await place(draft.final, '/final', defaultPhase);
     goalIds = [featureId];
   }
-  steps.forEach((step, index) => {
+  for (const [index, step] of steps.entries()) {
     const pointer = `/steps/${index}`;
     only(step, ['before', 'task', 'existing', 'unknown', 'result', 'for', 'after', 'unlink'], pointer, ['before', 'result']);
     const before = step.before;
@@ -203,7 +216,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
     touched.add(before);
     const consumer = ensure(before, `${pointer}/before`);
     const consumerFeature = soleFeature(consumer, step.for, `${pointer}/for`);
-    const { featureId, provider } = place(step, pointer, tasks.get(before).phase_id);
+    const { featureId, provider } = await place(step, pointer, tasks.get(before).phase_id);
     if (provider.kind === 'task') touched.add(provider.task_id);
     push(consumer.requires_feature_ids, featureId);
     push(features.get(consumerFeature).requires_feature_ids, featureId);
@@ -240,7 +253,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
         }
       }
     });
-  });
+  }
 
   const continuity = [];
   const retired = new Set();
@@ -271,10 +284,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
     continuity.push({ task_id: entry.task_id, policy: 'retire', reason: entry.reason });
   });
 
-  if (goalIds === null) { // legacy plan: the branch's own sinks are the goal-side results
-    const used = new Set([...features.values()].flatMap((f) => f.requires_feature_ids));
-    goalIds = [...features.keys()].filter((id) => !used.has(id));
-  }
+  goalIds = goalIds.filter((id) => features.has(id));
   const goal = {
     purpose: draft.goal?.purpose ?? oldChain?.goal.purpose ?? `${planKey}`,
     outcome: draft.goal?.outcome ?? oldChain?.goal.outcome ?? '(plan goal not recorded)',
@@ -317,7 +327,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
     phase_accept_dependencies: plan?.phase_accept_dependencies ?? [],
   }, { env, now });
 
-  const findings = await draftFindings({ repoRoot, draft, chain, member, baseIds,
+  const { findings, unreachedTaskIds } = await draftFindings({ repoRoot, draft, chain, member, baseIds, extra: placeFindings,
     scope: oldChain === null && plan !== null ? touched : null });
   const finalEdges = new Set(edges.map(edgeKey));
   const pairs = (keys) => keys.map((key) => { const [from, to] = key.split('->'); return { from: from.split('/')[1], to: to.split('/')[1] }; });
@@ -330,7 +340,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
         added: pairs([...finalEdges].filter((k) => !initialEdges.has(k))),
         removed: pairs([...initialEdges].filter((k) => !finalEdges.has(k))),
       },
-      unassessed_task_count: oldChain === null && plan !== null ? [...tasks.keys()].filter((id) => !touched.has(id) && baseIds.has(id)).length : 0,
+      unassessed_task_count: oldChain === null && plan !== null ? [...tasks.keys()].filter((id) => !touched.has(id) && baseIds.has(id) && !unreachedTaskIds.includes(id)).length : 0,
     },
     findings,
   } };
@@ -341,16 +351,26 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
  * an output nobody consumes, one capability string claimed by two providers, and a planned provider whose result
  * the author matched to an observation file. A matched file is a candidate for comparison, not equivalence.
  */
-async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope }) {
+async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope, extra }) {
   const found = [];
   const state = new Map((member?.tasks ?? []).map((task) => [task.task_id, task.status]));
   const features = new Map(chain.features.map((f) => [f.feature_id, f]));
-  const consumed = new Set([...chain.goal.required_feature_ids,
-    ...chain.features.flatMap((f) => f.requires_feature_ids), ...chain.tasks.flatMap((t) => t.requires_feature_ids)]);
+  // Reachable from a goal result through requirements. A task result outside it serves no goal: the branch an edit cut off
+  // (with everything only it needed) is the retirement candidate, found from the edit and not from the whole plan.
+  const reached = new Set();
+  const byTask = new Map(chain.tasks.map((t) => [t.task_id, t]));
+  const walk = (id) => {
+    if (reached.has(id) || !features.has(id)) return;
+    reached.add(id);
+    const feature = features.get(id);
+    feature.requires_feature_ids.forEach(walk);
+    if (feature.provider.kind === 'task') (byTask.get(feature.provider.task_id)?.requires_feature_ids ?? []).forEach(walk);
+  };
+  chain.goal.required_feature_ids.forEach(walk);
   const stateOf = (id) => (baseIds.has(id) ? state.get(id) ?? null : 'new');
   const inScope = (feature) => scope === null || (feature.provider.kind === 'task' && scope.has(feature.provider.task_id));
   for (const [index, feature] of chain.features.entries()) {
-    if (feature.provider.kind === 'task' && inScope(feature) && !consumed.has(feature.feature_id)) {
+    if (feature.provider.kind === 'task' && !reached.has(feature.feature_id)) {
       found.push({ reason: 'unused_output', pointer: `/features/${index}`, feature_id: feature.feature_id,
         task_id: feature.provider.task_id, task_state: stateOf(feature.provider.task_id),
         candidate: 'retirement' });
@@ -358,29 +378,35 @@ async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope })
   }
   const byCapability = new Map();
   for (const feature of chain.features.filter(inScope)) {
-    const key = feature.capability.trim();
+    const key = `${feature.capability.trim()}\u0000${feature.acceptance.trim()}`; // same capability with another acceptance/scope is a different result
     byCapability.set(key, [...(byCapability.get(key) ?? []), feature.feature_id]);
   }
   for (const [capability, ids] of byCapability) {
-    if (ids.length > 1) found.push({ reason: 'duplicate_result', pointer: '/features', capability, feature_ids: ids.sort() });
+    if (ids.length > 1) found.push({ reason: 'duplicate_result', pointer: '/features', capability: capability.split('\u0000')[0], feature_ids: ids.sort() });
   }
   const canonicalRoot = await realpath(repoRoot);
   for (const [index, entry] of (draft.observations ?? []).entries()) {
     const at = `/observations/${index}`;
     only(entry, ['feature_id', 'evidence_ref'], at, ['feature_id', 'evidence_ref']);
     const feature = features.get(entry.feature_id);
-    if (feature?.provider.kind !== 'task') {
-      fail('observation_feature_not_planned', at, { feature_id: entry.feature_id,
-        cause: 'name a result whose provider is a task of this draft or plan' });
+    const cause = typeof entry.evidence_ref === 'string' && isTodoRef(entry.evidence_ref)
+      ? await existingReferenceProblem(canonicalRoot, entry.evidence_ref) : 'not_a_repo_file';
+    if (feature === undefined) {
+      found.push({ reason: 'observation_unresolved', pointer: at, feature_id: entry.feature_id, evidence_ref: entry.evidence_ref,
+        cause: 'feature_unknown' });
+    } else if (cause !== null) {
+      found.push({ reason: 'observation_unresolved', pointer: at, feature_id: feature.feature_id, evidence_ref: entry.evidence_ref, cause });
+    } else if (feature.provider.kind === 'task') {
+      found.push({ reason: 'planned_provider_has_observation', pointer: at, feature_id: feature.feature_id,
+        task_id: feature.provider.task_id, task_state: stateOf(feature.provider.task_id), evidence_ref: entry.evidence_ref });
+    } else {
+      // A result that has no planned task (an existing observation or an open question): the file is noted, never a refusal.
+      found.push({ reason: 'observation_noted', pointer: at, feature_id: feature.feature_id, provider_kind: feature.provider.kind,
+        evidence_ref: entry.evidence_ref });
     }
-    const cause = isTodoRef(entry.evidence_ref) ? await existingReferenceProblem(canonicalRoot, entry.evidence_ref)
-      : 'not_a_repo_file';
-    found.push(cause === null
-      ? { reason: 'planned_provider_has_observation', pointer: at, feature_id: feature.feature_id,
-        task_id: feature.provider.task_id, task_state: stateOf(feature.provider.task_id), evidence_ref: entry.evidence_ref }
-      : { reason: 'observation_unresolved', pointer: at, feature_id: feature.feature_id, evidence_ref: entry.evidence_ref, cause });
   }
-  return sortFindings(found);
+  return { findings: sortFindings([...found, ...extra]),
+    unreachedTaskIds: chain.features.filter((f) => f.provider.kind === 'task' && !reached.has(f.feature_id)).map((f) => f.provider.task_id) };
 }
 
 /** The authoring entry: a skeleton to fill in, seeded from the active plan on revision. */
