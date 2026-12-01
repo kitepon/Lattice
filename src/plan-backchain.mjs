@@ -257,7 +257,7 @@ export function validatePlanBackchain(chain, authoring) {
 }
 
 /** 決定的な順序(pointer, reason, 正準JSON)で並べ、同一の指摘は1件にする。 */
-function sortFindings(list) {
+export function sortFindings(list) {
   const keyed = new Map(list.map((entry) => [canonicalizeTodoArtifact(entry), entry]));
   return [...keyed.entries()].sort(([left, a], [right, b]) =>
     a.pointer.localeCompare(b.pointer) || a.reason.localeCompare(b.reason)
@@ -386,31 +386,26 @@ function gitRoot(cwd) {
   } catch { fail('repository_unresolved', '/'); }
 }
 
+/** null when the repo-relative ref is a readable regular file inside the repo, else unsafe | missing | unreadable. */
+export async function existingReferenceProblem(canonicalRoot, ref) {
+  const absolute = path.resolve(canonicalRoot, ref);
+  if (!absolute.startsWith(`${canonicalRoot}${path.sep}`)) return 'unsafe';
+  let state;
+  try { state = await lstat(absolute); } catch { return 'missing'; }
+  let resolved;
+  try { resolved = await realpath(absolute); } catch { return 'unreadable'; }
+  return !state.isFile() || state.isSymbolicLink() || !resolved.startsWith(`${canonicalRoot}${path.sep}`)
+    ? 'unsafe' : null;
+}
+
 async function verifyExistingFeatureReferences(repoRoot, chain) {
   const canonicalRoot = await realpath(repoRoot);
   for (const feature of chain.features) {
     if (feature.provider.kind !== 'existing') continue;
-    const ref = feature.provider.evidence_ref;
-    const absolute = path.resolve(canonicalRoot, ref);
-    if (!absolute.startsWith(`${canonicalRoot}${path.sep}`)) {
-      fail('existing_feature_reference_unsafe', `/features/${feature.feature_id}/provider`, {
-        evidence_ref: ref,
-      });
-    }
-    let state;
-    try { state = await lstat(absolute); }
-    catch { fail('existing_feature_reference_missing', `/features/${feature.feature_id}/provider`, {
-      evidence_ref: ref,
-    }); }
-    let resolved;
-    try { resolved = await realpath(absolute); }
-    catch { fail('existing_feature_reference_unreadable', `/features/${feature.feature_id}/provider`, {
-      evidence_ref: ref,
-    }); }
-    if (!state.isFile() || state.isSymbolicLink()
-      || !resolved.startsWith(`${canonicalRoot}${path.sep}`)) {
-      fail('existing_feature_reference_unsafe', `/features/${feature.feature_id}/provider`, {
-        evidence_ref: ref,
+    const problem = await existingReferenceProblem(canonicalRoot, feature.provider.evidence_ref);
+    if (problem !== null) {
+      fail(`existing_feature_reference_${problem}`, `/features/${feature.feature_id}/provider`, {
+        evidence_ref: feature.provider.evidence_ref,
       });
     }
   }
@@ -457,7 +452,7 @@ function featureGraphDigest(chain) {
   return digestTodoArtifact({ goal: chain.goal, features: chain.features, tasks: chain.tasks });
 }
 
-function taskSignature(chain, taskId) {
+export function taskSignature(chain, taskId) {
   const task = chain?.tasks?.find(({ task_id: id }) => id === taskId);
   if (task === undefined) return null;
   const byId = new Map(chain.features.map((feature) => [feature.feature_id, feature]));
@@ -493,7 +488,8 @@ function compileTaskMigration(previousPlan, oldChain, desiredSeed, newChain) {
       return { from_task_id: id, to_task_id: 'removed', state_policy: 'removed' };
     }
     if (decision?.policy === 'retire') fail('continuity_live_task_mismatch', '/continuity', { task_id: id });
-    const sameContract = taskSignature(oldChain, id) === taskSignature(newChain, id);
+    // No earlier chain = no earlier contract to compare: absence is not a change (it would reset every task's history).
+    const sameContract = oldChain === null || taskSignature(oldChain, id) === taskSignature(newChain, id);
     const sameTask = oldTask.title === nextTask.title && oldTask.lane === nextTask.lane
       && oldTask.phase_id === nextTask.phase_id
       && oldTask.parent_task_id === nextTask.parent_task_id
@@ -506,7 +502,8 @@ function compileTaskMigration(previousPlan, oldChain, desiredSeed, newChain) {
       || (decision === undefined && sameContract && sameTask);
     return { from_task_id: id, to_task_id: id,
       state_policy: carry ? 'carry_reconciled_metadata' : 'reset_pending' };
-  }).sort((left, right) => left.from_task_id.localeCompare(right.from_task_id));
+  // Code-unit order, as validTaskMigration requires (localeCompare misorders mixed-case ids such as T and split-…).
+  }).sort((left, right) => (left.from_task_id < right.from_task_id ? -1 : left.from_task_id > right.from_task_id ? 1 : 0));
 }
 
 export function compilePhaseMigration(previousPlan, desiredSeed, taskMigration) {
@@ -535,7 +532,7 @@ export function compilePhaseMigration(previousPlan, desiredSeed, taskMigration) 
 }
 
 export async function compileBackchainRevision({ repoRoot, member, chain, authoring }) {
-  if (!['lattice.todo_plan.v7', DONE_CONDITION_PLAN_SCHEMA].includes(member.plan.schema)) {
+  if (!['lattice.todo_plan.v7', DONE_CONDITION_PLAN_SCHEMA, SPLIT_PLAN_SCHEMA].includes(member.plan.schema)) {
     fail('predecessor_plan_schema_unsupported', '/plan_key', {
       actual: member.plan.schema, next_action: 'author_a_new_backchain_plan',
     });
@@ -578,7 +575,7 @@ export async function compileBackchainRevision({ repoRoot, member, chain, author
 }
 
 async function activeIntentUnchanged({ repoRoot, member, chain, authoring }) {
-  if (!['lattice.todo_plan.v7', DONE_CONDITION_PLAN_SCHEMA].includes(member.plan.schema)) return false;
+  if (!['lattice.todo_plan.v7', DONE_CONDITION_PLAN_SCHEMA, SPLIT_PLAN_SCHEMA].includes(member.plan.schema)) return false;
   const binding = await readPlanBackchainBinding({ repoRoot, plan: member.plan });
   if (binding === null || featureGraphDigest(binding.chain) !== featureGraphDigest(chain)) return false;
   const amended = attachBackchainMemos(chain, authoring, { previousChain: binding.chain });
@@ -634,24 +631,48 @@ export async function rebindCarriedWork({ repoRoot, planKey, env,
   return rebound;
 }
 
-export async function runPlanBackchain({ cwd, inputRef, stdout, dryRun = false, env = process.env }) {
+const draftOutput = (report) => (report === null ? {} : { draft: report.summary, draft_findings: report.findings });
+
+export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, stdout, dryRun = false, env = process.env }) {
   const repoRoot = gitRoot(cwd);
-  const chain = await readAuthoringJsonFile(repoRoot, inputRef, { invalidCode: 'PLAN_BACKCHAIN_INVALID' });
-  failOnShape(chain);
-  const authoring = completeCreateInput(await readAuthoringJsonFile(repoRoot, chain.authoring_ref, {
-    invalidCode: 'PLAN_BACKCHAIN_INVALID',
-  }), { env, now: new Date() });
-  const { findings: featureChainFindings } = validatePlanBackchain(chain, authoring);
+  const loadStore = async () => {
+    try {
+      await lstat(path.join(repoRoot, '.lattice', 'todo', 'manifest.json'));
+      return await readTodoStore({ repoRoot });
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      return null;
+    }
+  };
+  let chain;
+  let authoring;
+  let store;
+  let draftReport = null;
+  if (draftRef !== null) {
+    const draft = await readAuthoringJsonFile(repoRoot, draftRef, { invalidCode: 'PLAN_BACKCHAIN_INVALID' });
+    store = await loadStore();
+    const { compilePlanDraft } = await import('./plan-draft.mjs');
+    ({ chain, authoring, report: draftReport } = await compilePlanDraft({
+      repoRoot, draft, draftRef, store, env,
+      member: store?.members.find(({ plan }) => plan.plan_key === draft?.plan_key) ?? null,
+    }));
+  } else {
+    chain = await readAuthoringJsonFile(repoRoot, inputRef, { invalidCode: 'PLAN_BACKCHAIN_INVALID' });
+    failOnShape(chain);
+    authoring = completeCreateInput(await readAuthoringJsonFile(repoRoot, chain.authoring_ref, {
+      invalidCode: 'PLAN_BACKCHAIN_INVALID',
+    }), { env, now: new Date() });
+    store = await loadStore();
+  }
+  const { findings: allFindings } = validatePlanBackchain(chain, authoring);
+  // A draft over a legacy plan declares only the branch it touches; tasks elsewhere are unassessed, not missing.
+  const featureChainFindings = draftReport === null ? allFindings
+    : allFindings.filter(({ reason }) => reason !== 'task_coverage_missing');
   await verifyExistingFeatureReferences(repoRoot, chain);
   let member = null;
-  let store = null;
-  try {
-    await lstat(path.join(repoRoot, '.lattice', 'todo', 'manifest.json'));
-    store = await readTodoStore({ repoRoot });
+  if (store !== null) {
     if (store.project_id !== chain.project_id) fail('project_id_mismatch', '/project_id');
     member = store.members.find(({ plan }) => plan.plan_key === chain.plan_key) ?? null;
-  } catch (error) {
-    if (error?.code !== 'ENOENT') throw error;
   }
   if (member === null && (chain.continuity?.length ?? 0) > 0) {
     fail('continuity_without_predecessor', '/continuity');
@@ -679,6 +700,7 @@ export async function runPlanBackchain({ cwd, inputRef, stdout, dryRun = false, 
         : store === null ? 'create' : 'add',
       task_migration: revision?.task_migration ?? null,
       feature_chain_findings: featureChainFindings,
+      ...draftOutput(draftReport),
       result_digest: '',
     };
     checked.result_digest = todoSelfDigest(checked, 'result_digest');
@@ -736,6 +758,7 @@ export async function runPlanBackchain({ cwd, inputRef, stdout, dryRun = false, 
     chain_digest: effectiveChain.chain_digest, authoring_result: created,
     rebound_task_ids: reboundTaskIds,
     feature_chain_findings: featureChainFindings,
+    ...draftOutput(draftReport),
     operation: unchanged ? 'unchanged' : revision !== null ? 'revise'
       : store === null ? 'create' : 'add',
     journal_head_digest: finalMember.journal.events.at(-1).event_digest,
@@ -743,6 +766,25 @@ export async function runPlanBackchain({ cwd, inputRef, stdout, dryRun = false, 
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');
   stdout.write(`${JSON.stringify(result)}\n`);
+  return 0;
+}
+
+/** `plan backchain --template [--plan K]`: the draft skeleton, seeded from the active plan when one is named. */
+export async function runPlanBackchainTemplate({ cwd, planKey = null, stdout }) {
+  const repoRoot = gitRoot(cwd);
+  let store = null;
+  try {
+    await lstat(path.join(repoRoot, '.lattice', 'todo', 'manifest.json'));
+    store = await readTodoStore({ repoRoot });
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  const member = planKey === null ? null : store?.members.find(({ plan }) => plan.plan_key === planKey) ?? null;
+  if (planKey !== null && member === null) {
+    fail('plan_not_active', '/plan', { plan_key: planKey, next_action: 'Run lattice todo status --json to list the active plan keys.' });
+  }
+  const { draftTemplate } = await import('./plan-draft.mjs');
+  stdout.write(`${JSON.stringify(await draftTemplate({ repoRoot, member, store }))}\n`);
   return 0;
 }
 

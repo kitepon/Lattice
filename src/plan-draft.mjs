@@ -1,0 +1,409 @@
+import { realpath } from 'node:fs/promises';
+
+import {
+  isTodoIdentifier, isTodoRef, todoSelfDigest,
+} from './todo-contracts.mjs';
+import { TodoStoreError } from './todo-store.mjs';
+import { completeCreateInput } from './todo-authoring-input.mjs';
+import {
+  BACKCHAIN_SCHEMA, existingReferenceProblem, readPlanBackchainBinding, sortFindings, taskSignature,
+} from './plan-backchain.mjs';
+
+// Goal-side authoring draft (docs/architecture/dfd-plan-draft.md). The AI writes steps downstream-first;
+// this module only normalizes them into the existing backchain chain + create-shaped authoring. It reads
+// the Store through the caller's member and writes nothing; publication stays in runPlanBackchain.
+export const DRAFT_SCHEMA = 'lattice.plan_draft.v1';
+const CREATE_SCHEMA = 'lattice.plan_create_input.v4';
+const KEYS = ['schema', 'project_id', 'plan_key', 'plan_version', 'base_plan_version', 'actor', 'recorded_at',
+  'goal', 'phases', 'final', 'steps', 'observations', 'retire', 'continuity', 'context'];
+const MAX_TEXT_BYTES = 16_384;
+const DONE_PLANS = ['lattice.todo_plan.v8', 'lattice.todo_plan.v9'];
+
+function fail(reason, pointer, detail = {}) {
+  throw new TodoStoreError('PLAN_BACKCHAIN_INVALID', reason, undefined, { pointer, ...detail });
+}
+const rec = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const text = (value) => typeof value === 'string' && value.trim().length > 0
+  && Buffer.byteLength(value, 'utf8') <= MAX_TEXT_BYTES;
+const push = (list, value) => { if (!list.includes(value)) list.push(value); };
+
+function only(value, allowed, pointer, required = []) {
+  if (!rec(value)) fail('draft_shape_invalid', pointer, { expected: { type: 'object' } });
+  const unexpected = Object.keys(value).filter((key) => !allowed.includes(key));
+  const missing = required.filter((key) => value[key] === undefined);
+  if (unexpected.length > 0 || missing.length > 0) {
+    fail('draft_keys_invalid', pointer, { unexpected_keys: unexpected, missing_keys: missing, allowed_keys: allowed });
+  }
+}
+
+function result(value, pointer, withId) {
+  only(value, ['capability', 'acceptance', 'feature_id'], pointer, ['capability', 'acceptance']);
+  if (!text(value.capability) || !text(value.acceptance)) fail('draft_result_invalid', pointer);
+  if (value.feature_id !== undefined && !isTodoIdentifier(value.feature_id)) fail('draft_result_invalid', `${pointer}/feature_id`);
+  if (withId && value.feature_id === undefined) {
+    fail('draft_result_feature_id_required', `${pointer}/feature_id`, { cause: 'step has no task to name the result' });
+  }
+  return value;
+}
+
+function newTask(task, pointer) {
+  only(task, ['task_id', 'title', 'lane', 'design_memo', 'phase_id', 'done'], pointer, ['task_id', 'title', 'design_memo']);
+  if (!isTodoIdentifier(task.task_id) || !text(task.title) || !text(task.design_memo)
+    || (task.done !== undefined && !text(task.done))) fail('draft_task_invalid', pointer);
+  return task;
+}
+
+/** Normalizes the draft into { chain, authoring, report }. member is the active plan member or null. */
+export async function compilePlanDraft({ repoRoot, draft, draftRef, member, store, env, now = new Date() }) {
+  only(draft, KEYS, '/', ['schema', 'plan_key']);
+  if (draft.schema !== DRAFT_SCHEMA) fail('schema_invalid', '/schema', { expected: DRAFT_SCHEMA, actual: draft.schema });
+  if (!isTodoIdentifier(draft.plan_key)) fail('identifier_invalid', '/plan_key');
+  const plan = member?.plan ?? null;
+  const planKey = draft.plan_key;
+  const projectId = draft.project_id ?? store?.project_id
+    ?? (await import('./project-cli.mjs')).identifierFromRepoRoot(repoRoot, 'project');
+  if (!isTodoIdentifier(projectId)) fail('identifier_invalid', '/project_id');
+  const steps = draft.steps ?? [];
+  if (!Array.isArray(steps)) fail('draft_shape_invalid', '/steps', { expected: { type: 'array' } });
+  if (plan !== null) {
+    if (draft.final !== undefined) {
+      fail('final_on_existing_plan', '/final', { next_action: 'Name the goal-side task in steps[].before instead.' });
+    }
+    if (draft.base_plan_version !== undefined && draft.base_plan_version !== plan.plan_version) {
+      fail('draft_base_stale', '/base_plan_version', {
+        current_plan_version: plan.plan_version,
+        next_action: 'Run lattice plan backchain --template --plan ' + planKey + ' --json, keep your steps, set base_plan_version to the current value, then rerun.',
+      });
+    }
+  } else {
+    only(draft.final, ['task', 'result'], '/final', ['task', 'result']);
+    if (!rec(draft.goal)) fail('goal_missing', '/goal', { expected: ['purpose', 'outcome', 'acceptance'] });
+  }
+  if (draft.goal !== undefined) {
+    only(draft.goal, ['purpose', 'outcome', 'acceptance'], '/goal', ['purpose', 'outcome', 'acceptance']);
+    if (!Object.values(draft.goal).every(text)) fail('goal_invalid', '/goal');
+  }
+
+  const ref = (id) => ({ project_id: projectId, plan_key: planKey, task_id: id });
+  const edgeKey = ({ from, to }) => `${from.plan_key}/${from.task_id}->${to.plan_key}/${to.task_id}`;
+  const tasks = new Map((plan?.tasks ?? []).map((task) => [task.task_id, { ...task }]));
+  const baseIds = new Set(tasks.keys());
+  const edges = [...(plan?.hard_dependencies ?? [])];
+  const initialEdges = new Set(edges.map(edgeKey));
+  const oldChain = plan === null ? null : (await readPlanBackchainBinding({ repoRoot, plan }))?.chain ?? null;
+  const features = new Map((oldChain?.features ?? []).map((f) =>
+    [f.feature_id, { ...f, requires_feature_ids: [...f.requires_feature_ids] }]));
+  const ctasks = new Map((oldChain?.tasks ?? []).map((t) => [t.task_id, {
+    task_id: t.task_id, requires_feature_ids: [...t.requires_feature_ids],
+    provides_feature_ids: [...t.provides_feature_ids] }]));
+  const doneField = plan !== null && DONE_PLANS.includes(plan.schema);
+  const defaultPhase = draft.phases?.[0]?.phase_id ?? 'main';
+
+  const introduced = new Map();
+  steps.forEach((step, index) => { if (rec(step?.task)) introduced.set(step.task.task_id, index); });
+
+  // A task in the plan that the feature chain does not describe yet is described by its own title, so a legacy
+  // plan can be edited from the task the author names (the draft declares only the branch it touches).
+  const ensure = (id, pointer) => {
+    if (!tasks.has(id)) fail('task_unknown', pointer, { task_id: id, available_task_ids: [...tasks.keys()].sort() });
+    if (!ctasks.has(id)) {
+      const task = tasks.get(id);
+      let featureId = id;
+      if (features.has(featureId)) featureId = `${id}-result`;
+      if (features.has(featureId)) fail('feature_id_taken', pointer, { feature_id: featureId });
+      features.set(featureId, { feature_id: featureId, capability: task.title,
+        acceptance: task.done_condition ?? task.title, requires_feature_ids: [],
+        provider: { kind: 'task', task_id: id } });
+      ctasks.set(id, { task_id: id, requires_feature_ids: [], provides_feature_ids: [featureId] });
+    }
+    return ctasks.get(id);
+  };
+  const soleFeature = (ctask, wanted, pointer) => {
+    if (wanted !== undefined) {
+      if (!ctask.provides_feature_ids.includes(wanted)) {
+        fail('feature_not_provided', pointer, { task_id: ctask.task_id, provides_feature_ids: ctask.provides_feature_ids });
+      }
+      return wanted;
+    }
+    if (ctask.provides_feature_ids.length !== 1) {
+      fail('feature_ambiguous', pointer, { task_id: ctask.task_id, provides_feature_ids: ctask.provides_feature_ids });
+    }
+    return ctask.provides_feature_ids[0];
+  };
+  // A plan with no chain is described whole (the Store revision needs every task covered): each task by its own
+  // title, wired by its existing edges. Only the branch the draft touches is assessed afterwards.
+  const touched = new Set();
+  if (plan !== null && oldChain === null) {
+    for (const id of tasks.keys()) ensure(id, '/');
+    for (const { from, to } of edges) {
+      if (from.plan_key !== planKey || to.plan_key !== planKey) continue;
+      const feature = ctasks.get(from.task_id).provides_feature_ids[0];
+      push(ctasks.get(to.task_id).requires_feature_ids, feature);
+      push(features.get(ctasks.get(to.task_id).provides_feature_ids[0]).requires_feature_ids, feature);
+    }
+  }
+  const addEdge = (from, to) => {
+    const edge = { from: ref(from), to: ref(to) };
+    if (!edges.some((e) => edgeKey(e) === edgeKey(edge))) edges.push(edge);
+  };
+  const place = (step, pointer, phase) => {
+    const result0 = result(step.result, `${pointer}/result`, step.task === undefined);
+    const provided = [step.task, step.existing, step.unknown].filter((x) => x !== undefined).length;
+    if (provided !== 1) fail('draft_provider_invalid', pointer, { expected: 'exactly one of task, existing, unknown' });
+    let provider;
+    let featureId = result0.feature_id;
+    if (step.task !== undefined) {
+      const task = newTask(step.task, `${pointer}/task`);
+      featureId ??= task.task_id;
+      if (tasks.has(task.task_id)) {
+        fail('step_task_exists', `${pointer}/task/task_id`, { task_id: task.task_id,
+          next_action: 'The plan already has this task: re-read it with lattice plan show and rebase the draft.' });
+      }
+      provider = { kind: 'task', task_id: task.task_id };
+      const phaseId = task.phase_id ?? phase;
+      const memo = doneField || task.done === undefined ? task.design_memo : `${task.design_memo}\n完了条件: ${task.done}`;
+      tasks.set(task.task_id, { task_id: task.task_id, title: task.title, lane: task.lane ?? 'main',
+        design_memo: memo, narrative_ref: null, narrative_anchor: null, compile_binding: null,
+        parent_task_id: null, phase_id: phaseId,
+        ...(doneField ? { done_condition: task.done ?? null } : {}) });
+    } else if (step.existing !== undefined) {
+      only(step.existing, ['evidence_ref'], `${pointer}/existing`, ['evidence_ref']);
+      if (!isTodoRef(step.existing.evidence_ref)) fail('draft_provider_invalid', `${pointer}/existing/evidence_ref`);
+      provider = { kind: 'existing', evidence_ref: step.existing.evidence_ref };
+    } else {
+      only(step.unknown, ['reason', 'question'], `${pointer}/unknown`, ['reason', 'question']);
+      if (!text(step.unknown.reason) || !text(step.unknown.question)) fail('draft_provider_invalid', `${pointer}/unknown`);
+      provider = { kind: 'unknown', reason: step.unknown.reason, question: step.unknown.question };
+    }
+    if (features.has(featureId)) fail('feature_id_taken', `${pointer}/result/feature_id`, { feature_id: featureId });
+    features.set(featureId, { feature_id: featureId, capability: result0.capability,
+      acceptance: result0.acceptance, requires_feature_ids: [], provider });
+    if (provider.kind === 'task') {
+      ctasks.set(provider.task_id, { task_id: provider.task_id, requires_feature_ids: [], provides_feature_ids: [featureId] });
+    }
+    return { featureId, provider };
+  };
+
+  let goalIds = oldChain?.goal.required_feature_ids ?? null;
+  if (plan === null) {
+    const { featureId } = place(draft.final, '/final', defaultPhase);
+    goalIds = [featureId];
+  }
+  steps.forEach((step, index) => {
+    const pointer = `/steps/${index}`;
+    only(step, ['before', 'task', 'existing', 'unknown', 'result', 'for', 'after', 'unlink'], pointer, ['before', 'result']);
+    const before = step.before;
+    if (!tasks.has(before)) {
+      if (introduced.has(before) && introduced.get(before) > index) {
+        fail('step_out_of_order', `${pointer}/before`, { task_id: before, introduced_at_step: introduced.get(before),
+          next_action: 'Write the step that adds this task first, or name a task already in the plan.' });
+      }
+      fail('before_unknown', `${pointer}/before`, { task_id: before, available_task_ids: [...tasks.keys()].sort() });
+    }
+    touched.add(before);
+    const consumer = ensure(before, `${pointer}/before`);
+    const consumerFeature = soleFeature(consumer, step.for, `${pointer}/for`);
+    const { featureId, provider } = place(step, pointer, tasks.get(before).phase_id);
+    if (provider.kind === 'task') touched.add(provider.task_id);
+    push(consumer.requires_feature_ids, featureId);
+    push(features.get(consumerFeature).requires_feature_ids, featureId);
+    if (provider.kind === 'task') addEdge(provider.task_id, before);
+    const after = step.after ?? [];
+    if (!Array.isArray(after) || (after.length > 0 && provider.kind !== 'task')) {
+      fail('draft_after_invalid', `${pointer}/after`, { expected: 'a list of task ids, only on a step that adds a task' });
+    }
+    after.forEach((upstream, i) => {
+      const at = `${pointer}/after/${i}`;
+      const id = typeof upstream === 'string' ? upstream : upstream?.task_id;
+      touched.add(id);
+      if (!tasks.has(id) || id === provider.task_id) fail('task_unknown', at, { task_id: id, available_task_ids: [...tasks.keys()].sort() });
+      const feature = soleFeature(ensure(id, at), typeof upstream === 'string' ? undefined : upstream.feature_id, at);
+      push(ctasks.get(provider.task_id).requires_feature_ids, feature);
+      push(features.get(featureId).requires_feature_ids, feature);
+      addEdge(id, provider.task_id);
+    });
+    (step.unlink ?? []).forEach((edge, i) => {
+      const at = `${pointer}/unlink/${i}`;
+      only(edge, ['from', 'to'], at, ['from', 'to']);
+      const index2 = edges.findIndex((e) => e.from.plan_key === planKey && e.to.plan_key === planKey
+        && e.from.task_id === edge.from && e.to.task_id === edge.to);
+      if (index2 < 0) fail('unlink_edge_missing', at, { from: edge.from, to: edge.to });
+      edges.splice(index2, 1);
+      touched.add(edge.from); touched.add(edge.to);
+      const gone = ctasks.get(edge.from)?.provides_feature_ids ?? [];
+      const to = ctasks.get(edge.to);
+      if (to !== undefined) {
+        to.requires_feature_ids = to.requires_feature_ids.filter((id) => !gone.includes(id));
+        for (const id of to.provides_feature_ids) {
+          const f = features.get(id);
+          f.requires_feature_ids = f.requires_feature_ids.filter((r) => !gone.includes(r));
+        }
+      }
+    });
+  });
+
+  const continuity = [];
+  const retired = new Set();
+  (draft.retire ?? []).forEach((entry, i) => {
+    const at = `/retire/${i}`;
+    only(entry, ['task_id', 'reason'], at, ['task_id', 'reason']);
+    if (!baseIds.has(entry.task_id) || retired.has(entry.task_id) || !text(entry.reason)) {
+      fail('retire_invalid', at, { task_id: entry.task_id, cause: 'must name a task of the active plan once, with a reason' });
+    }
+    const dependent = [...(plan.joins ?? []), ...(plan.phase_accept_dependencies ?? [])].some((e) =>
+      JSON.stringify(e).includes(`"task_id":"${entry.task_id}"`));
+    if (dependent) fail('retire_task_referenced', at, { task_id: entry.task_id, cause: 'a join or phase accept names it' });
+    retired.add(entry.task_id);
+    for (const e of edges) { if (e.from.task_id === entry.task_id) touched.add(e.to.task_id); }
+    tasks.delete(entry.task_id);
+    for (let k = edges.length - 1; k >= 0; k -= 1) {
+      if (edges[k].from.task_id === entry.task_id || edges[k].to.task_id === entry.task_id) {
+        if (edges[k].from.plan_key === planKey && edges[k].to.plan_key === planKey) edges.splice(k, 1);
+      }
+    }
+    for (const id of ctasks.get(entry.task_id)?.provides_feature_ids ?? []) {
+      if (goalIds?.includes(id)) fail('retire_goal_feature', at, { task_id: entry.task_id, feature_id: id });
+      features.delete(id);
+      for (const f of features.values()) f.requires_feature_ids = f.requires_feature_ids.filter((r) => r !== id);
+      for (const t of ctasks.values()) t.requires_feature_ids = t.requires_feature_ids.filter((r) => r !== id);
+    }
+    ctasks.delete(entry.task_id);
+    continuity.push({ task_id: entry.task_id, policy: 'retire', reason: entry.reason });
+  });
+
+  if (goalIds === null) { // legacy plan: the branch's own sinks are the goal-side results
+    const used = new Set([...features.values()].flatMap((f) => f.requires_feature_ids));
+    goalIds = [...features.keys()].filter((id) => !used.has(id));
+  }
+  const goal = {
+    purpose: draft.goal?.purpose ?? oldChain?.goal.purpose ?? `${planKey}`,
+    outcome: draft.goal?.outcome ?? oldChain?.goal.outcome ?? '(plan goal not recorded)',
+    acceptance: draft.goal?.acceptance ?? oldChain?.goal.acceptance ?? '(plan goal not recorded)',
+    required_feature_ids: goalIds,
+  };
+  const chain = {
+    schema: BACKCHAIN_SCHEMA, authoring_ref: isTodoRef(draftRef) ? draftRef : 'plan-draft.json',
+    project_id: projectId, plan_key: planKey, plan_version: plan?.plan_version ?? draft.plan_version ?? 'v1',
+    goal, features: [...features.values()], tasks: [...ctasks.values()], chain_digest: '',
+  };
+  // Existing work keeps its state unless the author says otherwise; a first draft over a plan with no chain
+  // must not read "no record" as "everything changed" (it would reset the history).
+  const explicit = new Map((draft.continuity ?? []).map((entry, i) => {
+    only(entry, ['task_id', 'policy', 'reason'], `/continuity/${i}`, ['task_id', 'policy', 'reason']);
+    if (!baseIds.has(entry.task_id) || retired.has(entry.task_id) || !['carry', 'reset'].includes(entry.policy) || !text(entry.reason)) {
+      fail('continuity_invalid', `/continuity/${i}`, { task_id: entry.task_id });
+    }
+    return [entry.task_id, entry];
+  }));
+  continuity.push(...explicit.values());
+  for (const id of baseIds) {
+    if (retired.has(id) || explicit.has(id) || !ctasks.has(id)) continue;
+    const incomingOf = (list) => list.filter((e) => e.to.task_id === id).map(edgeKey).sort().join();
+    if ((oldChain !== null && taskSignature(oldChain, id) !== taskSignature(chain, id))
+      || incomingOf(plan.hard_dependencies) !== incomingOf(edges)) {
+      continuity.push({ task_id: id, policy: 'carry', reason: 'draft changed its inputs or outputs; recorded state is kept' });
+    }
+  }
+  if (continuity.length > 0) chain.continuity = continuity.sort((a, b) => a.task_id.localeCompare(b.task_id));
+  chain.chain_digest = todoSelfDigest(chain, 'chain_digest');
+
+  const authoring = completeCreateInput({
+    schema: CREATE_SCHEMA, project_id: projectId, plan_key: planKey, plan_version: chain.plan_version,
+    ...(draft.actor !== undefined ? { actor: draft.actor } : {}),
+    ...(draft.recorded_at !== undefined ? { recorded_at: draft.recorded_at } : {}),
+    tasks: [...tasks.values()],
+    phases: plan?.phases ?? draft.phases ?? [{ phase_id: defaultPhase, title: planKey }],
+    hard_dependencies: edges, joins: plan?.joins ?? [],
+    phase_accept_dependencies: plan?.phase_accept_dependencies ?? [],
+  }, { env, now });
+
+  const findings = await draftFindings({ repoRoot, draft, chain, member, baseIds,
+    scope: oldChain === null && plan !== null ? touched : null });
+  const finalEdges = new Set(edges.map(edgeKey));
+  const pairs = (keys) => keys.map((key) => { const [from, to] = key.split('->'); return { from: from.split('/')[1], to: to.split('/')[1] }; });
+  return { chain, authoring, report: {
+    summary: {
+      mode: plan === null ? (store === null ? 'create' : 'add') : 'revise',
+      added_task_ids: [...tasks.keys()].filter((id) => !baseIds.has(id)),
+      retired_task_ids: [...retired].sort(),
+      edge_changes: {
+        added: pairs([...finalEdges].filter((k) => !initialEdges.has(k))),
+        removed: pairs([...initialEdges].filter((k) => !finalEdges.has(k))),
+      },
+      unassessed_task_count: oldChain === null && plan !== null ? [...tasks.keys()].filter((id) => !touched.has(id) && baseIds.has(id)).length : 0,
+    },
+    findings,
+  } };
+}
+
+/**
+ * Advisory only (never blocks publish or readiness). Mechanical facts over the declared scope:
+ * an output nobody consumes, one capability string claimed by two providers, and a planned provider whose result
+ * the author matched to an observation file. A matched file is a candidate for comparison, not equivalence.
+ */
+async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope }) {
+  const found = [];
+  const state = new Map((member?.tasks ?? []).map((task) => [task.task_id, task.status]));
+  const features = new Map(chain.features.map((f) => [f.feature_id, f]));
+  const consumed = new Set([...chain.goal.required_feature_ids,
+    ...chain.features.flatMap((f) => f.requires_feature_ids), ...chain.tasks.flatMap((t) => t.requires_feature_ids)]);
+  const stateOf = (id) => (baseIds.has(id) ? state.get(id) ?? null : 'new');
+  const inScope = (feature) => scope === null || (feature.provider.kind === 'task' && scope.has(feature.provider.task_id));
+  for (const [index, feature] of chain.features.entries()) {
+    if (feature.provider.kind === 'task' && inScope(feature) && !consumed.has(feature.feature_id)) {
+      found.push({ reason: 'unused_output', pointer: `/features/${index}`, feature_id: feature.feature_id,
+        task_id: feature.provider.task_id, task_state: stateOf(feature.provider.task_id),
+        candidate: 'retirement' });
+    }
+  }
+  const byCapability = new Map();
+  for (const feature of chain.features.filter(inScope)) {
+    const key = feature.capability.trim();
+    byCapability.set(key, [...(byCapability.get(key) ?? []), feature.feature_id]);
+  }
+  for (const [capability, ids] of byCapability) {
+    if (ids.length > 1) found.push({ reason: 'duplicate_result', pointer: '/features', capability, feature_ids: ids.sort() });
+  }
+  const canonicalRoot = await realpath(repoRoot);
+  for (const [index, entry] of (draft.observations ?? []).entries()) {
+    const at = `/observations/${index}`;
+    only(entry, ['feature_id', 'evidence_ref'], at, ['feature_id', 'evidence_ref']);
+    const feature = features.get(entry.feature_id);
+    if (feature?.provider.kind !== 'task') {
+      fail('observation_feature_not_planned', at, { feature_id: entry.feature_id,
+        cause: 'name a result whose provider is a task of this draft or plan' });
+    }
+    const cause = isTodoRef(entry.evidence_ref) ? await existingReferenceProblem(canonicalRoot, entry.evidence_ref)
+      : 'not_a_repo_file';
+    found.push(cause === null
+      ? { reason: 'planned_provider_has_observation', pointer: at, feature_id: feature.feature_id,
+        task_id: feature.provider.task_id, task_state: stateOf(feature.provider.task_id), evidence_ref: entry.evidence_ref }
+      : { reason: 'observation_unresolved', pointer: at, feature_id: feature.feature_id, evidence_ref: entry.evidence_ref, cause });
+  }
+  return sortFindings(found);
+}
+
+/** The authoring entry: a skeleton to fill in, seeded from the active plan on revision. */
+export async function draftTemplate({ repoRoot, member, store }) {
+  const projectId = store?.project_id ?? (await import('./project-cli.mjs')).identifierFromRepoRoot(repoRoot, 'project');
+  const step = { before: '<downstream task id already in the plan or an earlier step>',
+    task: { task_id: '<new task id>', title: '<title>', design_memo: '<what to do>', done: '<completion condition>' },
+    result: { capability: '<what the downstream task needs from this one>', acceptance: '<how to tell it is there>' },
+    after: ['<existing upstream task id to link, optional>'], unlink: [] };
+  if (member === null || member === undefined) {
+    return { schema: DRAFT_SCHEMA, project_id: projectId, plan_key: '<plan key>',
+      goal: { purpose: '<why>', outcome: '<final result>', acceptance: '<how the goal is judged>' },
+      final: { task: { task_id: '<goal task id>', title: '<title>', design_memo: '<what to do>', done: '<completion condition>' },
+        result: { capability: '<the observable result>', acceptance: '<how to tell it is there>' } },
+      steps: [step], observations: [] };
+  }
+  const binding = await readPlanBackchainBinding({ repoRoot, plan: member.plan });
+  const states = new Map(member.tasks.map((task) => [task.task_id, task.status]));
+  return { schema: DRAFT_SCHEMA, project_id: projectId, plan_key: member.plan.plan_key,
+    base_plan_version: member.plan.plan_version,
+    ...(binding === null ? {} : { goal: {
+      purpose: binding.chain.goal.purpose, outcome: binding.chain.goal.outcome,
+      acceptance: binding.chain.goal.acceptance } }),
+    steps: [step], observations: [],
+    context: { tasks: member.plan.tasks.map(({ task_id: id, title }) => ({ task_id: id, title, state: states.get(id) })) } };
+}

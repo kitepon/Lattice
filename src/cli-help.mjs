@@ -44,6 +44,10 @@ Commands:
   revise --schema --json
   backchain --input <file> [--dry-run] [--json]
       # 各工程の必要・提供機能を照合し、初回又は既存storeへのplan登録まで行う
+  backchain --template [--plan <key>] --json
+      # ゴール側から書く下書きの雛形。--planを付けると今のplanのtaskと版が入る
+  backchain --draft <file> [--dry-run] [--json]
+      # 下書きを下流から上流の順に書く（新規は final、既存は steps[].before が起点）。--dry-runで差分・継続・指摘を確認でき、指摘があっても登録できる
   show <plan_key> --json             # task・依存辺・phase・状態をplan本体から1コマンドで投影する
   scope-review --plan-input <file> --review <scope-review.json> --json
       # 書き終えたplanの全taskが持ち主の作業仕様の内にあるかを、登録前に検査する
@@ -304,7 +308,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
   'plan create': 'plan create --input <file> [--serialization-reviewed] | --schema --json | --schema-version <1|2|3|4|5|6> --json | --template --json',
   'plan show': 'plan show <plan_key> --json',
   'plan scope-review': 'plan scope-review --plan-input <plan-create-or-extraction.json> --review <scope-review.json> --json | --schema --json',
-  'plan backchain': 'plan backchain --input <file> [--dry-run] [--json] | --schema --json',
+  'plan backchain': 'plan backchain --input <file> [--dry-run] [--json] | --draft <file> [--dry-run] [--json] | --template [--plan <key>] --json | --schema --json',
   'plan revise': 'plan revise [--plan <key>] --input <file> [--dry-run] [--json] | --schema --json\n\n'
     + '--input: the whole desired plan in the same shape as `plan create` (start from `plan create --template --json`),\n'
     + 'or {"schema":"lattice.plan_revise_input.v1","desired":<that plan>,"continuity":[{task_id, policy: carry|reset|retire, reason}]}.\n'
