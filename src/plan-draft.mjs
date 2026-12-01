@@ -101,6 +101,14 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
   const doneField = plan !== null && DONE_PLANS.includes(plan.schema);
   const defaultPhase = draft.phases?.[0]?.phase_id ?? 'main';
 
+  // A join (task waits for several) is a consumption too: its `after` tasks serve the task that waits.
+  const joinAfter = new Map();
+  for (const join of plan?.joins ?? []) {
+    if (join.before.plan_key !== planKey) continue;
+    joinAfter.set(join.before.task_id, [...(joinAfter.get(join.before.task_id) ?? []),
+      ...join.after.filter((r) => r.plan_key === planKey).map((r) => r.task_id)]);
+  }
+  const joinNeeded = new Set();
   const introduced = new Map();
   steps.forEach((step, index) => { if (rec(step?.task)) introduced.set(step.task.task_id, index); });
 
@@ -194,10 +202,12 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
     return { featureId, provider };
   };
 
+  for (const afters of joinAfter.values()) for (const id of afters) for (const f of ctasks.get(id)?.provides_feature_ids ?? []) joinNeeded.add(f);
   // Goals of a plan with no chain are its own sinks as they stand before the draft: an edit that cuts a branch off a goal
   // must not turn that branch into a new goal (it is reported as unused instead), and unrelated goals are not rewritten.
   let goalIds = oldChain?.goal.required_feature_ids ?? (plan === null ? null
-    : [...features.keys()].filter((id) => ![...features.values()].some((f) => f.requires_feature_ids.includes(id))));
+    : [...features.keys()].filter((id) => ![...features.values()].some((f) => f.requires_feature_ids.includes(id))
+      && !joinNeeded.has(id)));
   if (plan === null) {
     const { featureId } = await place(draft.final, '/final', defaultPhase);
     goalIds = [featureId];
@@ -328,7 +338,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
   }, { env, now });
 
   const { findings, unreachedTaskIds } = await draftFindings({ repoRoot, draft, chain, member, baseIds, extra: placeFindings,
-    scope: oldChain === null && plan !== null ? touched : null });
+    scope: oldChain === null && plan !== null ? touched : null, joinAfter });
   const finalEdges = new Set(edges.map(edgeKey));
   const pairs = (keys) => keys.map((key) => { const [from, to] = key.split('->'); return { from: from.split('/')[1], to: to.split('/')[1] }; });
   return { chain, authoring, report: {
@@ -351,7 +361,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
  * an output nobody consumes, one capability string claimed by two providers, and a planned provider whose result
  * the author matched to an observation file. A matched file is a candidate for comparison, not equivalence.
  */
-async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope, extra }) {
+async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope, extra, joinAfter }) {
   const found = [];
   const state = new Map((member?.tasks ?? []).map((task) => [task.task_id, task.status]));
   const features = new Map(chain.features.map((f) => [f.feature_id, f]));
@@ -364,7 +374,10 @@ async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope, e
     reached.add(id);
     const feature = features.get(id);
     feature.requires_feature_ids.forEach(walk);
-    if (feature.provider.kind === 'task') (byTask.get(feature.provider.task_id)?.requires_feature_ids ?? []).forEach(walk);
+    if (feature.provider.kind === 'task') {
+      (byTask.get(feature.provider.task_id)?.requires_feature_ids ?? []).forEach(walk);
+      for (const after of joinAfter.get(feature.provider.task_id) ?? []) (byTask.get(after)?.provides_feature_ids ?? []).forEach(walk);
+    }
   };
   chain.goal.required_feature_ids.forEach(walk);
   const stateOf = (id) => (baseIds.has(id) ? state.get(id) ?? null : 'new');

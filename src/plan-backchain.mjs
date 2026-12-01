@@ -396,17 +396,23 @@ export async function existingReferenceProblem(canonicalRoot, ref) {
     ? 'unsafe' : null;
 }
 
-async function verifyExistingFeatureReferences(repoRoot, chain) {
+/** advisory (a draft): a receipt carried from an earlier version that is gone is reported, never invented or refused. */
+async function verifyExistingFeatureReferences(repoRoot, chain, { advisory = false } = {}) {
   const canonicalRoot = await realpath(repoRoot);
+  const unresolved = [];
   for (const feature of chain.features) {
     if (feature.provider.kind !== 'existing') continue;
     const problem = await existingReferenceProblem(canonicalRoot, feature.provider.evidence_ref);
-    if (problem !== null) {
+    if (problem !== null && advisory) {
+      unresolved.push({ reason: 'observation_unresolved', pointer: `/features/${feature.feature_id}/provider`,
+        feature_id: feature.feature_id, evidence_ref: feature.provider.evidence_ref, cause: problem, carried: true });
+    } else if (problem !== null) {
       fail(`existing_feature_reference_${problem}`, `/features/${feature.feature_id}/provider`, {
         evidence_ref: feature.provider.evidence_ref,
       });
     }
   }
+  return unresolved;
 }
 
 const DONE_CONDITION_PLAN_SCHEMA = 'lattice.todo_plan.v8';
@@ -672,7 +678,8 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
   // A draft over a legacy plan declares only the branch it touches; tasks elsewhere are unassessed, not missing.
   const featureChainFindings = draftReport === null ? allFindings
     : allFindings.filter(({ reason }) => reason !== 'task_coverage_missing');
-  await verifyExistingFeatureReferences(repoRoot, chain);
+  const carriedGaps = await verifyExistingFeatureReferences(repoRoot, chain, { advisory: draftReport !== null });
+  if (carriedGaps.length > 0) draftReport.findings = sortFindings([...draftReport.findings, ...carriedGaps]);
   let member = null;
   if (store !== null) {
     if (store.project_id !== chain.project_id) fail('project_id_mismatch', '/project_id');

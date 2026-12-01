@@ -178,14 +178,15 @@ test('a plan that carries function-split metadata (v9) is revised by a draft and
   assert.equal(after.tasks.find(({ task_id: id }) => id === 'U').state, 'in-progress');
 });
 
-async function legacy(root, key, tasks, edges) {
+async function legacy(root, key, tasks, edges, joins = []) {
   await writeFile(path.join(root, key + '.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v4',
     project_id: 'x', plan_key: key, plan_version: 'v1', actor: ACTOR, recorded_at: new Date().toISOString(),
     tasks: tasks.map((id) => ({ ...task(id), lane: 'main', narrative_ref: null, narrative_anchor: null,
       compile_binding: null, parent_task_id: null, phase_id: 'p' })),
     phases: [{ phase_id: 'p', title: 'p', gate_policy: 'heavy', predecessor_phase_ids: [], required_evidence_slots: ['proof'] }],
     hard_dependencies: edges.map(([from, to]) => ({ from: { task_id: from }, to: { task_id: to } })),
-    joins: [], phase_accept_dependencies: [] }));
+    joins: joins.map(([before, after], i) => ({ id: `join-${i}`, before: { task_id: before }, after: after.map((id) => ({ task_id: id })) })),
+    phase_accept_dependencies: [] }));
   const made = run(root, ['plan', 'create', '--input', key + '.json']);
   assert.equal(made.status, 0, JSON.stringify(made.err));
 }
@@ -251,4 +252,32 @@ test('the structured-input route (--input) takes a draft too', async (context) =
   const made = run(root, ['plan', 'backchain', '--input', 'd.json']);
   assert.equal(made.status, 0, JSON.stringify(made.err));
   assert.equal(made.out.draft.mode, 'create');
+});
+
+test('a shared branch another task still joins on is kept; only the cut result is a candidate', async (context) => {
+  const root = await repo(context);
+  await legacy(root, 'lab', ['lab-account', 'lab-test', 'old-release', 'goal', 'native-run'],
+    [['lab-account', 'lab-test'], ['lab-test', 'old-release'], ['old-release', 'goal']], [['native-run', ['lab-test']]]);
+  await draft(root, 'd.json', { plan_key: 'lab', steps: [{ before: 'goal', existing: { evidence_ref: 'observed.md' },
+    result: { ...result('deployed'), feature_id: 'deployed' }, unlink: [{ from: 'old-release', to: 'goal' }] }] });
+  const dry = run(root, ['plan', 'backchain', '--draft', 'd.json', '--dry-run']);
+  assert.equal(dry.status, 0, JSON.stringify(dry.err));
+  assert.deepEqual(dry.out.draft_findings.filter(({ reason }) => reason === 'unused_output').map(({ task_id: id }) => id), ['old-release']);
+});
+
+test('a carried receipt that is gone later is an advisory finding and the draft stays usable', async (context) => {
+  const root = await repo(context);
+  await draft(root, 'd.json', { plan_key: 'ship', goal: GOAL, final: { task: task('goal'), result: result('goal') },
+    steps: [{ before: 'goal', existing: { evidence_ref: 'observed.md' }, result: { ...result('seen'), feature_id: 'seen' } },
+      { before: 'goal', task: task('native'), result: result('native') }] });
+  assert.equal(run(root, ['plan', 'backchain', '--draft', 'd.json']).status, 0);
+  execFileSync('git', ['rm', '-q', '-f', 'observed.md'], { cwd: root });
+  const version = run(root, ['plan', 'show', 'ship']).out.plan_version;
+  await draft(root, 'rev.json', { plan_key: 'ship', base_plan_version: version,
+    steps: [{ before: 'native', task: task('indep'), result: result('indep') }] });
+  const dry = run(root, ['plan', 'backchain', '--draft', 'rev.json', '--dry-run']);
+  assert.equal(dry.status, 0, JSON.stringify(dry.err));
+  const gap = dry.out.draft_findings.find(({ reason }) => reason === 'observation_unresolved');
+  assert.deepEqual([gap.feature_id, gap.cause, gap.carried], ['seen', 'missing', true]);
+  assert.equal(run(root, ['plan', 'backchain', '--draft', 'rev.json']).status, 0);
 });
