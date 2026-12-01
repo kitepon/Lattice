@@ -343,7 +343,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
   const pairs = (keys) => keys.map((key) => { const [from, to] = key.split('->'); return { from: from.split('/')[1], to: to.split('/')[1] }; });
   return { chain, authoring, report: {
     summary: {
-      mode: plan === null ? (store === null ? 'create' : 'add') : 'revise',
+      mode: plan === null ? (store === null ? 'create' : 'add') : 'revise', plan_key: planKey,
       added_task_ids: [...tasks.keys()].filter((id) => !baseIds.has(id)),
       retired_task_ids: [...retired].sort(),
       edge_changes: {
@@ -392,10 +392,14 @@ async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope, e
   const byCapability = new Map();
   for (const feature of chain.features.filter(inScope)) {
     const key = `${feature.capability.trim()}\u0000${feature.acceptance.trim()}`; // same capability with another acceptance/scope is a different result
-    byCapability.set(key, [...(byCapability.get(key) ?? []), feature.feature_id]);
+    byCapability.set(key, [...(byCapability.get(key) ?? []), feature]);
   }
-  for (const [capability, ids] of byCapability) {
-    if (ids.length > 1) found.push({ reason: 'duplicate_result', pointer: '/features', capability: capability.split('\u0000')[0], feature_ids: ids.sort() });
+  for (const [capability, group] of byCapability) {
+    if (group.length > 1) {
+      found.push({ reason: 'duplicate_result', pointer: '/features', capability: capability.split('\u0000')[0],
+        feature_ids: group.map((f) => f.feature_id).sort(),
+        task_ids: group.filter((f) => f.provider.kind === 'task').map((f) => f.provider.task_id).sort() });
+    }
   }
   const canonicalRoot = await realpath(repoRoot);
   for (const [index, entry] of (draft.observations ?? []).entries()) {

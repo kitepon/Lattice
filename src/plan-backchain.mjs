@@ -11,6 +11,7 @@ import {
   readTodoStore, TodoStoreError,
 } from './todo-store.mjs';
 import { gitSync } from './git-process.mjs';
+import { findingHandoff, planEditAdvice } from './plan-edit-advice.mjs';
 import { completeCreateInput, readAuthoringJsonFile } from './todo-authoring-input.mjs';
 import {
   explainPhaseTodoRevision, phaseTodoRevisionPlanVersion, validatePhaseTodoRevision,
@@ -635,7 +636,8 @@ export async function rebindCarriedWork({ repoRoot, planKey, env,
   return rebound;
 }
 
-const draftOutput = (report) => (report === null ? {} : { draft: report.summary, draft_findings: report.findings });
+const draftOutput = async (report, repoRoot) => (report === null ? {} : { draft: report.summary, draft_findings: report.findings,
+  finding_handoff: await findingHandoff({ repoRoot, planKey: report.summary.plan_key, findings: report.findings }) });
 
 export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, stdout, dryRun = false, env = process.env }) {
   const repoRoot = gitRoot(cwd);
@@ -698,6 +700,9 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
     try { buildTodoPlan({ ...planSeed(amended, null), plan_version: chain.plan_version }); }
     catch { fail('authoring_plan_invalid', '/authoring_ref'); }
   }
+  // A finished chain revised through --input gets the same cut-off advisory; a draft already carries draft_findings + handoff.
+  const editAdvice = draftReport === null && revision !== null
+    ? Object.fromEntries([['advice', await planEditAdvice({ repoRoot, before: member.plan, after: revision.desired_plan, states: member.tasks })]].filter(([, v]) => v !== null)) : {};
   const unknownFeatureIds = chain.features.filter(({ provider: source }) => source.kind === 'unknown')
     .map(({ feature_id: id }) => id).sort();
   if (dryRun) {
@@ -711,7 +716,8 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
         : store === null ? 'create' : 'add',
       task_migration: revision?.task_migration ?? null,
       feature_chain_findings: featureChainFindings,
-      ...draftOutput(draftReport),
+      ...await draftOutput(draftReport, repoRoot),
+      ...editAdvice,
       result_digest: '',
     };
     checked.result_digest = todoSelfDigest(checked, 'result_digest');
@@ -769,7 +775,8 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
     chain_digest: effectiveChain.chain_digest, authoring_result: created,
     rebound_task_ids: reboundTaskIds,
     feature_chain_findings: featureChainFindings,
-    ...draftOutput(draftReport),
+    ...await draftOutput(draftReport, repoRoot),
+    ...editAdvice,
     operation: unchanged ? 'unchanged' : revision !== null ? 'revise'
       : store === null ? 'create' : 'add',
     journal_head_digest: finalMember.journal.events.at(-1).event_digest,

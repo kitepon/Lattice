@@ -922,6 +922,17 @@ async function mutate({
   // 導出ビュー`phases`から読む。
   const resolvedAdvisory = advisory ?? (kind === 'done' ? terminalAuditDoneAdvisory(plan, phases)
     : kind === 'reopen' ? reopenAdvisory(plan, phases, event.task_id) : null);
+  // The completion advisory reads what this write committed (plan version + task states returned by the Store), so it adds
+  // no chart read and cannot describe another version. Evidence-free completion skips it; it never changes the completion.
+  const recordedMessage = kind === 'done' && payload === 'authored' && message !== DONE_WITHOUT_MESSAGE ? message : null;
+  const completionAdvice = recordedMessage === null && testResult === null ? null
+    : kind !== 'done' || payload !== 'authored' ? null
+      : await (await import('./plan-edit-advice.mjs')).completionAdvice({
+        repoRoot, plan, states: snapshot.tasks, taskId: event.task_id, planVersion: event.plan_version,
+        evidence: { event_digest: event.event_digest,
+          message: recordedMessage === null ? null : recordedMessage.slice(0, 400),
+          test_result: testResult === null ? null : String(testResult).slice(0, 400) },
+      }).catch(() => null);
   const includesNoteContext = kind === 'start';
   if (includesNoteContext && noteContext === null) {
     throw new TypeError('start mutation requires note context');
@@ -941,6 +952,7 @@ async function mutate({
     snapshot_digest: snapshot.snapshot_digest,
     status: task.status,
     advisory: resolvedAdvisory,
+    ...(completionAdvice === null ? {} : { advice: completionAdvice }),
     ...(includesNoteContext ? {
       design_memo: designMemoProjection(authoredTask),
       done_condition: authoredTask.done_condition ?? null,
@@ -1783,7 +1795,8 @@ async function dependencyRevision({
     schema: 'lattice.todo_dependency_revision_result.v1', project_id: store.project_id,
     plan_key: planKey, operation, from, to, reason, actor: desired.actor,
     plan_version: applied.plan_version, revision_digest: applied.revision.revision_digest,
-    rebound_task_ids: applied.rebound_task_ids, result_digest: '',
+    rebound_task_ids: applied.rebound_task_ids, ...(applied.advice === undefined ? {} : { advice: applied.advice }),
+    result_digest: '',
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');
   return result;
@@ -1848,7 +1861,8 @@ async function addTask({ repoRoot, env, planKey, flags }) {
     schema: 'lattice.todo_task_add_result.v2', project_id: store.project_id, plan_key: planKey,
     task_id: taskId, after, before, reason, actor: desired.actor, declaration,
     plan_version: applied.plan_version, revision_digest: applied.revision?.revision_digest ?? null,
-    rebound_task_ids: applied.rebound_task_ids, result_digest: '',
+    rebound_task_ids: applied.rebound_task_ids, ...(applied.advice === undefined ? {} : { advice: applied.advice }),
+    result_digest: '',
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');
   return result;
@@ -2725,10 +2739,22 @@ async function revise({ repoRoot, env, planKey, inputRef }) {
   if (revision.plan_key !== planKey) {
     throw new TodoStoreError('REVISION_INVALID', 'requested_plan_mismatch');
   }
-  return applyTodoRevision({
+  const member = (await readTodoStore({ repoRoot }).catch(() => null))?.members.find(({ plan }) => plan.plan_key === planKey);
+  return withEditAdvice({ repoRoot, member, desired: revision.desired_plan, receipt: await applyTodoRevision({
     repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }), revision,
     actor: resolveTodoActor(env), recordedAt: new Date().toISOString(),
-  });
+  }) });
+}
+
+/** The advisory of an ordinary plan edit (docs/architecture/dfd-finding-handoff.md) rides on the receipt; it never changes the write. */
+async function withEditAdvice({ repoRoot, member, desired, receipt }) {
+  if (member === undefined || desired === undefined) return receipt;
+  const { planEditAdvice } = await import('./plan-edit-advice.mjs');
+  const advice = await planEditAdvice({ repoRoot, before: member.plan, after: desired, states: member.tasks }).catch(() => null);
+  if (advice === null) return receipt;
+  const next = { ...receipt, advice };
+  if (typeof receipt.result_digest === 'string') next.result_digest = todoSelfDigest({ ...next, result_digest: '' }, 'result_digest');
+  return next;
 }
 
 async function reviseSet({ repoRoot, env, inputRef }) {
@@ -2760,8 +2786,10 @@ async function revisePhase({ repoRoot, env, planKey, inputRef }) {
     },
   });
   if (revision.plan_key !== planKey) throw new TodoStoreError('REVISION_INVALID', 'requested_plan_mismatch');
-  return applyPhaseTodoRevision({ repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
-    revision, actor: resolveTodoActor(env), recordedAt: new Date().toISOString() });
+  const member = (await readTodoStore({ repoRoot }).catch(() => null))?.members.find(({ plan }) => plan.plan_key === planKey);
+  return withEditAdvice({ repoRoot, member, desired: revision.desired_plan, receipt: await applyPhaseTodoRevision({
+    repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
+    revision, actor: resolveTodoActor(env), recordedAt: new Date().toISOString() }) });
 }
 
 async function splitTodo({ repoRoot, env, planKey, inputRef }) {
