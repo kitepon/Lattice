@@ -80,3 +80,30 @@ remain running. Clearing its pidfile does not prove that process has exited.
 shortcut: no boot/login persistence on Linux (containers restart the seat's
 `setup.sh`, which re-runs `bridge reconfigure`); upgrade to a `systemd --user`
 unit when a Linux seat runs on a host with a user session manager.
+
+## Public hub terminal registry
+
+The hub daemon (`bin/lattice-hub.mjs`) owns one active `terminals.json` under
+`LATTICE_HUB_RUNTIME_DIR` or `~/.lattice/hub`. The disk format and the
+[registration protocol](../adr/0162-bridge-hub-registration-protocol.md) stay compatible.
+
+| Flow | Input and output | State owner |
+|---|---|---|
+| Bridge heartbeat → hub registration → `applyBridgeHubRegistration` | Complete list of served projects, terminal fields and the socket peer address → accepted routes | The hub updates `terminals.json` atomically under its registry mutex. |
+| Visitor → hub project proxy → terminal bridge | Hub reads a live route and uses its address and port as the upstream socket destination, including after a hub restart. At 90 seconds without a heartbeat the route is shown offline and the proxy reports 503. | The same registry supplies the route. The visitor request does not write it. |
+| Hub start → registry cleanup → subsequent sweeps | At startup and every heartbeat interval (30 seconds), remove rows whose last heartbeat was at least 120 seconds ago. The extra 30 seconds allows one heartbeat interval of offline status. A row normally leaves the file within 150 seconds of its last heartbeat, even with no visitors or registrations. | Cleanup shares the heartbeat mutex across read, filter and atomic write. Error emits a warning and retries on the next sweep. Shutdown cancels the timer and lets a running cleanup finish. |
+| Expired project → ordinary heartbeat | An expired route is unknown (404) until a bridge advertises the project again. | The ordinary heartbeat restores its route without operator action. |
+
+### Public and publishing hostnames
+
+`bin/lattice-hub.mjs` passes the optional comma-separated
+`LATTICE_HUB_READ_ONLY_HOSTS` setting to `startBridgeHubServer`. The
+hub normalizes it the same way it normalizes `LATTICE_HUB_ALLOWED_HOSTS`.
+Unconfigured hubs keep their existing publishing hostnames. In the public
+demo deployment, the edge proxy preserves the public Host header and the
+publishing hostname is reachable over the local network.
+
+| Entry | Request flow | State and recovery |
+|---|---|---|
+| Public hostname | GET landing, project chart and events reach the read paths. The terminal registration path is absent. Other methods receive 405 with `Allow: GET` before the handler reads or proxies the request. | Prevents unauthenticated Internet traffic from replacing routes in the registry or invoking writes through an upstream. Viewers use the same GET URLs. |
+| Publishing hostname | Ordinary registration and heartbeat reach the existing handler. | The heartbeat writes the registry. A bridge that posts to a public hostname uses the configured local hub address to register. |

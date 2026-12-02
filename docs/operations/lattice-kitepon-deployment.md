@@ -1,5 +1,15 @@
 # lattice.kitepon.dev 配備記録
 
+## Public demo and publisher entry points
+
+Configure `LATTICE_HUB_READ_ONLY_HOSTS=lattice.kitepon.dev` in
+`lattice-hub.service`. Keep that hostname in `LATTICE_HUB_ALLOWED_HOSTS`.
+The Caddy route passes the original Host header to the hub, where public
+requests can read the demo and its event stream. Publishers continue to
+send their heartbeats directly to the existing LAN hub address and port.
+The public proxy must route only the public hostname to the hub.
+See the [hub data flow](../architecture/dfd-bridge-persistence.md#public-and-publishing-hostnames).
+
 2026-07-21 に、Lattice dashboardを既存のDocker Caddyとremote-managed Cloudflare Tunnel経由で公開した。
 2026-07-26に、経路の最後の1hopをMac発の逆トンネルへ置き換えた。
 Cloudflare管理APIの資格情報はリポジトリへ置かず、operator共通の

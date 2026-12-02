@@ -37,16 +37,21 @@ if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
   fail('LATTICE_HUB_PORT_INVALID', 'LATTICE_HUB_PORT must be an integer in 1..65535');
 }
 
-const allowedHostsValue = env.LATTICE_HUB_ALLOWED_HOSTS ?? '';
-const allowedHosts = new Set(allowedHostsValue.split(',').map((host) => host.trim()).filter((host) => host.length > 0));
+function hostSet(value = '') {
+  return new Set(value.split(',').map((host) => host.trim()).filter(Boolean));
+}
+
+const allowedHosts = hostSet(env.LATTICE_HUB_ALLOWED_HOSTS);
 if (allowedHosts.size === 0) {
   fail('LATTICE_HUB_ALLOWED_HOSTS_REQUIRED',
     'LATTICE_HUB_ALLOWED_HOSTS must list at least one allowed Host (comma-separated), e.g. lattice.kitepon.dev');
 }
 
+const readOnlyHosts = hostSet(env.LATTICE_HUB_READ_ONLY_HOSTS);
+
 let hub;
 try {
-  hub = await startBridgeHubServer({ port, allowedHosts, listenAddress, env });
+  hub = await startBridgeHubServer({ port, allowedHosts, readOnlyHosts, listenAddress, env });
 } catch (error) {
   fail(error?.code ?? 'BRIDGE_HUB_START_FAILED', error?.message ?? 'bridge hub server failed to start');
 }

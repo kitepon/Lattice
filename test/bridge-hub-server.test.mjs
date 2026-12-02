@@ -462,6 +462,58 @@ test('不正なlistenAddressはtyped failでBRIDGE_HUB_CONFIG_INVALIDになる',
   }), (error) => error.code === 'BRIDGE_HUB_CONFIG_INVALID');
 });
 
+test('hub removes expired rows from disk at startup and on an idle sweep', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const root = await mkdtemp(path.join(tmpdir(), 'lattice-hub-expiry-'));
+  const env = { LATTICE_HUB_RUNTIME_DIR: root };
+  let clock = new Date('2026-08-10T04:02:00.000Z');
+  const terminal = await terminalServer((_request, response) => response.end('chart content'));
+  let hub;
+  context.after(async () => {
+    await hub?.close();
+    await close(terminal);
+    await rm(root, { recursive: true, force: true });
+  });
+  const { registry } = applyBridgeHubRegistration({
+    registry: [],
+    request: {
+      schema: 'lattice.bridge_hub_registration_request.v1',
+      terminal_id: 'expired-terminal', display_name: 'expired', port: portOf(terminal),
+      project_ids: ['expired-chart'], adopt: [],
+    },
+    remoteAddress: '127.0.0.1',
+    now: new Date(clock.getTime() - 120_000),
+  });
+  await writeBridgeHubRegistry({ env, entries: registry });
+  assert.equal((await readBridgeHubRegistry({ env })).length, 1);
+  hub = await startBridgeHubServer({
+    env, allowedHosts: new Set(['127.0.0.1']), now: () => clock,
+  });
+
+  assert.deepEqual(await readBridgeHubRegistry({ env }), []);
+  const registration = await registerTerminal(hub, {
+    terminal_id: 'expired-terminal', project_ids: ['expired-chart'], port: portOf(terminal),
+  });
+  assert.equal(registration.status, 200);
+  const projectUrl = `http://127.0.0.1:${hub.port}/projects/expired-chart/`;
+  assert.equal(await (await fetch(projectUrl)).text(), 'chart content');
+  clock = new Date(clock.getTime() + 119_000);
+  const offline = await fetch(projectUrl);
+  assert.equal(offline.status, 503);
+  await offline.text();
+  assert.equal((await readBridgeHubRegistry({ env })).length, 1);
+  const fresh = await registerTerminal(hub, {
+    terminal_id: 'active-terminal', project_ids: ['active-chart'], port: portOf(terminal),
+  });
+  assert.equal(fresh.status, 200);
+
+  // The registry disappears from disk without a viewer request or heartbeat.
+  clock = new Date(clock.getTime() + 1_000);
+  context.mock.timers.tick(30_000);
+  await hub.close();
+  assert.deepEqual((await readBridgeHubRegistry({ env })).map((entry) => entry.project_id), ['active-chart']);
+});
+
 test('registryStoreのfile永続化はread/writeを往復できる', async (context) => {
   const root = await mkdtemp(path.join(tmpdir(), 'lattice-bridge-hub-registry-'));
   context.after(() => rm(root, { recursive: true, force: true }));
