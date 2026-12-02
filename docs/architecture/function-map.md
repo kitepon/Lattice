@@ -66,7 +66,8 @@ Authoring inputs, the seat command surface and the error shape follow the
 [seat contract](seat-contract.md): the AI states judgements, the machine derives facts.
 
 Within Dashboard + network, `startBridgeHubServer` owns terminal registration,
-project proxying, and timed expiry in the hub's `terminals.json`. Its
+project proxying, read-only public host routing, and timed expiry in the hub's
+`terminals.json`. Its
 [registry data flow](dfd-bridge-persistence.md#public-hub-terminal-registry)
 shows which routing fields are used and when registration rows leave disk.
 

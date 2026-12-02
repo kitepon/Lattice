@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -125,4 +125,58 @@ test('妥当な環境変数で起動しSIGTERMで正常終了する', async (con
   } else {
     assert.equal(result.code, 0);
   }
+});
+
+test('configured public hub hostname can read charts while the LAN hostname accepts heartbeats', async (context) => {
+  const runtimeDir = await mkdtemp(path.join(tmpdir(), 'lattice-hub-public-host-'));
+  context.after(() => rm(runtimeDir, { recursive: true, force: true }));
+  const upstream = createServer((_request, response) => response.end('published chart'));
+  await new Promise((resolve, reject) => {
+    upstream.once('error', reject);
+    upstream.listen({ host: '127.0.0.1', port: 0 }, resolve);
+  });
+  context.after(() => new Promise((resolve) => upstream.close(resolve)));
+  const { stdout } = run({
+    LATTICE_HUB_PORT: String(await freePort()),
+    LATTICE_HUB_ALLOWED_HOSTS: 'lattice.example.com,127.0.0.1',
+    LATTICE_HUB_READ_ONLY_HOSTS: 'LATTICE.EXAMPLE.COM',
+    LATTICE_HUB_RUNTIME_DIR: runtimeDir,
+  }, context);
+  const started = JSON.parse((await waitForLine(stdout)).trim().split('\n')[0]);
+  const hub = `http://127.0.0.1:${started.port}`;
+  const publisherHeaders = { 'content-type': 'application/json' };
+  const publicHeaders = { ...publisherHeaders, host: 'lattice.example.com' };
+  function publicRequest(url, { method = 'GET', body } = {}) {
+    return new Promise((resolve, reject) => {
+      const request = httpRequest(url, { method, headers: publicHeaders }, (response) => {
+        let text = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => { text += chunk; });
+        response.once('error', reject);
+        response.once('end', () => resolve({ status: response.statusCode, headers: response.headers, text }));
+      });
+      request.once('error', reject);
+      request.end(body);
+    });
+  }
+  const heartbeat = {
+    method: 'POST',
+    body: JSON.stringify({
+      schema: 'lattice.bridge_hub_registration_request.v1',
+      terminal_id: 'publisher', display_name: 'publisher', port: upstream.address().port,
+      project_ids: ['chart'], adopt: [],
+    }),
+  };
+  const registerUrl = `${hub}/__lattice/hub/register`;
+  const rejected = await publicRequest(registerUrl, heartbeat);
+  assert.equal(rejected.status, 405);
+  assert.equal(rejected.headers.allow, 'GET');
+  const chartUrl = `${hub}/projects/chart/`;
+  assert.equal((await publicRequest(chartUrl)).status, 404);
+
+  const accepted = await fetch(registerUrl, { ...heartbeat, headers: publisherHeaders });
+  assert.equal(accepted.status, 200);
+  assert.deepEqual((await accepted.json()).registered, ['chart']);
+  assert.equal((await publicRequest(chartUrl)).text, 'published chart');
+  assert.equal((await publicRequest(chartUrl, { method: 'POST' })).status, 405);
 });

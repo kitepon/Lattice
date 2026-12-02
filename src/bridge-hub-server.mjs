@@ -424,7 +424,7 @@ export async function writeBridgeHubRegistry({ env = process.env, entries }) {
 // === HTTP server ===
 
 export async function startBridgeHubServer({
-  registryStore, port = 0, allowedHosts, env = process.env, fetchImpl = fetch,
+  registryStore, port = 0, allowedHosts, readOnlyHosts = new Set(), env = process.env, fetchImpl = fetch,
   now = () => new Date(), ttlMs = BRIDGE_HUB_HEARTBEAT_TTL_MS, listenAddress = LOOPBACK,
 } = {}) {
   // fetchImpl is accepted for DI parity with the rest of this codebase's bridge
@@ -448,6 +448,7 @@ export async function startBridgeHubServer({
     throw new BridgeHubServerError('BRIDGE_HUB_CONFIG_INVALID', 'listenAddress must be an IP literal');
   }
   const normalizedAllowedHosts = new Set([...allowedHosts].map(normalizeHubAllowedHost));
+  const normalizedReadOnlyHosts = new Set([...readOnlyHosts].map(normalizeHubAllowedHost));
   const store = registryStore ?? {
     read: () => readBridgeHubRegistry({ env }),
     write: (entries) => writeBridgeHubRegistry({ env, entries }),
@@ -626,13 +627,19 @@ export async function startBridgeHubServer({
       respondError(response, 421, 'BRIDGE_HOST_NOT_ALLOWED');
       return;
     }
+    const readOnly = normalizedReadOnlyHosts.has(host.hostname);
+    if (readOnly && incoming.method !== 'GET') {
+      response.setHeader('allow', 'GET');
+      respondError(response, 405, 'BRIDGE_HUB_METHOD_NOT_ALLOWED');
+      return;
+    }
     let requestUrl;
     try { requestUrl = validatedHubRequestTarget(incoming.url); } catch (error) {
       respondError(response, 400, error?.code ?? 'BRIDGE_HUB_REQUEST_TARGET_INVALID');
       return;
     }
     const rawPath = requestUrl.split('?', 1)[0];
-    if (rawPath === '/__lattice/hub/register') { await handleRegister(incoming, response); return; }
+    if (!readOnly && rawPath === '/__lattice/hub/register') { await handleRegister(incoming, response); return; }
     // The landing (ADR 0164) serves the same page at `/` and `/projects/`
     // (the old `/` -> `/projects/` 301 is retired: both public inbound links
     // land on the product face), with the EN variant path-separated under
