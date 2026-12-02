@@ -1,0 +1,65 @@
+{
+  "title": "Plan and lifecycle",
+  "owner": "Alice",
+  "botId": "bot-97f2d937",
+  "scope": "Plan authoring and revision, lifecycle, readiness, independence, and versioned plan/todo and chart CLI results.",
+  "external": false,
+  "provides": [
+    "contract: lattice CLI only (K1-K8, a102): charts list/source, chart set/repo, todo",
+    "Plan bindings and independence readiness"
+  ],
+  "uses": [
+    {
+      "module": "store",
+      "port": "readTodoStore"
+    },
+    {
+      "module": "store",
+      "port": "appendTodoEvent and plan revision publication"
+    },
+    {
+      "module": "store",
+      "port": "readTodoChartMeta and writeTodoChartMeta"
+    },
+    {
+      "module": "store",
+      "port": "readTodoStoreForDisplay and readTodoStoreDisplaySource"
+    },
+    {
+      "module": "store",
+      "port": "witness and task-relation artifacts"
+    },
+    {
+      "module": "codegraph",
+      "port": "Observe / Resolve / Touched"
+    },
+    {
+      "module": "codegraph",
+      "port": "verifyFunctionSplit"
+    }
+  ],
+  "source": [
+    "src/chart-cli.mjs",
+    "src/plan-backchain.mjs",
+    "src/plan-binding-carry.mjs",
+    "src/plan-draft.mjs",
+    "src/plan-edit-advice.mjs",
+    "src/plan-revise.mjs",
+    "src/plan-scope-review.mjs",
+    "src/project-cli.mjs",
+    "src/todo-cli.mjs#addTask",
+    "src/todo-cli.mjs#dependencyRevision",
+    "src/todo-cli.mjs#displayRead",
+    "src/todo-independence.mjs",
+    "src/todo-independence-guidance.mjs",
+    "src/todo-judgment.mjs",
+    "src/todo-migration.mjs",
+    "src/todo-notices.mjs",
+    "src/todo-parallel-candidates.mjs",
+    "src/todo-revision.mjs",
+    "src/todo-status.mjs",
+    "src/todo-store-view.mjs#compactDisplayStore",
+    "src/todo-store-view.mjs#openDisplayResult",
+    "src/todo-trees.mjs"
+  ]
+}
