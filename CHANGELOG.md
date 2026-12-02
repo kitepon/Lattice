@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.118.1 — 2026-12-03
+
+- The public hub removes terminal registrations at startup and during a 30-second sweep once 120 seconds have passed since the last heartbeat. A returning terminal restores its route through its next heartbeat. [PR #290](https://github.com/kitepon/Lattice/pull/290)
+- A hub operator can set `LATTICE_HUB_READ_ONLY_HOSTS` to serve public charts and events on those hostnames while keeping publisher registration on the configured private hostname. [Hub data flow](https://github.com/kitepon/Lattice/blob/main/docs/architecture/dfd-bridge-persistence.md#public-and-publishing-hostnames)
+- Document the five internal module owners and the BellTeam integration port. [PR #289](https://github.com/kitepon/Lattice/pull/289)
+
 ## 0.118.0 — 2026-12-01
 
 Plan findings now tell the author which tasks to bring to the chart representative, why they were flagged, and what change to propose. [PR #287](https://github.com/kitepon/Lattice/pull/287) · [CLI contract](docs/architecture/dfd-finding-handoff.md)
