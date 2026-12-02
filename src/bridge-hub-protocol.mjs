@@ -25,9 +25,8 @@
  * - A project_id already owned by a *different* terminal is a conflict unless
  *   named in `adopt`. Conflicts are collected and reported together — a batch
  *   never partially lands, so a caller is never left unsure which half won.
- * - Staleness is read-time only. `projectBridgeHubRegistry` marks an entry
- *   'offline' once `last_seen_at` exceeds the TTL; it never deletes the entry.
- *   The plan's fail-closed requirement is "show offline", not "make it vanish".
+ * - `projectBridgeHubRegistry` marks a retained entry 'offline' once its
+ *   `last_seen_at` exceeds the TTL. The hub server separately expires entries.
  */
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -128,7 +127,7 @@ export function applyBridgeHubRegistration({ registry, request, remoteAddress, n
   //
   //   owner offline (no heartbeat within the TTL) — the entry is very likely a
   //     leftover from a terminal that moved on, so the live claimant takes it
-  //     over. Nothing else ever retracts it: entries are never expired.
+  //     over. The hub server also sweeps expired entries from disk.
   //   owner online — the project genuinely belongs to another live terminal.
   //     Reject just that id and report it, so the operator can adopt on purpose.
   //     Handing it over unconditionally would make two live terminals trade
@@ -190,10 +189,7 @@ export function applyBridgeHubRegistration({ registry, request, remoteAddress, n
 
 /**
  * Read-time projection for the aggregate `/projects/` view and per-project
- * routing. Never mutates or drops entries — a terminal that stopped
- * heartbeating shows as 'offline' forever, not gone, until it re-registers, a
- * different terminal explicitly adopts the project, or a different terminal
- * claims it while this one is past the TTL (see applyBridgeHubRegistration).
+ * routing. Marks retained routes offline without mutating the registry.
  */
 export function projectBridgeHubRegistry({ registry, now = new Date(), ttlMs = BRIDGE_HUB_HEARTBEAT_TTL_MS }) {
   if (!validRegistry(registry)) {

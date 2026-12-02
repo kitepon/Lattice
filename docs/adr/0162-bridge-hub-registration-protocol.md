@@ -49,6 +49,10 @@ hub server実装（bh2）・端末heartbeat実装（bh3）・配備（bh5）は�
    ソケット・時計・ディスクを一切読み書きしない（`now`・`remoteAddress`は呼出側が渡す）。
    I/O・永続化・ロック・HTTPルーティングはbh2（hub server）が別途構築する。
 
+Decision 6 describes the original hub behavior. The
+[public hub terminal registry data flow](../architecture/dfd-bridge-persistence.md#public-hub-terminal-registry)
+records the current on-disk expiry. Decision 7's projection remains pure.
+
 ## 非目標
 
 - hub serverのHTTP実装、永続化フォーマット、`/events` SSE中継——bh2/bh4の範囲。

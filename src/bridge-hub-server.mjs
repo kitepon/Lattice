@@ -32,7 +32,7 @@ import path from 'node:path';
 import { domainToASCII } from 'node:url';
 
 import {
-  applyBridgeHubRegistration, BRIDGE_HUB_HEARTBEAT_TTL_MS, BridgeHubProtocolError,
+  applyBridgeHubRegistration, BRIDGE_HUB_HEARTBEAT_INTERVAL_MS, BRIDGE_HUB_HEARTBEAT_TTL_MS, BridgeHubProtocolError,
   projectBridgeHubRegistry, validateBridgeHubRegistryEntry,
 } from './bridge-hub-protocol.mjs';
 import { escapeHtml, renderBridgeHubLanding } from './bridge-hub-landing.mjs';
@@ -198,11 +198,9 @@ function respondProjectStatus(incoming, response, status, code, projectId, reque
   response.end(html);
 }
 
-// --- A single async mutex guarding the registration critical section
-// (read -> apply -> write) against two concurrent registration requests
-// racing each other's read before either has written, which would lose one
-// terminal's update. File-level durability (atomic rename, 0600, a lock
-// file) is a separate concern owned by writeBridgeHubRegistry below. ---
+// Registration and expiry share the read -> apply -> write critical section
+// so a sweep cannot erase a heartbeat it has not seen. File durability is
+// owned by writeBridgeHubRegistry below.
 
 function createMutex() {
   let queue = Promise.resolve();
@@ -454,7 +452,19 @@ export async function startBridgeHubServer({
     read: () => readBridgeHubRegistry({ env }),
     write: (entries) => writeBridgeHubRegistry({ env, entries }),
   };
-  const registrationLock = createMutex();
+  const registryLock = createMutex();
+
+  function expireRegistrations() {
+    return registryLock(async () => {
+      const entries = await store.read();
+      const cutoff = now().getTime() - ttlMs - BRIDGE_HUB_HEARTBEAT_INTERVAL_MS;
+      const retained = entries.filter((entry) => !(Date.parse(entry.last_seen_at) <= cutoff));
+      if (retained.length < entries.length) await store.write(retained);
+    }).catch(() => {
+      process.emitWarning('hub could not remove expired terminal registrations',
+        { code: 'LATTICE_BRIDGE_HUB_EXPIRY_FAILED' });
+    });
+  }
 
   async function handleRegister(incoming, response) {
     if (incoming.method !== 'POST') {
@@ -480,7 +490,7 @@ export async function startBridgeHubServer({
     }
     let result;
     try {
-      result = await registrationLock(async () => {
+      result = await registryLock(async () => {
         const entries = await store.read();
         const applied = applyBridgeHubRegistration({
           registry: entries, request, remoteAddress, now: now(), ttlMs,
@@ -658,15 +668,29 @@ export async function startBridgeHubServer({
   const boundAddress = server.address();
   const actualPort = typeof boundAddress === 'object' && boundAddress !== null ? boundAddress.port : port;
   let closed = false;
+  let expiryTimer;
+  let expiry;
+  function scheduleExpiry() {
+    expiryTimer = setTimeout(() => {
+      expiry = expireRegistrations().then(() => {
+        if (!closed) scheduleExpiry();
+      });
+    }, BRIDGE_HUB_HEARTBEAT_INTERVAL_MS);
+    expiryTimer.unref();
+  }
+  await expireRegistrations();
+  scheduleExpiry();
   return Object.freeze({
     host: listenAddress,
     port: actualPort,
     close: async () => {
       if (closed) return;
       closed = true;
+      clearTimeout(expiryTimer);
       const completion = new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       server.closeAllConnections?.();
       await completion;
+      await expiry;
     },
   });
 }

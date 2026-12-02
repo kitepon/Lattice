@@ -80,3 +80,16 @@ remain running. Clearing its pidfile does not prove that process has exited.
 shortcut: no boot/login persistence on Linux (containers restart the seat's
 `setup.sh`, which re-runs `bridge reconfigure`); upgrade to a `systemd --user`
 unit when a Linux seat runs on a host with a user session manager.
+
+## Public hub terminal registry
+
+The hub daemon (`bin/lattice-hub.mjs`) owns one active `terminals.json` under
+`LATTICE_HUB_RUNTIME_DIR` or `~/.lattice/hub`. The disk format and the
+[registration protocol](../adr/0162-bridge-hub-registration-protocol.md) stay compatible.
+
+| Flow | Input and output | State owner |
+|---|---|---|
+| Bridge heartbeat → hub registration → `applyBridgeHubRegistration` | Complete list of served projects, terminal fields and the socket peer address → accepted routes | The hub updates `terminals.json` atomically under its registry mutex. |
+| Visitor → hub project proxy → terminal bridge | Hub reads a live route and uses its address and port as the upstream socket destination, including after a hub restart. At 90 seconds without a heartbeat the route is shown offline and the proxy reports 503. | The same registry supplies the route. The visitor request does not write it. |
+| Hub start → registry cleanup → subsequent sweeps | At startup and every heartbeat interval (30 seconds), remove rows whose last heartbeat was at least 120 seconds ago. The extra 30 seconds allows one heartbeat interval of offline status. A row normally leaves the file within 150 seconds of its last heartbeat, even with no visitors or registrations. | Cleanup shares the heartbeat mutex across read, filter and atomic write. Error emits a warning and retries on the next sweep. Shutdown cancels the timer and lets a running cleanup finish. |
+| Expired project → ordinary heartbeat | An expired route is unknown (404) until a bridge advertises the project again. | The ordinary heartbeat restores its route without operator action. |

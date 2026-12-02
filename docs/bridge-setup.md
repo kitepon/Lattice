@@ -210,6 +210,12 @@ hubへ繋いでいる端末では、`runtime.last_heartbeat`が最後にhubへ�
 無いprojectは配信から外れる。heartbeatの90秒TTLは、配信そのものが止まった時
 （daemon停止）にofflineへ落とすためのもので、鮮度窓ではない。
 
+The hub keeps the offline status for one further heartbeat interval (30 seconds).
+Starting at 120 seconds since the last heartbeat, its startup or next 30-second
+cleanup removes the route from `terminals.json`. A returning terminal advertises
+its projects again through the normal heartbeat. See the
+[hub registry data flow](https://github.com/kitepon/Lattice/blob/main/docs/architecture/dfd-bridge-persistence.md#public-hub-terminal-registry).
+
 ### 焼き込むnode pathの選び方（ADR 0163）
 
 常駐設定へ焼くnodeのpathは、版付きの実体（homebrewの`Cellar/node/<version>/bin/node`、nvm-windowsの
