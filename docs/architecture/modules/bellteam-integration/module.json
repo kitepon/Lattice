@@ -1,0 +1,19 @@
+{
+  "title": "BellTeam Lattice integration",
+  "owner": "Flora",
+  "botId": "bot-7e777fe5",
+  "scope": "Consumes the published package and versioned chart CLI in BellTeam's own module.",
+  "external": true,
+  "provides": [],
+  "uses": [
+    {
+      "module": "display-distribution",
+      "port": "Published @quolu/lattice npm package"
+    },
+    {
+      "module": "plan",
+      "port": "contract: lattice CLI only (K1-K8, a102): charts list/source, chart set/repo, todo"
+    }
+  ],
+  "source": []
+}

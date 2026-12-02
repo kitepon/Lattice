@@ -1,0 +1,41 @@
+{
+  "title": "Display and distribution",
+  "owner": "Snow White",
+  "botId": "bot-fc291ae4",
+  "scope": "Dashboard and Gantt display, bridge and hub delivery, Linux persistence, seat display and authorized package publication. Coordinates architecture, role contracts and integration acceptance.",
+  "external": false,
+  "provides": [
+    "lattice-dashboard and Gantt display",
+    "Lattice bridge and hub",
+    "Published @quolu/lattice npm package"
+  ],
+  "uses": [
+    {
+      "module": "store",
+      "port": "readTodoStoreForDisplay and readTodoStoreDisplaySource"
+    }
+  ],
+  "source": [
+    ".github/workflows/publish.yml",
+    "bin/lattice-bridge-supervisor.mjs",
+    "bin/lattice-bridge.mjs",
+    "bin/lattice-dashboard-supervisor.mjs",
+    "bin/lattice-dashboard.mjs",
+    "scripts/verify-release-commit.mjs",
+    "src/bridge-cli.mjs",
+    "src/bridge-config.mjs",
+    "src/bridge-detached-supervisor.mjs",
+    "src/bridge-hub-protocol.mjs",
+    "src/bridge-hub-server.mjs",
+    "src/bridge-server.mjs",
+    "src/dashboard-delivery.mjs",
+    "src/dashboard-supervisor.mjs",
+    "src/todo-cli.mjs#createTodoGanttDisplayServing",
+    "src/todo-cli.mjs#renderTodoGanttForProject",
+    "src/todo-dashboard-registry.mjs",
+    "src/todo-gantt-display.mjs",
+    "src/todo-gantt-html.mjs",
+    "src/todo-gantt-layout.mjs",
+    "src/todo-gantt-live.mjs"
+  ]
+}

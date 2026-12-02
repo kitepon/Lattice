@@ -1,0 +1,19 @@
+{
+  "title": "CodeGraph",
+  "owner": "Neve",
+  "botId": "bot-383145be",
+  "scope": "Bundled Sensor indexing and source observations, symbol and range resolution, touched functions, code MCP, and function-split verification.",
+  "external": false,
+  "provides": [
+    "Observe / Resolve / Touched",
+    "verifyFunctionSplit",
+    "lattice-mcp code tools"
+  ],
+  "uses": [],
+  "source": [
+    "bin/lattice-mcp.mjs",
+    "sensor/",
+    "src/function-split-verify.mjs",
+    "src/sensor-cli.mjs"
+  ]
+}

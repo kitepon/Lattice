@@ -1,0 +1,30 @@
+{
+  "title": "Store",
+  "owner": "Ludmilla",
+  "botId": "bot-d93014d1",
+  "scope": "Durable plan, task, chart and derived records. Publishes Store transactions and handles locking, recovery, journal lineage and versioned readers.",
+  "external": false,
+  "provides": [
+    "readTodoStore",
+    "appendTodoEvent and plan revision publication",
+    "readTodoChartMeta and writeTodoChartMeta",
+    "readTodoStoreForDisplay and readTodoStoreDisplaySource",
+    "witness and task-relation artifacts"
+  ],
+  "uses": [],
+  "source": [
+    "src/store-lock.mjs",
+    "src/todo-cli.mjs#appendNote",
+    "src/todo-note-store.mjs",
+    "src/todo-notice-store.mjs",
+    "src/todo-relation-store.mjs",
+    "src/todo-split-store.mjs",
+    "src/todo-store-cache.mjs",
+    "src/todo-store-git-transaction.mjs",
+    "src/todo-store-view.mjs#todoTaskCarrySemantics",
+    "src/todo-store-worktree-eol.mjs",
+    "src/todo-store.mjs",
+    "src/todo-verified-receipts.mjs",
+    "src/todo-version-memo.mjs"
+  ]
+}

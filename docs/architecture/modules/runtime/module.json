@@ -1,0 +1,48 @@
+{
+  "title": "Runtime",
+  "owner": "Tove",
+  "botId": "bot-f5890d37",
+  "scope": "Run control, attempt and worker lifecycle, execution conflicts and replanning, runtime lock recovery, the managed daemon, and runtime error reporting.",
+  "external": false,
+  "provides": [
+    "Runtime run, hold, commit and resume",
+    "Runtime error reporting"
+  ],
+  "uses": [
+    {
+      "module": "plan",
+      "port": "Plan bindings and independence readiness"
+    },
+    {
+      "module": "store",
+      "port": "readTodoStore"
+    },
+    {
+      "module": "store",
+      "port": "witness and task-relation artifacts"
+    }
+  ],
+  "source": [
+    "src/runtime-adapter-registry.mjs",
+    "src/runtime-cli.mjs",
+    "src/runtime-contracts.mjs",
+    "src/runtime-control-store.mjs",
+    "src/runtime-controller-protocol.mjs",
+    "src/runtime-decision-verifier.mjs",
+    "src/runtime-diff-observer.mjs",
+    "src/runtime-driver-state.mjs",
+    "src/runtime-engine.mjs",
+    "src/runtime-error-reporting.mjs",
+    "src/runtime-errors.mjs",
+    "src/runtime-event-store.mjs",
+    "src/runtime-front-end.mjs",
+    "src/runtime-gate-store.mjs",
+    "src/runtime-hold-recompile.mjs",
+    "src/runtime-lifecycle-lock.mjs",
+    "src/runtime-managed-supervisor.mjs",
+    "src/runtime-multi-epoch-store.mjs",
+    "src/runtime-pull-intake.mjs",
+    "src/runtime-scripted-adapter-controller.mjs",
+    "src/runtime-work-order-controller.mjs"
+  ]
+}

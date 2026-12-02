@@ -84,6 +84,20 @@ Authoring inputs, the seat command surface and the error shape follow the
 | Release publication | `.github/workflows/publish.yml`: `workflow_run` of `CI` (green `push` on `main`, same repository) and manual `workflow_dispatch`; decide, sensor build, packed smoke, `npm publish` via OIDC; [release publication flow](dfd-release-publish.md) | No repository state; the registry version is the only thing written, by `npm publish` | Product gate result (CI contract); `prepublishOnly` = `scripts/verify-release-commit.mjs`; maintainers dispatch it for a retry | Skips green when nothing is to be published; fails with a reason on an unreachable registry, a missing green `CI` run (dispatch) or a rejected publish; every refusal has an exit in the flow's state diagram |
 | Retired research | 33 source modules explicitly declared by `scripts/verify-product-reachability.mjs` at baseline; RC1–RC4 compilers/campaigns and experimental executors | No active product state; historical experiments remain in Git history and RAG/ADR records | No import path from product bins; historical tests and witness-generation path strings only | S2 removes these source modules and their exclusive tests, removes stale allowlists and obsolete generation references. Live compilers, seam transforms, adapters, runtime and sensor are retained. |
 
+## Owner lookup
+
+The module manifests expose the current boundaries for `assign-owner`. The five Lattice owners are
+[Plan/lifecycle](modules/plan/module.json), [Store](modules/store/module.json),
+[CodeGraph](modules/codegraph/module.json), [Runtime](modules/runtime/module.json), and
+[Display and distribution](modules/display-distribution/module.json).
+[BellTeam integration](modules/bellteam-integration/module.json) records the external consumer of
+the published package and the [chart CLI contract](dfd-charts-read.md).
+
+For a shared source file, look up the owned function by passing
+`--file <path>#<function>` to `who-owns.mjs`. The function-level rows below identify
+additional code in shared files. This lookup uses the existing interfaces, including the
+[Store display read](dfd-store-display-read.md) and [release publication](dfd-release-publish.md).
+
 ## Function ownership in shared source files
 
 The [light revision flow](dfd-plan-revise.md) owns w1b's authored full-state input,
