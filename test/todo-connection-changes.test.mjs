@@ -110,3 +110,35 @@ test('no edge, a bad change and an unusable chart are answered per change; nothi
     assert.equal(typeof answer.results[0].reason, 'string');
   }
 });
+
+// The Owner's no-deadlock rule: a settled and a removed entry must survive the waiting chart's later writes and the
+// stale-binding repair (the target chart's revision makes the pinned topology stale) and never re-block.
+test('a settled and a removed entry stay ended across the target chart revision, a repair-bearing write and a waiting-chart revision', async (context) => {
+  const { root, beta, ok, apply, settled, removed } = await charts(context);
+  const plan = (chart, key, ids) => writeFile(path.join(root, chart, 'plan2.json'), JSON.stringify({
+    schema: 'lattice.plan_create_input.v5', plan_key: key, phases: [{ phase_id: 'p', title: 'phase' }],
+    tasks: ids.map((id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-c', design_memo: 'NO_PLAN' })), hard_dependencies: [] }));
+  await plan('beta', 'b', ['R', 'S']);
+  ok('beta', ['plan', 'revise', '--plan', 'b', '--input', 'plan2.json']);
+  ok('beta', ['todo', 'connect', 'condition', 'add', '--plan', 'b', '--task', 'S', '--to', 'task:alpha/a/P', '--reason', 'S uses P']);
+  const R = { to: { project_id: 'beta', plan_key: 'b', task_id: 'R' } };
+  const S = { to: { project_id: 'beta', plan_key: 'b', task_id: 'S' } };
+  assert.deepEqual(statuses(await apply({ ...R, ...settled }, { ...S, ...removed('target_content_changed') })), ['applied', 'applied']);
+  const shown = () => ['R', 'S'].map((task) => ok('beta', ['todo', 'show', '--plan', 'b', '--task', task, '--json'])
+    .prerequisites.connections.map(({ state, state_reason: reason }) => [state, reason ?? null]));
+  const ready = () => ok('beta', ['todo', 'status', '--json']).next_ready.map(({ task_id: id }) => id).sort();
+  const want = [[['settled', 'target_done']], [['gone', 'target_content_changed']]];
+  assert.deepEqual([shown(), ready()], [want, ['R', 'S']]);
+  // The target chart changes its topology: every pin on it is now stale.
+  await plan('alpha', 'a', ['P', 'Q']);
+  ok('alpha', ['plan', 'revise', '--plan', 'a', '--input', 'plan2.json']);
+  // A locked write on the waiting chart (the repair runs after it), then a revision of the waiting chart itself.
+  assert.deepEqual(statuses(await apply({ ...R, ...settled })), ['already']);
+  assert.deepEqual([shown(), ready()], [want, ['R', 'S']]);
+  await plan('beta', 'b', ['R', 'S', 'C']);
+  ok('beta', ['plan', 'revise', '--plan', 'b', '--input', 'plan2.json']);
+  assert.deepEqual(ready(), ['C', 'R', 'S']);
+  // No open edge is left or made anywhere: nothing can block R or S again.
+  assert.deepEqual((await readTodoOutgoingConnections({ repoRoot: beta })).edges.filter(({ resolution }) => resolution === null), []);
+  assert.equal(ok('beta', ['todo', 'start', '--plan', 'b', '--task', 'S']).status, 'in-progress');
+});
