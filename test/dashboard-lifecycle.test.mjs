@@ -423,6 +423,22 @@ test('dashboardはstore診断の変化を親へ保存し配信集合とhealth契
     assert.deepEqual(after, health);
   });
 
+test('idle dashboard stops rewriting its lifecycle record after the first periodic sync (F19)',
+  { timeout: 30_000 }, async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'lattice-dashboard-idle-record-'));
+    registerManagedDaemonFixture(t, root);
+    const env = { ...process.env, LATTICE_DASHBOARD_RUNTIME_DIR: root, LATTICE_DASHBOARD_PORT: '0' };
+    await registerTodoDashboardActivity({ env, repoRoot: process.cwd(), projectId: 'lattice',
+      displayName: 'Lattice', sessionId: 'idle-record-fixture' });
+    const daemon = await ensureTodoDashboardDaemon({ env });
+    const read = async () => (await readLifecycleRuns(root)).find((run) => run.child?.pid === daemon.pid);
+    const settled = await until(read, (run) => run?.phase === 'periodic_sync');
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    const later = await read();
+    assert.deepEqual(later.events, settled.events, 'three idle syncs add no lifecycle event (no rewrite)');
+    assert.equal(later.state, 'active');
+  });
+
 test('親journalは6つのstore診断を有限phaseとして保持する', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'lattice-dashboard-store-phase-'));
   registerManagedDaemonFixture(t, root);
