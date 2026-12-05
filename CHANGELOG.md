@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.122.1 — 2026-12-06
+
+Fixes from the comprehensive audit's phase-2 usability re-check. [PR #326](https://github.com/kitepon/Lattice/pull/326)
+
+- Public hub: when a project's terminal cannot be reached (504 connect/headers timeout, 502 refused), a browser gets the same branded page as an unknown or offline project, with a plain sentence and links back; API clients keep the JSON. Live streams that lose their terminal are still only closed.
+- Public hub: notice pages follow `/en/` and `?lang=en` (English text, `lang="en"`, English links).
+
 ## 0.122.0 — 2026-12-06
 
 Performance fixes from the comprehensive audit phase 2 (each measured before and after with the audit's method), and the phase-1 wording fix. [PR #309](https://github.com/kitepon/Lattice/pull/309) · [#310](https://github.com/kitepon/Lattice/pull/310) · [#311](https://github.com/kitepon/Lattice/pull/311) · [#312](https://github.com/kitepon/Lattice/pull/312) · [#313](https://github.com/kitepon/Lattice/pull/313) · [#314](https://github.com/kitepon/Lattice/pull/314) · [#315](https://github.com/kitepon/Lattice/pull/315) · [#316](https://github.com/kitepon/Lattice/pull/316) · [#317](https://github.com/kitepon/Lattice/pull/317) · [#318](https://github.com/kitepon/Lattice/pull/318) · [#319](https://github.com/kitepon/Lattice/pull/319) · [#320](https://github.com/kitepon/Lattice/pull/320) · [#321](https://github.com/kitepon/Lattice/pull/321) · [#322](https://github.com/kitepon/Lattice/pull/322) · [#323](https://github.com/kitepon/Lattice/pull/323) · [#324](https://github.com/kitepon/Lattice/pull/324)
