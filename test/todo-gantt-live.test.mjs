@@ -542,3 +542,37 @@ test('F14: 選んだ工程はURLの#task=に残り、再読込で同じ工程が
   assert.equal(fresh.detail.hidden, true);
   assert.deepEqual(fresh.urls, []);
 });
+
+test('SEC-164: dashboardはloopback名と自分のportのHostだけに答え、別Hostや外のOriginは403', async (context) => {
+  const registry = createTodoGanttProjectRegistry([]);
+  const dashboard = await startTodoGanttDashboardServer({ registry, port: 0, shutdownSecret: 's'.repeat(32), onShutdown: () => {} });
+  context.after(() => dashboard.close());
+  const ask = (headers) => new Promise((resolve, reject) => {
+    httpGet({ host: '127.0.0.1', port: dashboard.port, path: '/__lattice/health', headers }, (response) => {
+      response.resume(); response.on('end', () => resolve(response.statusCode));
+    }).on('error', reject);
+  });
+  assert.equal(await ask({ host: `127.0.0.1:${dashboard.port}` }), 200);
+  assert.equal(await ask({ host: `localhost:${dashboard.port}` }), 200);
+  assert.equal(await ask({ host: `evil.example:${dashboard.port}` }), 403, 'DNS rebinding: attacker Host');
+  assert.equal(await ask({ host: `127.0.0.1:${dashboard.port + 1}` }), 403, 'wrong port');
+  assert.equal(await ask({ host: `127.0.0.1:${dashboard.port}`, origin: 'https://evil.example' }), 403);
+  assert.equal(await ask({ host: `127.0.0.1:${dashboard.port}`, origin: `http://localhost:${dashboard.port}` }), 200);
+  assert.equal(await ask({ host: `127.0.0.1:${dashboard.port}`, origin: 'https://lattice.example', 'x-lattice-surface': 'public-hub' }), 200,
+    'a hub-relayed request keeps its public Origin');
+});
+
+test('SEC-164: shutdownは起動時の鍵を示した時だけ受理される', async (context) => {
+  let stopped = 0;
+  const secret = 'k'.repeat(32);
+  const dashboard = await startTodoGanttDashboardServer({ registry: createTodoGanttProjectRegistry([]), port: 0,
+    shutdownSecret: secret, onShutdown: () => { stopped += 1; } });
+  context.after(() => dashboard.close());
+  const post = (headers) => fetch(`http://127.0.0.1:${dashboard.port}/__lattice/shutdown`, { method: 'POST', headers });
+  assert.equal((await post({})).status, 403);
+  assert.equal((await post({ 'x-lattice-shutdown-secret': 'wrong' })).status, 403);
+  assert.equal(stopped, 0);
+  assert.equal((await post({ 'x-lattice-shutdown-secret': secret })).status, 202);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stopped, 1);
+});

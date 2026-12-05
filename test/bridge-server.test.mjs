@@ -379,3 +379,27 @@ test('Host allowlist不一致を421で拒否しDNS rebinding originへ工程情�
   assert.match(result.body, /BRIDGE_HOST_NOT_ALLOWED/u);
   assert.equal(requests, 0);
 });
+
+test('SEC-164: bridgeはGET/HEAD以外と/__lattice/配下をupstreamへ流さず、client指定のsurfaceは hub印だけ通す', async (context) => {
+  const seen = [];
+  const upstream = await upstreamServer((request, response) => {
+    seen.push({ method: request.method, url: request.url, surface: request.headers['x-lattice-surface'] ?? null });
+    response.end('ok');
+  });
+  context.after(() => close(upstream));
+  const config = { enabled: true, listen: { address: '127.0.0.1', port: 0 }, allowed_hosts: ['127.0.0.1'],
+    upstream: { mode: 'url', url: `http://127.0.0.1:${portOf(upstream)}/` } };
+  const bridge = await startBridgeServer({ config });
+  context.after(() => bridge.close());
+  const base = `http://127.0.0.1:${bridge.port}`;
+  assert.equal((await fetch(`${base}/__lattice/shutdown`, { method: 'POST' })).status, 404);
+  assert.equal((await fetch(`${base}/__lattice/shutdown`)).status, 404);
+  assert.equal((await fetch(`${base}/%5f_lattice/shutdown`, { method: 'POST' })).status, 404);
+  assert.equal((await fetch(`${base}/projects/x/`, { method: 'POST', body: 'x' })).status, 405);
+  assert.deepEqual(seen, [], 'nothing above reached the dashboard');
+  await fetch(`${base}/projects/x/`, { headers: { 'x-lattice-surface': 'local' } });
+  await fetch(`${base}/projects/x/`, { headers: { 'x-lattice-surface': 'public-hub' } });
+  await fetch(`${base}/projects/x/`, { method: 'HEAD' });
+  assert.deepEqual(seen.map((entry) => [entry.method, entry.surface]),
+    [['GET', null], ['GET', 'public-hub'], ['HEAD', null]]);
+});

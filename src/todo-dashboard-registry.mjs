@@ -380,6 +380,10 @@ function daemonRecordRef(refs, pid) {
   return path.join(refs.daemons, `${pid}.json`);
 }
 
+function shutdownSecretRef(refs, pid) {
+  return path.join(refs.daemons, `${pid}.shutdown-secret`);
+}
+
 /**
  * daemonごとの記録。descriptorは1枚しか無いので、そこから落ちたdaemonは二度と誰にも
  * 観測されず、生きたまま不死になる（2026-08-03に2重起動を実測）。descriptorの所有者は
@@ -419,7 +423,10 @@ async function sweepDaemonRecords(refs, { isProcessAlive, keep = null }) {
   const live = [];
   for (const record of await readDaemonRecords(refs)) {
     if (record.pid === keep || await isProcessAlive(record.pid)) live.push(record);
-    else await rm(daemonRecordRef(refs, record.pid), { force: true });
+    else {
+      await rm(daemonRecordRef(refs, record.pid), { force: true });
+      await rm(shutdownSecretRef(refs, record.pid), { force: true });
+    }
   }
   return live;
 }
@@ -441,10 +448,13 @@ function signalIfPresent(signalProcess, pid, signal) {
   }
 }
 
-async function requestDaemonShutdown(descriptor) {
+async function requestDaemonShutdown(descriptor, env = process.env) {
   try {
+    // SEC-164: the daemon that wrote a secret requires it; one from before this change has none and needs none.
+    const secret = await readFile(shutdownSecretRef(paths(env), descriptor.pid), 'utf8').catch(() => null);
     const response = await fetch(`http://127.0.0.1:${descriptor.port}/__lattice/shutdown`, {
       method: 'POST', signal: AbortSignal.timeout(500),
+      headers: secret === null ? {} : { 'x-lattice-shutdown-secret': secret.trim() },
     });
     return response.status === 202;
   } catch {
@@ -496,6 +506,7 @@ async function reapStrayDaemons(refs, keepPid, { signalProcess, isProcessAlive, 
     if (record.pid === keepPid) continue;
     if (await stopStrayDaemon(record, { signalProcess, isProcessAlive, timeoutMs })) {
       await rm(daemonRecordRef(refs, record.pid), { force: true });
+      await rm(shutdownSecretRef(refs, record.pid), { force: true });
     }
   }
 }
@@ -548,6 +559,14 @@ export async function writeTodoDashboardDaemonRecord({ port, env = process.env }
   return record;
 }
 
+/** The per-daemon shutdown secret: 0600, next to the daemon's own record, gone with it. */
+export async function writeTodoDashboardShutdownSecret({ secret, env = process.env }) {
+  const refs = paths(env);
+  await mkdir(refs.daemons, { recursive: true, mode: 0o700 });
+  const ref = shutdownSecretRef(refs, process.pid);
+  await writeFile(ref, `${secret}\n`, { encoding: 'utf8', mode: 0o600 });
+}
+
 export async function writeTodoDashboardDaemonDescriptor({ port, env = process.env }) {
   const refs = paths(env);
   // 直接descriptorを公開する呼出面でも、孤児を再発見できるdaemon固有記録を先に置く。
@@ -557,7 +576,9 @@ export async function writeTodoDashboardDaemonDescriptor({ port, env = process.e
 
 /** 自分の記録だけを消す。descriptorは起動側が所有するので、死ぬ側からは触らない。 */
 export async function forgetTodoDashboardDaemonRecord({ env = process.env } = {}) {
-  await rm(daemonRecordRef(paths(env), process.pid), { force: true });
+  const refs = paths(env);
+  await rm(daemonRecordRef(refs, process.pid), { force: true });
+  await rm(shutdownSecretRef(refs, process.pid), { force: true });
 }
 
 export async function ensureTodoDashboardDaemon({ env = process.env, spawnDaemon = spawnSupervisedDashboard,

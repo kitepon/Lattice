@@ -1,4 +1,4 @@
-import { access, lstat, mkdir, open, unlink } from 'node:fs/promises';
+import { access, lstat, mkdir, open, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runHooksCli, resolveStableNodePath } from './hooks-cli.mjs';
@@ -72,6 +72,38 @@ async function configureHost(host, options, statusOnly) {
   return result;
 }
 
+/** A lock records its owner and time, so a setup that was killed cannot block later ones forever. */
+const SETUP_LOCK_MAX_AGE_MS = 10 * 60_000;
+
+async function setupLockIsStale(lockPath) {
+  let owner = null;
+  try { owner = JSON.parse(await readFile(lockPath, 'utf8')); } catch (error) {
+    if (error?.code === 'ENOENT') return false;
+  }
+  const age = Date.now() - Date.parse(owner?.created_at ?? '');
+  if (Number.isSafeInteger(owner?.pid) && owner.pid > 0) {
+    try { process.kill(owner.pid, 0); } catch (error) { if (error?.code === 'ESRCH') return true; }
+  }
+  // An unreadable or ownerless file (a setup killed between create and write) falls back to its age.
+  const info = await lstat(lockPath).catch(() => null);
+  const written = Number.isFinite(age) ? age : (info === null ? 0 : Date.now() - info.mtimeMs);
+  return written > SETUP_LOCK_MAX_AGE_MS;
+}
+
+async function acquireSetupLock(lockPath) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let lock;
+    try { lock = await open(lockPath, 'wx', 0o600); } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (attempt === 0 && await setupLockIsStale(lockPath)) { await unlink(lockPath).catch(() => {}); continue; }
+      throw setupError('SETUP_BUSY', '同じAI設定へのLattice setupが実行中です');
+    }
+    await lock.writeFile(`${JSON.stringify({ pid: process.pid, created_at: new Date().toISOString() })}\n`);
+    return lock;
+  }
+  throw setupError('SETUP_BUSY', '同じAI設定へのLattice setupが実行中です');
+}
+
 export async function runSetupCli({ argv, stdout, env = process.env, platform = process.platform,
   execPath = process.execPath, mcpBin = path.join(root, 'bin/lattice-mcp.mjs'),
   hookSource = { execPath, binPath: path.join(root, 'bin/lattice.mjs') }, probe = probeSetupMcp }) {
@@ -110,10 +142,7 @@ export async function runSetupCli({ argv, stdout, env = process.env, platform = 
       if (!statusOnly) {
         await mkdir(paths.directory, { recursive: true });
         if (!(await lstat(paths.directory)).isDirectory()) throw setupError('CONFIG_PATH_UNSUPPORTED', 'AI設定directoryが通常directoryではありません');
-        try { lock = await open(lockPath, 'wx', 0o600); } catch (error) {
-          if (error.code === 'EEXIST') throw setupError('SETUP_BUSY', '同じAI設定へのLattice setupが実行中です');
-          throw error;
-        }
+        lock = await acquireSetupLock(lockPath);
       }
       results.push(await configureHost(host, options, statusOnly));
     } catch (error) { results.push({ host, mcp: typed(error), hooks: typed(error) }); }
