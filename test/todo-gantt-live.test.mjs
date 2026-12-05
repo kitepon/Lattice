@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { get as httpGet } from 'node:http';
 import { connect } from 'node:net';
+import { gunzipSync } from 'node:zlib';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
@@ -114,8 +116,11 @@ test('live gantt controllerはping差分を回収し62.5秒の途絶で接続を
     emit(name, data) { this.listeners.get(name)?.({ data: JSON.stringify(data) }); }
   }
   const badge = { setAttribute() {}, style: {}, textContent: '' };
+  const documentListeners = new Map();
+  const fakeDocument = { createElement: () => badge, body: { append() {} }, hidden: false,
+    addEventListener: (name, listener) => documentListeners.set(name, listener) };
   runInNewContext(controller, {
-    document: { createElement: () => badge, body: { append() {} } },
+    document: fakeDocument,
     EventSource: FakeEventSource,
     location: { reload: () => { reloads += 1; } },
     Date: { now: () => now },
@@ -137,6 +142,58 @@ test('live gantt controllerはping差分を回収し62.5秒の途絶で接続を
   watchdog.callback();
   assert.equal(streams[0].closed, true);
   assert.equal(streams.length, 2);
+
+  // F6: a hidden tab drops its stream, so the server stops polling for it; showing it reconnects, and the
+  // first state event reloads the page if the chart moved meanwhile.
+  fakeDocument.hidden = true;
+  documentListeners.get('visibilitychange')();
+  assert.equal(streams[1].closed, true);
+  now += 120_000;
+  watchdog.callback();
+  assert.equal(streams.length, 2);
+  fakeDocument.hidden = false;
+  documentListeners.get('visibilitychange')();
+  assert.equal(streams.length, 3);
+  streams[2].emit('state', { head_digest: 'c'.repeat(64) });
+  assert.equal(reloads, 2);
+});
+
+test('F1: 同時の読み直しは1回の描画を共有し、gzipを受ける相手には圧縮して返す', async (context) => {
+  const head = 'a'.repeat(64);
+  let renders = 0;
+  const live = await startTodoGanttLiveServer({
+    projectId: 'shared-project',
+    port: 0,
+    render: async () => {
+      renders += 1;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { html: '<!doctype html><html><head></head><body>shared</body></html>', head_digest: head };
+    },
+    readHead: async () => head,
+  });
+  context.after(() => live.close());
+  const pages = await Promise.all(Array.from({ length: 5 }, () => fetch(live.url).then((response) => response.text())));
+  assert.equal(renders, 1);
+  assert.ok(pages.every((page) => page.includes('shared')));
+  await fetch(live.url);
+  assert.equal(renders, 2, 'a later request renders again');
+
+  const raw = (encoding) => new Promise((resolve, reject) => {
+    httpGet(live.url, { headers: { 'accept-encoding': encoding } }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => resolve({ headers: response.headers, body: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+  const zipped = await raw('br, gzip');
+  assert.equal(zipped.headers['content-encoding'], 'gzip');
+  assert.equal(zipped.headers.vary, 'accept-encoding');
+  assert.match(gunzipSync(zipped.body).toString('utf8'), /shared/u);
+  for (const encoding of ['identity', 'gzip;q=0']) {
+    const plain = await raw(encoding);
+    assert.equal(plain.headers['content-encoding'], undefined);
+    assert.match(plain.body.toString('utf8'), /shared/u);
+  }
 });
 
 test('live ganttはloopback限定でHTMLを配信しhead変更をSSE通知する', async (context) => {

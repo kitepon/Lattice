@@ -63,6 +63,22 @@ who is reading and in which language. Nothing here reads or writes the Store.
 | English | page → `englishGanttHtml` (`todo-gantt-english.mjs`): each text node and attribute value replaced by a whole-value phrase or pattern; `<html lang>` → `en`; live-status strings in the controller script | The embedded JSON data and styles are untouched; an author's text stays unless it is exactly a viewer phrase. A phrase without an entry stays Japanese (recorded shortcut). |
 | Selected task (F14) | controller `select` → `history.replaceState(…'#task=<plan>/<task>')`; overview/Escape removes it; on load `#task=` selects the matching detail | Live reloads (`location.reload()`) and shared links keep the hash, so the same task opens again. An unknown task id leaves the overview. |
 
+### Serving cost (performance audit 2026-12-05: F1, F6, F14)
+
+Nothing here changes what a page shows for a given chart state; only how often it is computed and how it travels.
+
+| Step | Input → output | Failure / automatic exit |
+|---|---|---|
+| Shared render (F1) | page requests for one project while its `render` runs → that one render; `liveHtml` (surface, language) still runs per request | A shared render can predate a request by at most one render. The page carries the head it was drawn from, so the SSE `state` comparison reloads it if the chart moved meanwhile. A failed render fails every request that shared it (500 as before); the next request renders again. |
+| Shared head (F1/F6) | the poll and every new SSE connection of one project share one in-flight `readHead` | Same value each caller would have read; nothing is kept after the call settles. |
+| Compression (F1) | `Accept-Encoding` names gzip (not `q=0`) → page body gzip-compressed (about 1/20) with `content-encoding: gzip`; every page response carries `vary: accept-encoding` | SSE, health, list and errors are not compressed. The hub and the bridge relay the header unchanged. |
+| Hidden tab (F6) | `visibilitychange` to hidden → the controller closes its `EventSource` (badge 進捗: 一時停止); visible → reconnect, and the first `state` reloads the page if the head moved | A project with no open stream is not polled. The watchdog does not reconnect a hidden tab. |
+| Layout (F14) | `assignWaves` drains a FIFO (a wave is the longest path from a source, independent of order); `orderLayers` keeps one position map current; gap/port positions are looked up in index maps; crossing bridges hoist their y-range end | Output is byte-identical (layout digests unchanged). Bridges stay proportional to the crossings drawn. |
+
+Not covered here, and still part of a large chart's render time: the note-context projection (F11, Store/notes)
+and `listTodoConnections` rebuilding readiness per task in `renderTodoGanttForProject`; the overlay head
+(`ganttLiveHeadDigest`) is still recomputed on every 500 ms poll while a visible tab is connected.
+
 ### Render notices (u03 D-gantt)
 
 Reading is not writing, so nothing is protected by refusing a drawing. Each former refusal now

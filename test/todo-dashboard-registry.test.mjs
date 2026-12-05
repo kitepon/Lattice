@@ -868,8 +868,8 @@ test('store書き込みのtodo commandが明示serveなしでproject登録とdae
   });
   let stdout = '';
   let stderr = '';
-  // 登録の前段hookはactionより先に走る。存在しないplanを指した`start`は、hookを
-  // 通してからtypedに落ちるので、このrepoのstoreを一切書き換えずに前段だけを見られる。
+  // 存在しないplanを指した`start`はtypedに落ちる。落ちた書き込みも、storeが読めれば
+  // これまでどおり登録する（F20: 失敗時だけ自分でstoreを読む）。このrepoのstoreは書き換えない。
   const code = await runTodoCli({
     argv: ['start', '--plan', 'no-such-plan', '--task', 'no-such-task'], cwd: process.cwd(), env,
     stdout: { write: (value) => { stdout += value; } },
@@ -882,6 +882,32 @@ test('store書き込みのtodo commandが明示serveなしでproject登録とdae
   const registry = await readActiveTodoDashboardProjects({ env });
   assert.equal(registry.length, 1);
   assert.equal(registry[0].project_id, 'lattice');
+});
+
+test('F20: 成功した書込みは、書込みのあとでprojectを登録する', async (context) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'lattice-dashboard-written-'));
+  const repo = path.join(root, 'repo');
+  const runtime = path.join(root, 'runtime');
+  const env = { ...process.env, LATTICE_DASHBOARD_RUNTIME_DIR: runtime,
+    LATTICE_CONFIG_DIR: path.join(root, 'bridge-config'),
+    LATTICE_DASHBOARD_PORT: '0', LATTICE_DASHBOARD_AUTOSTART: '1', LATTICE_TODO_ACTOR_HOST: 'codex',
+    LATTICE_TODO_ACTOR_SESSION: 'session-written', LATTICE_TODO_ACTOR_AGENT: 'root', LATTICE_PROJECT_ID: '' };
+  context.after(() => removeManagedDaemonFixture(root));
+  await mkdir(repo);
+  spawnSync('git', ['init', '--quiet', repo]);
+  await writeFile(path.join(root, 'plan.json'), JSON.stringify({
+    schema: 'lattice.plan_create_input.v5', plan_key: 'a', phases: [{ phase_id: 'p', title: 'phase' }],
+    tasks: [{ task_id: 'T', title: 'T', phase_id: 'p', lane: 'root', design_memo: 'NO_PLAN' }], hard_dependencies: [],
+  }));
+  const created = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/lattice.mjs'), 'plan', 'create',
+    '--input', path.join(root, 'plan.json')], { cwd: repo, encoding: 'utf8', env: { ...env, LATTICE_DASHBOARD_AUTOSTART: '0' } });
+  assert.equal(created.status, 0, created.stderr);
+  let stderr = '';
+  const code = await runTodoCli({ argv: ['start', '--plan', 'a', '--task', 'T'], cwd: repo, env,
+    stdout: { write: () => {} }, stderr: { write: (value) => { stderr += value; } } });
+  assert.equal(code, 0, stderr);
+  const registry = await readActiveTodoDashboardProjects({ env });
+  assert.deepEqual(registry.map(({ project_id: projectId }) => projectId), ['repo']);
 });
 
 test('F6: dashboardを起動した書込みはその旨を1行で伝え、dashboard stopがsupervisorとdaemonを止める', async (context) => {

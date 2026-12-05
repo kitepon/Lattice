@@ -5290,23 +5290,31 @@ async function noticePriority({ repoRoot, env, planKey, taskId, reason, cancel }
   return result;
 }
 
-async function ensureActiveProjectDashboard({ repoRoot, env, stderr, strict = false }) {
+/**
+ * `written`: a store write has just succeeded, and its own strict read proved the Store readable, so the
+ * project id comes from the manifest instead of a second full read (F20, performance audit 2026-12-05).
+ * Otherwise an unreadable Store still skips registration: a broken Store is never registered.
+ */
+async function ensureActiveProjectDashboard({ repoRoot, env, stderr, strict = false, written = false }) {
   if (env.LATTICE_DASHBOARD_AUTOSTART === '0') return null;
   let actor;
   try { actor = resolveTodoActor(env); } catch (error) { if (strict) throw error; return null; }
   const sessionId = actor.session;
-  let store;
-  try { store = await readTodoStoreStable({ repoRoot }); }
-  catch (error) { if (strict) throw error; return null; }
+  let projectId;
+  try {
+    projectId = written ? (await readTodoStoreDisplaySource({ repoRoot })).project_id
+      : (await readTodoStoreStable({ repoRoot })).project_id;
+  } catch (error) { if (strict) throw error; return null; }
+  if (typeof projectId !== 'string') return null;
   let identity;
-  try { identity = await resolveProjectIdentity({ repoRoot, projectId: store.project_id, env }); }
+  try { identity = await resolveProjectIdentity({ repoRoot, projectId, env }); }
   catch (error) { if (strict) throw error; return null; }
   try {
     const activity = await ensureTodoDashboardActivity({
-      repoRoot, projectId: store.project_id, displayName: identity.displayName, sessionId, env, stderr,
+      repoRoot, projectId, displayName: identity.displayName, sessionId, env, stderr,
     });
     const { reportProjectDashboardDelivery } = await import('./dashboard-delivery.mjs');
-    const delivery = await reportProjectDashboardDelivery({ projectId: store.project_id, env, stderr });
+    const delivery = await reportProjectDashboardDelivery({ projectId, env, stderr });
     if (strict && delivery.state === 'failed') {
       throw new TodoStoreError('DASHBOARD_DELIVERY_FAILED', 'dashboard_delivery_failed', undefined,
         { delivery });
@@ -5316,7 +5324,7 @@ async function ensureActiveProjectDashboard({ repoRoot, env, stderr, strict = fa
     // dashboardは副作用。start/doneをdashboard故障で止めない（ADR 0181）。
     if (strict) throw error;
     stderr?.write(`${JSON.stringify({ schema: 'lattice.dashboard_delivery.v1', state: 'failed',
-      reason: error.code ?? 'DASHBOARD_FAILED', project_ids: [store.project_id], urls: [],
+      reason: error.code ?? 'DASHBOARD_FAILED', project_ids: [projectId], urls: [],
       next_action: 'lattice todo dashboard ensure --json' })}\n`);
     return null;
   }
@@ -6033,13 +6041,20 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     // whole job is to diagnose a store too inconsistent for the pre-hook's own
     // `readTodoStoreStable` to read (2026-08-10 P0: `todo verify` was
     // unreachable for exactly the case it exists to diagnose).
-    if (writesTodoStore(argv)) {
-      await ensureActiveProjectDashboard({ repoRoot, env, stderr });
-    }
+    // F20: it runs after the write, which has just read the Store strictly; a refused write takes the
+    // old path (its own Store read), so a readable Store is claimed and an unreadable one is not, as before.
+    const claimsDashboard = writesTodoStore(argv);
     const before = changesChart(argv) ? await openNoticeView(repoRoot, env).catch(() => null) : null;
-    const written = atomicCommit
-      ? await commitTodoStoreMutation({ repoRoot, argv, action, env })
-      : await action(repoRoot);
+    let written;
+    try {
+      written = atomicCommit
+        ? await commitTodoStoreMutation({ repoRoot, argv, action, env })
+        : await action(repoRoot);
+    } catch (error) {
+      if (claimsDashboard) await ensureActiveProjectDashboard({ repoRoot, env, stderr });
+      throw error;
+    }
+    if (claimsDashboard) await ensureActiveProjectDashboard({ repoRoot, env, stderr, written: true });
     const noticed = changesChart(argv) ? await withNotices(repoRoot, written, before, env) : written;
     const result = ['done', 'retire', 'reopen'].includes(argv[0]) ? await withWaiters(repoRoot, noticed, env) : noticed;
     if (result !== null) stdout.write(`${plainVerify ? verifyVerdictLine(result) : JSON.stringify(result)}\n`);

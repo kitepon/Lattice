@@ -181,6 +181,35 @@ test('SSEチャンクはバッファリングされず届いた順に中継さ�
   assert.ok(elapsedMs >= 150, `chunks should arrive with a gap, got ${elapsedMs}ms`);
 });
 
+test('F2: 応答ヘッダーを返さない端末は504で打ち切り、つながったSSEの無通信は切らない', async (context) => {
+  const terminal = await terminalServer((request, response) => {
+    if (request.url === '/projects/silent/') return; // accepts the connection, never answers
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write('event: state\ndata: {"n":1}\n\n');
+    setTimeout(() => response.end('event: state\ndata: {"n":2}\n\n'), 400);
+  });
+  context.after(() => { terminal.closeAllConnections(); return close(terminal); });
+  const hub = await startBridgeHubServer({
+    registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']),
+    upstreamConnectTimeoutMs: 100, upstreamHeadersTimeoutMs: 100,
+  });
+  context.after(() => hub.close());
+  await registerTerminal(hub, { project_ids: ['silent', 'live'], port: portOf(terminal) });
+
+  const startedAt = Date.now();
+  const silent = await fetch(`http://127.0.0.1:${hub.port}/projects/silent/`);
+  assert.equal(silent.status, 504);
+  assert.equal((await silent.json()).code, 'BRIDGE_HUB_UPSTREAM_HEADERS_TIMEOUT');
+  assert.ok(Date.now() - startedAt < 2_000);
+
+  // 400 ms of silence is four times both limits: the stream must still carry the second event.
+  const events = await fetch(`http://127.0.0.1:${hub.port}/projects/live/events`);
+  assert.equal(events.status, 200);
+  const text = await events.text();
+  assert.match(text, /"n":1/u);
+  assert.match(text, /"n":2/u);
+});
+
 test('許可外Hostへの421', async (context) => {
   const hub = await startBridgeHubServer({
     registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']),

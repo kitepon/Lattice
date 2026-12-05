@@ -69,12 +69,13 @@ function addCrossingBridges(projectedEdges, logicalContacts = new Set()) {
   for (const vertical of verticals) {
     const minimumY = Math.min(vertical.start[1], vertical.end[1]);
     const maximumY = Math.max(vertical.start[1], vertical.end[1]);
-    for (let yIndex = firstGreater(minimumY); yIndex < firstAtLeast(maximumY); yIndex += 1) {
+    const endIndex = firstAtLeast(maximumY);
+    for (let yIndex = firstGreater(minimumY); yIndex < endIndex; yIndex += 1) {
       const y = yValues[yIndex];
       for (const horizontal of horizontalByY.get(y)) {
         if (horizontal.edge === vertical.edge
           || !strictlyBetween(vertical.start[0], horizontal.start[0], horizontal.end[0])) continue;
-        if (logicalContacts.has(`${vertical.start[0]},${y}`)) continue;
+        if (logicalContacts.size > 0 && logicalContacts.has(`${vertical.start[0]},${y}`)) continue;
         horizontal.edge.bridges.push({
           segment_index: horizontal.segment, x: vertical.start[0], y,
         });
@@ -362,20 +363,18 @@ function assignWaves(nodes, nodesByKey, edges) {
   }
   for (const values of incoming.values()) values.sort(compareText);
   for (const values of outgoing.values()) values.sort(compareText);
-  let ready = nodes.filter(({ key }) => indegree.get(key) === 0).map(({ key }) => key);
-  ready.sort((left, right) => compareRefs(nodesByKey.get(left).ref, nodesByKey.get(right).ref));
+  // F14: a node's wave is its longest path from a source, whatever order the queue is drained in, so the
+  // queue is a plain FIFO (it used to be re-sorted on every push).
+  const ready = nodes.filter(({ key }) => indegree.get(key) === 0).map(({ key }) => key);
   const wave = new Map(nodes.map(({ key }) => [key, 0]));
   let visited = 0;
-  while (ready.length > 0) {
-    const current = ready.shift();
+  for (let head = 0; head < ready.length; head += 1) {
+    const current = ready[head];
     visited += 1;
     for (const next of outgoing.get(current)) {
       wave.set(next, Math.max(wave.get(next), wave.get(current) + 1));
       indegree.set(next, indegree.get(next) - 1);
-      if (indegree.get(next) === 0) {
-        ready.push(next);
-        ready.sort((left, right) => compareRefs(nodesByKey.get(left).ref, nodesByKey.get(right).ref));
-      }
+      if (indegree.get(next) === 0) ready.push(next);
     }
   }
   // normalizeInput's breakCycles leaves no cycle; this only guards that invariant.
@@ -403,14 +402,14 @@ function orderLayers(nodes, wave, incoming, outgoing) {
       || compareRefs(left.ref, right.ref);
   };
   for (const layer of layers) layer.sort(baseCompare);
+  // F14: every node's index in its layer, kept current as each layer is re-sorted (it used to be rebuilt
+  // from every layer for every layer, eight sweeps over the diagram).
+  const allPositions = new Map();
+  for (const layer of layers) layer.forEach((key, index) => allPositions.set(key, index));
 
   const reorder = (layerIndex, neighborMap) => {
     const layer = layers[layerIndex];
     const previousPosition = new Map(layer.map((key, index) => [key, index]));
-    const allPositions = new Map();
-    for (const otherLayer of layers) {
-      for (let index = 0; index < otherLayer.length; index += 1) allPositions.set(otherLayer[index], index);
-    }
     const score = new Map(layer.map((key) => [key, median(
       neighborMap.get(key).filter((neighbor) => allPositions.has(neighbor)).map((neighbor) => allPositions.get(neighbor)),
     )]));
@@ -427,6 +426,7 @@ function orderLayers(nodes, wave, incoming, outgoing) {
       if (leftScore !== null && rightScore === null) return -1;
       return previousPosition.get(leftKey) - previousPosition.get(rightKey) || baseCompare(leftKey, rightKey);
     });
+    layer.forEach((key, index) => allPositions.set(key, index));
   };
 
   for (let round = 0; round < SWEEP_ROUNDS; round += 1) {
@@ -804,9 +804,16 @@ function layoutTodoGanttFlat(readModel, options = {}) {
     };
   });
 
+  // F14: first index of each key in its (already sorted) group, instead of indexOf per lookup.
+  const firstIndexes = (groups) => new Map([...groups].map(([group, keys]) => {
+    const indexes = new Map();
+    keys.forEach((key, index) => { if (!indexes.has(key)) indexes.set(key, index); });
+    return [group, indexes];
+  }));
+  const gapIndexes = firstIndexes(gapGroups);
+  const portIndexes = firstIndexes(portGroups);
   const gapPosition = (edgeKey, waveIndex) => {
-    const keys = gapGroups.get(waveIndex);
-    const index = keys.indexOf(edgeKey);
+    const index = gapIndexes.get(waveIndex).get(edgeKey) ?? -1;
     return stageTop[waveIndex] + stageHeight(waveIndex)
       + GEOMETRY.route_spacing * (index + 1);
   };
@@ -815,10 +822,9 @@ function layoutTodoGanttFlat(readModel, options = {}) {
     branchCounts.set(branch.semanticIndex, (branchCounts.get(branch.semanticIndex) ?? 0) + 1);
   }
   const portPosition = (edgeKey, direction, gap, row, nodeX) => {
-    const entries = portGroups.get(portGroupKey(gap, row));
     const entry = portEntryKey(edgeKey, sharedPort.has(edgeKey) ? 'through' : direction);
     return nodeX + GEOMETRY.route_inset
-      + GEOMETRY.route_spacing * (entries.indexOf(entry) + 1);
+      + GEOMETRY.route_spacing * ((portIndexes.get(portGroupKey(gap, row)).get(entry) ?? -1) + 1);
   };
 
   const projectedEdges = displayBranches.map((branch) => {
