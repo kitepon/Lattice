@@ -53,6 +53,7 @@
     "src/todo-cli.mjs#independenceForGantt",
     "src/todo-cli.mjs#noteHeadsForGantt",
     "src/todo-cli.mjs#readHead",
+    "src/todo-cli.mjs#renderGanttDisplayResult",
     "src/todo-cli.mjs#renderTodoGanttForProject",
     "src/todo-cli.mjs#resolveGitDirs",
     "src/todo-cli.mjs#seamProposalsForGantt",
