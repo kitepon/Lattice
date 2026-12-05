@@ -2193,9 +2193,7 @@ async function repairCrossPlanBindings(repoRoot, store, { assertHeld, actor, rec
     const owner = store.members.find(({ plan_scoped: chain }) => (chain?.events ?? [])
       .some(({ event_digest: digest }) => digest === finding.event_digest));
     if (!dependency || !source || !owner) continue;
-    // s1: an edge the Store already ended is only tombstoned; rebinding would make a new open edge that blocks again.
-    const ended = dependency.resolution !== null;
-    const mapped = ended ? 'removed' : await carriedSourceTask(repoRoot, source, dependency.from, versionsCache);
+    const mapped = await carriedSourceTask(repoRoot, source, dependency.from, versionsCache);
     if (mapped === null) continue;
     if (!staged.has(owner)) {
       staged.set(owner, { ...owner, plan_scoped: stagePlanScopedChain(owner.plan_scoped) });
@@ -2204,9 +2202,8 @@ async function repairCrossPlanBindings(repoRoot, store, { assertHeld, actor, rec
     const before = stagePlanScopedChain(target.plan_scoped);
     const inputs = [{ kind: 'cross_plan_dependency_removed', payload: {
       target_event_digest: dependency.event_digest,
-      reason: ended ? `connection already ${dependency.resolution.kind}`
-        : `source ${source.plan.plan_key} ${source.plan.plan_version} ${mapped === 'removed'
-          ? 'removed the task' : 'carried the task'}`,
+      reason: `source ${source.plan.plan_key} ${source.plan.plan_version} ${mapped === 'removed'
+        ? 'removed the task' : 'carried the task'}`,
     } }];
     if (mapped !== 'removed') inputs.push({ kind: 'cross_plan_dependency', payload: {
       from: { ...dependency.from, task_id: mapped, expected_topology_digest: todoTaskPin({ ...dependency.from, task_id: mapped }) },
