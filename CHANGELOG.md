@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.122.0 — 2026-12-06
+
+Performance fixes from the comprehensive audit phase 2 (each measured before and after with the audit's method), and the phase-1 wording fix. [PR #309](https://github.com/kitepon/Lattice/pull/309) · [#310](https://github.com/kitepon/Lattice/pull/310) · [#311](https://github.com/kitepon/Lattice/pull/311) · [#312](https://github.com/kitepon/Lattice/pull/312) · [#313](https://github.com/kitepon/Lattice/pull/313) · [#314](https://github.com/kitepon/Lattice/pull/314) · [#315](https://github.com/kitepon/Lattice/pull/315) · [#316](https://github.com/kitepon/Lattice/pull/316) · [#317](https://github.com/kitepon/Lattice/pull/317) · [#318](https://github.com/kitepon/Lattice/pull/318) · [#319](https://github.com/kitepon/Lattice/pull/319) · [#320](https://github.com/kitepon/Lattice/pull/320) · [#321](https://github.com/kitepon/Lattice/pull/321) · [#322](https://github.com/kitepon/Lattice/pull/322) · [#323](https://github.com/kitepon/Lattice/pull/323) · [#324](https://github.com/kitepon/Lattice/pull/324)
+
+- Chart viewer: one render shared by tabs that reload together, gzip pages, a hidden tab pauses live updates (「進捗: 一時停止」) and reloads on return if the chart moved; the live head is rebuilt only when its inputs move; render no longer rebuilds readiness per task (1,110 tasks: 1.48 s -> 0.28 s); layout no longer near-quadratic; note projection linear in notes (5,000 notes: 63 s -> 2.3 s).
+- Public hub: a terminal that went away answers 504 after 3 s (connect) or 30 s (no headers) instead of hanging about 2 minutes; live streams are never cut.
+- Plan revise writes history notes in one batch (200 titles: 18.1 s -> 1.0 s) through the new Store port `appendTodoNotes`; plan canonicalisation and tree projection are faster on large plans.
+- Store: `--commit-store` no longer copies the store per write (400 MB: 1.7 s -> 0.13 s); cross-chart reads of long chains are faster.
+- Runtime: the scripted driver polls less (CPU 5% -> 1.4%); lifecycle locks cache the own process identity and back off while waiting.
+- Code graph: seam closure starts the sensor far fewer times (24 s -> 3.8 s); MCP cancellation answers queued calls at once; the sensor no longer relaunches itself per call.
+- Dashboard: an idle dashboard no longer rewrites its record every second; the start notice prints after the write. CLI start loads gantt modules only when needed.
+- Viewer, hub and README top use the user's words instead of internal terms (phase states, seam reasons, ready frontier); hub cards no longer show the terminal id.
+
 ## 0.121.0 — 2026-12-05
 
 Usability fixes from the comprehensive audit phase 1, with the Owner's rulings on the findings that change the product. [PR #302](https://github.com/kitepon/Lattice/pull/302) · [PR #303](https://github.com/kitepon/Lattice/pull/303) · [PR #304](https://github.com/kitepon/Lattice/pull/304) · [PR #305](https://github.com/kitepon/Lattice/pull/305) · [PR #306](https://github.com/kitepon/Lattice/pull/306) · [PR #307](https://github.com/kitepon/Lattice/pull/307)
