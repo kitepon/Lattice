@@ -281,3 +281,23 @@ test('a carried receipt that is gone later is an advisory finding and the draft 
   assert.deepEqual([gap.feature_id, gap.cause, gap.carried], ['seen', 'missing', true]);
   assert.equal(run(root, ['plan', 'backchain', '--draft', 'rev.json']).status, 0);
 });
+
+test('a task a light edit added to a bound plan (empty chain entry) can still be the downstream of a draft step, e.g. an approval-box predecessor', async (context) => {
+  const root = await repo(context);
+  await draft(root, 'base.json', { plan_key: 'maint', goal: GOAL, final: { task: task('goal'), result: result('goal') },
+    steps: [{ before: 'goal', task: task('t05'), result: result('t05') }] });
+  assert.equal(run(root, ['plan', 'backchain', '--draft', 'base.json']).status, 0);
+  // a light revision adds a task to the bound plan: its chain entry provides nothing
+  const shown = run(root, ['plan', 'show', 'maint']).out;
+  const tasks = [...shown.tasks.map(({ task_id: id, title, lane, phase_id: ph, design_memo: memo }) => ({ task_id: id, title, lane, phase_id: ph, design_memo: memo })),
+    { task_id: 'extra', title: 'extra', lane: 'main', phase_id: 'main', design_memo: 'extra memo' }];
+  await writeFile(path.join(root, 'rev.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v5', plan_key: 'maint',
+    phases: shown.phases.map(({ phase_id: id, title }) => ({ phase_id: id, title })), tasks, hard_dependencies: shown.hard_dependencies }));
+  const revised = run(root, ['plan', 'revise', '--input', path.join(root, 'rev.json'), '--json']);
+  assert.equal(revised.status, 0, JSON.stringify(revised.err));
+  await draft(root, 'gate.json', { plan_key: 'maint', steps: [{ before: 'extra', task: task('gate', { lane: 'approval-box' }), result: result('gate') }] });
+  const dry = run(root, ['plan', 'backchain', '--draft', 'gate.json', '--dry-run']);
+  assert.equal(dry.status, 0, JSON.stringify(dry.err));
+  assert.equal(run(root, ['plan', 'backchain', '--draft', 'gate.json']).status, 0);
+  assert.deepEqual(run(root, ['plan', 'show', 'maint']).out.hard_dependencies.map(({ from, to }) => from.task_id + '>' + to.task_id).sort(), ['gate>extra', 't05>goal']);
+});
