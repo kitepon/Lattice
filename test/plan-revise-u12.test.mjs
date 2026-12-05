@@ -149,16 +149,13 @@ test('a note failure after publication reports revision_applied, pending notes a
   const error = JSON.parse(failed.stderr);
   assert.equal(error.detail.revision_applied, true);
   assert.match(error.detail.plan_version, /^rev-/u);
-  assert.equal(error.detail.pending_history_notes.length, 1);
-  assert.equal(error.detail.pending_history_notes[0].task_id, 'c');
-  assert.match(error.detail.pending_history_notes[0].body, /^plan revise v1→rev-[0-9a-f]+ c: 不要$/u);
-  assert.match(error.detail.pending_history_note_commands[0],
+  // The batch port writes nothing when the plan chain is unreadable, so both notes are still pending (perf F5).
+  assert.deepEqual(error.detail.pending_history_notes.map(({ task_id: id }) => id), ['a', 'c']);
+  assert.match(error.detail.pending_history_notes[1].body, /^plan revise v1→rev-[0-9a-f]+ c: 不要$/u);
+  assert.match(error.detail.pending_history_note_commands[1],
     /^lattice todo note --plan work --message 'plan revise v1→rev-[0-9a-f]+ c: 不要'$/u);
-  // 先に書けたtask noteは再実行対象に入らない。
-  const lines = (await readFile(path.join(noteDir, 'active.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.equal(lines.length, 1);
-  assert.equal(lines[0].task_id, 'a');
-  assert.match(lines[0].body, /a: it's changed\nchanged: title$/u);
+  assert.match(error.detail.pending_history_note_commands[0], /--task a --message 'plan revise v1→rev-[0-9a-f]+ a: it'\\''s changed\nchanged: title'$/u);
+  await assert.rejects(readFile(path.join(noteDir, 'active.jsonl'), 'utf8'), { code: 'ENOENT' });
 });
 
 test('a v5 desired revises a v7 plan into plan v8', async (context) => {
