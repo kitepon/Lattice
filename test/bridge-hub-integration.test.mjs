@@ -32,6 +32,8 @@ function memoryRegistryStore(initial = []) {
   return { read: async () => entries, write: async (next) => { entries = next; } };
 }
 
+const issuedSecrets = new Map();
+
 async function registerTerminal(hub, overrides = {}) {
   const body = {
     schema: 'lattice.bridge_hub_registration_request.v1',
@@ -39,9 +41,14 @@ async function registerTerminal(hub, overrides = {}) {
     project_ids: ['project'], adopt: [], ...overrides,
   };
   const response = await fetch(`http://127.0.0.1:${hub.port}/__lattice/hub/register`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST',
+    headers: { 'content-type': 'application/json',
+      ...(issuedSecrets.has(`${hub.port}/${body.terminal_id}`)
+        ? { 'x-lattice-terminal-secret': issuedSecrets.get(`${hub.port}/${body.terminal_id}`) } : {}) },
+    body: JSON.stringify(body),
   });
   const result = await response.json();
+  if (typeof result.terminal_secret === 'string') issuedSecrets.set(`${hub.port}/${body.terminal_id}`, result.terminal_secret);
   assert.equal(response.status, 200, `registration must succeed: ${JSON.stringify(result)}`);
   return result;
 }

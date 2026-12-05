@@ -102,7 +102,7 @@ function validRegistry(registry) {
  * see the contention rules inline.
  */
 export function applyBridgeHubRegistration({ registry, request, remoteAddress, now = new Date(),
-  ttlMs = BRIDGE_HUB_HEARTBEAT_TTL_MS }) {
+  ttlMs = BRIDGE_HUB_HEARTBEAT_TTL_MS, provenTerminalIds = new Set() }) {
   if (!validRegistry(registry)) {
     throw new BridgeHubProtocolError('BRIDGE_HUB_REGISTRY_INVALID', 'bridge hub registry is invalid');
   }
@@ -132,10 +132,18 @@ export function applyBridgeHubRegistration({ registry, request, remoteAddress, n
   //     Reject just that id and report it, so the operator can adopt on purpose.
   //     Handing it over unconditionally would make two live terminals trade
   //     ownership every heartbeat and flip the published route back and forth.
-  const claimed = registry.filter((entry) => requestedSet.has(entry.project_id)
-    && entry.terminal_id !== terminalId && !adoptSet.has(entry.project_id));
+  //
+  // SEC-163: an id held by another terminal is handed over only when the caller also proved that
+  // terminal's secret (`provenTerminalIds`, checked by the hub server): on `adopt`, or once the owner is
+  // offline. Without that proof the entry stays until the hub's expiry sweep removes it, and only then
+  // is the id free for anyone.
+  const held = registry.filter((entry) => requestedSet.has(entry.project_id)
+    && entry.terminal_id !== terminalId);
   const offline = (entry) => now.getTime() - Date.parse(entry.last_seen_at) > ttlMs;
-  const rejected = claimed.filter((entry) => !offline(entry))
+  const handedOver = (entry) => provenTerminalIds.has(entry.terminal_id)
+    && (adoptSet.has(entry.project_id) || offline(entry));
+  const claimed = held.filter((entry) => handedOver(entry) && offline(entry));
+  const rejected = held.filter((entry) => !handedOver(entry))
     .map((entry) => ({ project_id: entry.project_id, owning_terminal_id: entry.terminal_id }))
     .sort((left, right) => left.project_id.localeCompare(right.project_id, 'en'));
   const reclaimed = sorted(claimed.filter(offline).map((entry) => entry.project_id));

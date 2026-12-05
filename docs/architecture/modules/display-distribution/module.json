@@ -23,6 +23,7 @@
     "bin/lattice-bridge.mjs",
     "bin/lattice-dashboard-supervisor.mjs",
     "bin/lattice-dashboard.mjs",
+    "bin/lattice-hub.mjs",
     "docs/architecture/dfd-bridge-persistence.md",
     "docs/architecture/dfd-dashboard-notice-stop.md",
     "docs/architecture/dfd-display-gantt-read.md",

@@ -23,10 +23,10 @@
 
 import { createServer, request as httpRequest } from 'node:http';
 import { isIP } from 'node:net';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { homedir } from 'node:os';
 import {
-  mkdir, open, readdir, readFile, rename, rm, writeFile,
+  mkdir, open, readdir, readFile, rename, rm, stat, writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
 import { domainToASCII } from 'node:url';
@@ -44,6 +44,15 @@ const HUB_REGISTRY_DOCUMENT_SCHEMA = 'lattice.bridge_hub_registry_document.v1';
 const HUB_PUBLIC_PROJECT_SCHEMA = 'lattice.bridge_hub_public_project.v1';
 const HUB_PUBLIC_VISIBILITY_SCHEMA = 'lattice.bridge_hub_public_visibility.v1';
 const MAX_REGISTRATION_BODY_BYTES = 65_536;
+// SEC-163: the registry is read and parsed on every public GET, so its size is bounded. A terminal that is
+// already registered may keep refreshing; a new one is refused (typed 429) until expiry frees room.
+export const MAX_HUB_REGISTRY_ENTRIES = 4_096;
+export const MAX_HUB_TERMINALS = 256;
+export const MAX_HUB_TERMINALS_PER_ADDRESS = 16;
+const HUB_SECRETS_DOCUMENT_SCHEMA = 'lattice.bridge_hub_terminal_secrets.v1';
+export const TERMINAL_SECRET_HEADER = 'x-lattice-terminal-secret';
+// A JSON object {terminal_id: secret}: proof of the owners whose ids this call takes over (adopt, offline reclaim).
+export const ADOPT_SECRETS_HEADER = 'x-lattice-adopt-secrets';
 const LOCK_ATTEMPTS = 240;
 const LOCK_WAIT_MS = 25;
 const LOCK_STALE_MS = 30_000;
@@ -314,6 +323,7 @@ function hubRuntimePaths(env) {
     root,
     registry: path.join(root, 'terminals.json'),
     lock: path.join(root, 'registry.lock'),
+    secrets: path.join(root, 'terminal-secrets.json'),
     visibility: path.join(root, 'public-visibility.json'),
   };
 }
@@ -362,6 +372,20 @@ async function withFileLock(lockRef, action) {
     }
   }
   throw new BridgeHubServerError('BRIDGE_HUB_REGISTRY_BUSY', 'hub registry lock timed out');
+}
+
+function secretMatches(expectedDigest, presented) {
+  if (typeof presented !== 'string' || presented.length === 0 || presented.length > 256) return false;
+  return timingSafeEqual(Buffer.from(expectedDigest, 'hex'), Buffer.from(secretDigest(presented), 'hex'));
+}
+
+function parseAdoptSecrets(header) {
+  if (typeof header !== 'string' || header.length > 8_192) return {};
+  try {
+    const value = JSON.parse(header);
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+      && Object.keys(value).length <= MAX_HUB_TERMINALS_PER_ADDRESS ? value : {};
+  } catch { return {}; }
 }
 
 function validRegistryDocument(value) {
@@ -470,6 +494,30 @@ export async function readBridgeHubRegistry({ env = process.env } = {}) {
   return document.entries;
 }
 
+const secretDigest = (secret) => createHash('sha256').update(String(secret)).digest('hex');
+const DIGEST = /^[0-9a-f]{64}$/u;
+
+/** Per-terminal secret digests (never the secrets). A missing file is none; an invalid one is read as none and replaced. */
+export async function readBridgeHubTerminalSecrets({ env = process.env } = {}) {
+  const refs = hubRuntimePaths(env);
+  let document;
+  try { document = await readJsonDocument(refs.secrets, { schema: HUB_SECRETS_DOCUMENT_SCHEMA, terminals: {} }); } catch { return {}; }
+  const terminals = document?.schema === HUB_SECRETS_DOCUMENT_SCHEMA && document.terminals !== null
+    && typeof document.terminals === 'object' && !Array.isArray(document.terminals) ? document.terminals : {};
+  return Object.fromEntries(Object.entries(terminals)
+    .filter(([id, value]) => IDENTIFIER_RE.test(id) && DIGEST.test(value?.secret_digest)));
+}
+
+export async function writeBridgeHubTerminalSecrets({ env = process.env, terminals }) {
+  const refs = hubRuntimePaths(env);
+  await mkdir(refs.root, { recursive: true, mode: 0o700 });
+  await withFileLock(refs.lock, async () => {
+    await atomicJson(refs.secrets, { schema: HUB_SECRETS_DOCUMENT_SCHEMA, terminals });
+  });
+}
+
+const IDENTIFIER_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+
 /** Persist a registry snapshot atomically (temp file + rename, 0600, locked). */
 export async function writeBridgeHubRegistry({ env = process.env, entries }) {
   if (!Array.isArray(entries) || !entries.every(validateBridgeHubRegistryEntry)) {
@@ -488,7 +536,9 @@ export async function startBridgeHubServer({
   registryStore, port = 0, allowedHosts, readOnlyHosts = new Set(), env = process.env, fetchImpl = fetch,
   now = () => new Date(), ttlMs = BRIDGE_HUB_HEARTBEAT_TTL_MS, listenAddress = LOOPBACK,
   upstreamConnectTimeoutMs = UPSTREAM_CONNECT_TIMEOUT_MS, upstreamHeadersTimeoutMs = UPSTREAM_HEADERS_TIMEOUT_MS,
+  secretStore: injectedSecretStore = null,
 } = {}) {
+  const options = { secretStore: injectedSecretStore };
   // fetchImpl is accepted for DI parity with the rest of this codebase's bridge
   // modules (see bridge-server.mjs's resolveUpstream) but this server's proxy
   // path streams via node:http (see handleProjectProxy) so SSE is never
@@ -511,18 +561,43 @@ export async function startBridgeHubServer({
   }
   const normalizedAllowedHosts = new Set([...allowedHosts].map(normalizeHubAllowedHost));
   const normalizedReadOnlyHosts = new Set([...readOnlyHosts].map(normalizeHubAllowedHost));
+  // Public GETs read the registry on every request; the file is replaced by rename on every write, so an
+  // unchanged (ino, size, mtime) means the parsed entries are still current.
+  let cached = null;
+  const cachedRead = async () => {
+    const { registry: ref } = hubRuntimePaths(env);
+    const info = await stat(ref).catch(() => null);
+    const key = info === null ? null : `${info.ino}:${info.size}:${info.mtimeMs}`;
+    if (key !== null && cached?.key === key) return cached.entries;
+    const entries = await readBridgeHubRegistry({ env });
+    cached = key === null ? null : { key, entries };
+    return entries;
+  };
   const store = registryStore ?? {
-    read: () => readBridgeHubRegistry({ env }),
+    read: cachedRead,
     write: (entries) => writeBridgeHubRegistry({ env, entries }),
   };
   const registryLock = createMutex();
+  const memorySecrets = { current: {} };
+  const secretStore = options.secretStore ?? (registryStore !== undefined && registryStore !== null ? {
+    read: async () => memorySecrets.current,
+    write: async (terminals) => { memorySecrets.current = terminals; },
+  } : {
+    read: () => readBridgeHubTerminalSecrets({ env }),
+    write: (terminals) => writeBridgeHubTerminalSecrets({ env, terminals }),
+  });
 
   function expireRegistrations() {
     return registryLock(async () => {
       const entries = await store.read();
       const cutoff = now().getTime() - ttlMs - BRIDGE_HUB_HEARTBEAT_INTERVAL_MS;
       const retained = entries.filter((entry) => !(Date.parse(entry.last_seen_at) <= cutoff));
-      if (retained.length < entries.length) await store.write(retained);
+      if (retained.length < entries.length) {
+        await store.write(retained);
+        const live = new Set(retained.map((entry) => entry.terminal_id));
+        const secrets = await secretStore.read();
+        await secretStore.write(Object.fromEntries(Object.entries(secrets).filter(([id]) => live.has(id))));
+      }
     }).catch(() => {
       process.emitWarning('hub could not remove expired terminal registrations',
         { code: 'LATTICE_BRIDGE_HUB_EXPIRY_FAILED' });
@@ -554,12 +629,45 @@ export async function startBridgeHubServer({
     let result;
     try {
       result = await registryLock(async () => {
-        const entries = await store.read();
+        const cutoff = now().getTime() - ttlMs - BRIDGE_HUB_HEARTBEAT_INTERVAL_MS;
+        // Expired entries are gone before the call is judged: that is how an id whose owner is lost frees up.
+        const entries = (await store.read()).filter((entry) => !(Date.parse(entry.last_seen_at) <= cutoff));
+        const secrets = await secretStore.read();
+        const terminalId = typeof request?.terminal_id === 'string' ? request.terminal_id : null;
+        const presented = incoming.headers[TERMINAL_SECRET_HEADER];
+        const known = terminalId === null ? undefined : secrets[terminalId];
+        if (known !== undefined && !secretMatches(known.secret_digest, presented)) {
+          throw new BridgeHubServerError(presented === undefined ? 'BRIDGE_HUB_TERMINAL_SECRET_REQUIRED'
+            : 'BRIDGE_HUB_TERMINAL_SECRET_INVALID', 'terminal secret is missing or wrong');
+        }
+        const proven = new Set();
+        for (const [ownerId, secret] of Object.entries(parseAdoptSecrets(incoming.headers[ADOPT_SECRETS_HEADER]))) {
+          if (secrets[ownerId] !== undefined && ownerId !== terminalId && secretMatches(secrets[ownerId].secret_digest, secret)) {
+            proven.add(ownerId);
+          }
+        }
         const applied = applyBridgeHubRegistration({
-          registry: entries, request, remoteAddress, now: now(), ttlMs,
+          registry: entries, request, remoteAddress, now: now(), ttlMs, provenTerminalIds: proven,
         });
+        const present = new Set(entries.map((entry) => entry.terminal_id));
+        const brand = !present.has(terminalId);
+        const terminals = new Set(applied.registry.map((entry) => entry.terminal_id));
+        const atAddress = new Set(applied.registry.filter((entry) => entry.address === remoteAddress)
+          .map((entry) => entry.terminal_id));
+        if (applied.registry.length > MAX_HUB_REGISTRY_ENTRIES || (brand && terminals.size > MAX_HUB_TERMINALS)
+          || (brand && atAddress.size > MAX_HUB_TERMINALS_PER_ADDRESS)) {
+          throw new BridgeHubServerError('BRIDGE_HUB_REGISTRY_FULL', 'hub registry limit reached');
+        }
+        // First registration, or an entry from before secrets existed (trust on first use): issue one.
+        let issued = null;
+        const nextSecrets = Object.fromEntries(Object.entries(secrets).filter(([id]) => terminals.has(id)));
+        if (known === undefined) {
+          issued = randomBytes(32).toString('base64url');
+          nextSecrets[terminalId] = { secret_digest: secretDigest(issued), issued_at: now().toISOString() };
+        }
         await store.write(applied.registry);
-        return applied.result;
+        await secretStore.write(nextSecrets);
+        return issued === null ? applied.result : { ...applied.result, terminal_secret: issued };
       });
     } catch (error) {
       if (error instanceof BridgeHubProtocolError) {
@@ -569,6 +677,11 @@ export async function startBridgeHubServer({
         respondError(response, status, error.code, error.detail ?? null);
         return;
       }
+      if (error instanceof BridgeHubServerError && error.code.startsWith('BRIDGE_HUB_TERMINAL_SECRET_')) {
+        respondError(response, error.code.endsWith('REQUIRED') ? 401 : 403, error.code);
+        return;
+      }
+      if (error?.code === 'BRIDGE_HUB_REGISTRY_FULL') { respondError(response, 429, error.code); return; }
       respondError(response, 500, error?.code ?? 'BRIDGE_HUB_REGISTRATION_FAILED');
       return;
     }

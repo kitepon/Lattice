@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -274,4 +274,43 @@ test('全部受理ならacceptedのままで、拒否一覧は空である', asy
   const result = await controller.tick({ config: { hub: { url: 'http://hub.example/' }, listen: { port: 1 } } });
   assert.equal(result.state, 'accepted');
   assert.deepEqual(controller.lastHeartbeatSummary().rejected_projects, []);
+});
+
+test('SEC-163: 発行された鍵は0600のidentity fileへ保存され、以後のheartbeatに付き、statusへ出ない', async (context) => {
+  const { root, env } = await fixture(context);
+  let clock = 0;
+  const fetchImpl = fetchStub(async (_url, init) => (init.headers['x-lattice-terminal-secret'] === undefined
+    ? jsonResponse(200, { registered: ['p'], rejected: [], terminal_secret: 's3cret-value' })
+    : jsonResponse(200, { registered: ['p'], rejected: [] })));
+  const controller = createBridgeHubHeartbeatController({ env, fetchImpl, now: () => clock, intervalMs: 1,
+    readServedProjectIds: async () => ['p'] });
+  const config = { hub: { url: 'http://hub.invalid/' }, listen: { port: 9 } };
+  const first = await controller.tick({ config });
+  assert.equal(first.state, 'accepted');
+  assert.equal(first.result.terminal_secret, undefined, 'the secret never reaches the recorded result');
+  const identity = JSON.parse(await readFile(path.join(root, 'bridge-hub-terminal.json'), 'utf8'));
+  assert.equal(identity.terminal_secret, 's3cret-value');
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(path.join(root, 'bridge-hub-terminal.json'))).mode & 0o777, 0o600);
+  }
+  clock += 10;
+  await controller.tick({ config });
+  assert.equal(fetchImpl.calls.at(-1).init.headers['x-lattice-terminal-secret'], 's3cret-value');
+});
+
+test('SEC-163: 鍵を拒まれ続けて期限（150秒）を超えた端末は、新しい端末idへ替わって登録し直す', async (context) => {
+  const { env } = await fixture(context);
+  let clock = 0;
+  const fetchImpl = fetchStub(async () => jsonResponse(403, { code: 'BRIDGE_HUB_TERMINAL_SECRET_INVALID' }));
+  const controller = createBridgeHubHeartbeatController({ env, fetchImpl, now: () => clock, intervalMs: 1,
+    readServedProjectIds: async () => ['p'] });
+  const config = { hub: { url: 'http://hub.invalid/' }, listen: { port: 9 } };
+  const before = await readOrCreateBridgeHubTerminalId({ env });
+  await controller.tick({ config });
+  clock += 100_000;
+  await controller.tick({ config });
+  assert.equal(await readOrCreateBridgeHubTerminalId({ env }), before, 'within the hub TTL the id is kept');
+  clock += 60_000;
+  await controller.tick({ config });
+  assert.notEqual(await readOrCreateBridgeHubTerminalId({ env }), before);
 });

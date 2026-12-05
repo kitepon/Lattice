@@ -32,7 +32,10 @@ function memoryRegistryStore(initial = []) {
   };
 }
 
-async function registerTerminal(hub, overrides = {}) {
+// A terminal keeps the secret the hub issued at its first registration, as the bridge does.
+const issuedSecrets = new Map();
+
+async function registerTerminal(hub, overrides = {}, { secret, headers = {} } = {}) {
   const body = {
     schema: 'lattice.bridge_hub_registration_request.v1',
     terminal_id: 'terminal-a',
@@ -44,10 +47,14 @@ async function registerTerminal(hub, overrides = {}) {
   };
   const response = await fetch(`http://127.0.0.1:${hub.port}/__lattice/hub/register`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers,
+      ...(() => { const kept = secret ?? issuedSecrets.get(`${hub.port}/${body.terminal_id}`);
+        return kept === undefined ? {} : { 'x-lattice-terminal-secret': kept }; })() },
     body: JSON.stringify(body),
   });
-  return { status: response.status, body: await response.json() };
+  const parsed = await response.json();
+  if (typeof parsed.terminal_secret === 'string') issuedSecrets.set(`${hub.port}/${body.terminal_id}`, parsed.terminal_secret);
+  return { status: response.status, body: parsed };
 }
 
 test('2台の疑似端末を登録すると/projects/が合成一覧をJSON/HTML両方で返す', async (context) => {
@@ -698,4 +705,63 @@ test('registryStoreのfile永続化はread/writeを往復できる', async (cont
 
   const registryFileStat = await stat(path.join(root, 'terminals.json'));
   if (process.platform !== 'win32') assert.equal(registryFileStat.mode & 0o777, 0o600);
+});
+
+test('SEC-163: 初回登録で端末ごとの鍵が発行され、以後は鍵が無い・違う登録とheartbeatを拒否する', async (context) => {
+  const hub = await startBridgeHubServer({ registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']) });
+  context.after(() => hub.close());
+  const first = await registerTerminal(hub, { terminal_id: 'owner', project_ids: ['p1'] });
+  assert.equal(first.status, 200);
+  assert.equal(typeof first.body.terminal_secret, 'string');
+  assert.equal((await registerTerminal(hub, { terminal_id: 'owner', project_ids: ['p1'] })).status, 200); // heartbeat with its secret
+  const again = await registerTerminal(hub, { terminal_id: 'owner', project_ids: ['p1'] });
+  assert.equal(again.body.terminal_secret, undefined, 'the secret is issued once');
+  const missing = await registerTerminal(hub, { terminal_id: 'owner', project_ids: ['p1'] }, { secret: '' });
+  assert.equal(missing.status, 403);
+  const wrong = await registerTerminal(hub, { terminal_id: 'owner', project_ids: ['p1'] }, { secret: 'nope' });
+  assert.equal(wrong.status, 403);
+  assert.equal(wrong.body.code, 'BRIDGE_HUB_TERMINAL_SECRET_INVALID');
+});
+
+test('SEC-163: 別端末はadoptでも、所有者がofflineでも、他端末のproject_idを奪えない。鍵を示せば移せる', async (context) => {
+  let clock = new Date('2026-08-10T00:00:00.000Z');
+  const hub = await startBridgeHubServer({
+    registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']), now: () => clock, ttlMs: 1_000,
+  });
+  context.after(() => hub.close());
+  await registerTerminal(hub, { terminal_id: 'owner', project_ids: ['p1'] });
+  const ownerSecret = issuedSecrets.get(`${hub.port}/owner`);
+  const live = await registerTerminal(hub, { terminal_id: 'intruder', project_ids: ['p1'], adopt: ['p1'] });
+  assert.deepEqual(live.body.rejected.map((entry) => entry.project_id), ['p1']);
+  clock = new Date(clock.getTime() + 2_000); // owner offline, entry not yet expired
+  const offline = await registerTerminal(hub, { terminal_id: 'intruder', project_ids: ['p1'] });
+  assert.deepEqual(offline.body.rejected.map((entry) => entry.project_id), ['p1']);
+  const moved = await registerTerminal(hub, { terminal_id: 'intruder', project_ids: ['p1'], adopt: ['p1'] },
+    { headers: { 'x-lattice-adopt-secrets': JSON.stringify({ owner: ownerSecret }) } });
+  assert.deepEqual(moved.body.registered, ['p1']);
+  assert.deepEqual(moved.body.rejected, []);
+});
+
+test('SEC-163: 鍵を失った端末は、古いentryが期限で消えたあと新しい端末idで登録できる', async (context) => {
+  let clock = new Date('2026-08-10T00:00:00.000Z');
+  const hub = await startBridgeHubServer({
+    registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']), now: () => clock, ttlMs: 1_000,
+  });
+  context.after(() => hub.close());
+  await registerTerminal(hub, { terminal_id: 'lost', project_ids: ['p1'] });
+  clock = new Date(clock.getTime() + 1_000 + 30_000 + 1);
+  const fresh = await registerTerminal(hub, { terminal_id: 'lost-2', project_ids: ['p1'] });
+  assert.deepEqual(fresh.body.registered, ['p1']);
+});
+
+test('SEC-163: 登録簿の総数と1アドレスあたりの端末数に上限があり、型付き429で断る。既存端末は更新できる', async (context) => {
+  const hub = await startBridgeHubServer({ registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']) });
+  context.after(() => hub.close());
+  for (let index = 0; index < 16; index += 1) {
+    assert.equal((await registerTerminal(hub, { terminal_id: `t${index}`, project_ids: [`p${index}`] })).status, 200);
+  }
+  const over = await registerTerminal(hub, { terminal_id: 't16', project_ids: ['p16'] });
+  assert.equal(over.status, 429);
+  assert.equal(over.body.code, 'BRIDGE_HUB_REGISTRY_FULL');
+  assert.equal((await registerTerminal(hub, { terminal_id: 't0', project_ids: ['p0'] })).status, 200);
 });
