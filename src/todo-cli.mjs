@@ -4,10 +4,10 @@ import { cliFailureClass } from './cli-failure-class.mjs';
 import { FLAG_PLACEHOLDER, publicRefusalCode, withRefusalGuidance } from './cli-refusal-guidance.mjs';
 import { readTaskBackchainContext } from './plan-backchain.mjs';
 import { auditPendingNextCommands, phaseAuditRequired } from './todo-audit-pending.mjs';
-import { gitSync } from './git-process.mjs';
+import { gitSpawn, gitSync } from './git-process.mjs';
 import { createHash } from 'node:crypto';
 import {
-  lstat, mkdir, readFile, realpath, writeFile,
+  lstat, mkdir, readdir, readFile, realpath, writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,6 +51,7 @@ import { loadTodoGanttPresentation, projectTodoGanttPresentation } from './todo-
 import { loadTodoStructurePresentation } from './todo-structure-presentation.mjs';
 import { startTodoGanttLiveServer } from './todo-gantt-live.mjs';
 import {
+  GANTT_DISPLAY_REVALIDATE_MS,
   createTodoGanttDisplayReader, degradedBannerHtml, displayHeadDigest, displayResultBinding,
   emptyStateHtml, projectUnverifiedStore, unregisteredProjectId,
 } from './todo-gantt-display.mjs';
@@ -2988,10 +2989,34 @@ function currentHeadSha(repoRoot) {
   } catch {
     throw new TodoStoreError('INDEPENDENCE_BASE_UNRESOLVED', 'git_head_unresolved');
   }
+  return validHeadSha(head);
+}
+
+function validHeadSha(head) {
   if (!/^[0-9a-f]{40}$/u.test(head)) {
     throw new TodoStoreError('INDEPENDENCE_BASE_UNRESOLVED', 'git_head_invalid');
   }
   return head;
+}
+
+/** git stdout without blocking the event loop (the live gantt daemon serves every project from one loop). */
+function gitOutput(args, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = gitSpawn(args, { cwd, stdio: ['ignore', 'pipe', 'ignore'] });
+    let output = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { output += chunk; });
+    child.once('error', reject);
+    child.once('close', (code) => (code === 0 ? resolve(output) : reject(new Error(`git exited ${code}`))));
+  });
+}
+
+/** `currentHeadSha` for the gantt overlay: same result and errors, git run asynchronously. */
+async function currentHeadShaAsync(repoRoot) {
+  let head;
+  try { head = (await gitOutput(['rev-parse', 'HEAD'], repoRoot)).trim(); } catch {
+    throw new TodoStoreError('INDEPENDENCE_BASE_UNRESOLVED', 'git_head_unresolved');
+  }
+  return validHeadSha(head);
 }
 
 /**
@@ -3017,8 +3042,20 @@ function changedPathsSince(repoRoot, baseSha) {
   } catch {
     return null;
   }
+  return changedPathList(output);
+}
+
+function changedPathList(output) {
   return [...new Set(output.split('\n').map((line) => line.trim()).filter((line) => line.length > 0))]
     .sort();
+}
+
+/** `changedPathsSince` for the gantt overlay: same result, git run asynchronously. */
+async function changedPathsSinceAsync(repoRoot, baseSha) {
+  try { await gitOutput(['cat-file', '-e', `${baseSha}^{commit}`], repoRoot); } catch { return null; }
+  try {
+    return changedPathList(await gitOutput(['diff', '--name-only', '--no-renames', `${baseSha}..HEAD`], repoRoot));
+  } catch { return null; }
 }
 
 function structureGitIdentity(repoRoot, baselineSha, violations) {
@@ -4526,11 +4563,13 @@ async function loadNarratives(store, repoRoot) {
  * 同じ値を描画側と検知側で別々に組み立てると、更新されない状態が静かに再発するため、
  * 一つの関数だけが組む。
  */
-export async function ganttLiveHeadDigest({ repoRoot, store }) {
+export async function ganttLiveHeadDigest({
+  repoRoot, store, head = sharedHeadSha(repoRoot), noteSignatures = null, noteEntries = null,
+}) {
   const [independence, seamProposals, noteHeads, structures] = await Promise.all([
-    independenceForGantt({ repoRoot, store }),
-    seamProposalsForGantt({ repoRoot, store }),
-    noteHeadsForGantt({ repoRoot, store }),
+    independenceForGantt({ repoRoot, store, head }),
+    seamProposalsForGantt({ repoRoot, store, head }),
+    noteHeadsForGantt({ repoRoot, store, noteSignatures, noteEntries }),
     loadTodoStructurePresentation({ repoRoot, readModel: store }),
   ]);
   return digestTodoArtifact({
@@ -4551,16 +4590,30 @@ export async function ganttLiveHeadDigest({ repoRoot, store }) {
   });
 }
 
-async function noteHeadsForGantt({ repoRoot, store }) {
+/**
+ * `noteSignatures`/`noteEntries` (F6): a plan whose note files kept the signature taken before this
+ * read reuses its last binding instead of re-verifying the whole chain.
+ */
+async function noteHeadsForGantt({ repoRoot, store, noteSignatures = null, noteEntries = null }) {
   const bindings = [];
   for (const member of store.members) {
+    const planKey = member.plan.plan_key;
+    const signature = noteSignatures?.get(planKey);
+    const kept = signature === undefined ? undefined : noteEntries?.get(planKey);
+    if (kept !== undefined && kept.signature === signature) {
+      bindings.push(kept.binding);
+      continue;
+    }
+    let binding;
     try {
-      const chain = await readTodoNoteEvents({ repoRoot, planKey: member.plan.plan_key });
-      bindings.push({ plan_key: member.plan.plan_key, note_head_digest: chain.head_digest, error: null });
+      const chain = await readTodoNoteEvents({ repoRoot, planKey });
+      binding = { plan_key: planKey, note_head_digest: chain.head_digest, error: null };
     } catch (error) {
       if (typeof error?.code !== 'string' || !error.code.startsWith('NOTE_')) throw error;
-      bindings.push({ plan_key: member.plan.plan_key, note_head_digest: null, error: error.code });
+      binding = { plan_key: planKey, note_head_digest: null, error: error.code };
     }
+    if (signature !== undefined) noteEntries?.set(planKey, { signature, binding });
+    bindings.push(binding);
   }
   return bindings;
 }
@@ -4587,7 +4640,13 @@ async function notesForGantt({ repoRoot, store }) {
   return { contexts, warnings, headBindings };
 }
 
-async function independenceForGantt({ repoRoot, store }) {
+/** One `git rev-parse HEAD` per overlay computation, shared by every plan and overlay that needs it. */
+function sharedHeadSha(repoRoot) {
+  let pending = null;
+  return () => (pending ??= currentHeadShaAsync(repoRoot));
+}
+
+async function independenceForGantt({ repoRoot, store, head = sharedHeadSha(repoRoot) }) {
   const frontier = computeReadyFrontier(store);
   const status = projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY);
   let currentBaseSha = null;
@@ -4603,7 +4662,7 @@ async function independenceForGantt({ repoRoot, store }) {
       unreadableReason = `${error.code}:${error.detail?.reason ?? error.message}`;
     }
     if (unreadableReason !== null) {
-      if (currentBaseSha === null) currentBaseSha = currentHeadSha(repoRoot);
+      if (currentBaseSha === null) currentBaseSha = await head();
       const projected = projectIndependenceFrontier({
         artifact: null,
         readyTaskIds: frontier.filter((task) => task.plan_key === planKey)
@@ -4625,9 +4684,9 @@ async function independenceForGantt({ repoRoot, store }) {
     }
     if (artifact === null) continue;
     // 記録があるplanが1つでもあれば鮮度の判定にHEADが要る。
-    if (currentBaseSha === null) currentBaseSha = currentHeadSha(repoRoot);
+    if (currentBaseSha === null) currentBaseSha = await head();
     const changedPaths = artifact.base_sha !== null && artifact.base_sha !== currentBaseSha
-      ? changedPathsSince(repoRoot, artifact.base_sha) : null;
+      ? await changedPathsSinceAsync(repoRoot, artifact.base_sha) : null;
     const projected = projectIndependenceFrontier({
       artifact,
       readyTaskIds: frontier.filter((task) => task.plan_key === planKey)
@@ -4653,7 +4712,7 @@ async function independenceForGantt({ repoRoot, store }) {
  * 図が描く全planのseam提案記録を読む。生成は行わず、記録が無いplanもmissing guidanceを
  * 持つ投影として残すので、「提案対象なし」と「まだ生成していない」を混同しない。
  */
-async function seamProposalsForGantt({ repoRoot, store }) {
+async function seamProposalsForGantt({ repoRoot, store, head = sharedHeadSha(repoRoot) }) {
   let currentBaseSha = null;
   const projections = [];
   for (const member of store.members) {
@@ -4689,7 +4748,7 @@ async function seamProposalsForGantt({ repoRoot, store }) {
       continue;
     }
 
-    if (currentBaseSha === null) currentBaseSha = currentHeadSha(repoRoot);
+    if (currentBaseSha === null) currentBaseSha = await head();
     let independenceArtifact = null;
     let unreadableReason = null;
     try {
@@ -4755,11 +4814,12 @@ export async function renderTodoGanttForProject({
       });
     }
   }
+  const head = sharedHeadSha(repoRoot);
   const [independence, seamProposals, notes, structures] = degraded
     ? [null, null, { contexts: null, warnings: [], headBindings: [] }, null]
     : await Promise.all([
-      independenceForGantt({ repoRoot, store }),
-      seamProposalsForGantt({ repoRoot, store }),
+      independenceForGantt({ repoRoot, store, head }),
+      seamProposalsForGantt({ repoRoot, store, head }),
       notesForGantt({ repoRoot, store }),
       loadTodoStructurePresentation({ repoRoot, readModel: store }),
     ]);
@@ -4833,24 +4893,112 @@ export function createTodoGanttDisplayServing({
   repoRoot, projectId, scope = DEFAULT_GANTT_SCOPE, env = process.env, reader = null, ...readers
 }) {
   reader ??= createTodoGanttDisplayReader({ repoRoot, ...readers });
+  const overlayHead = createGanttOverlayHead(repoRoot);
   return {
     render: async ({ displayName }) => {
       const result = await reader.read();
       const { html, banner_html: bannerHtml = null } = await renderGanttDisplayResult({
         repoRoot, result, displayName, scope, env,
       });
-      return { html, banner_html: bannerHtml, head_digest: await ganttDisplayHead({ repoRoot, result }),
+      return { html, banner_html: bannerHtml, head_digest: await ganttDisplayHead({ result, overlayHead }),
         // 配信のたびに読む。外部ペインを差した／外した側にdaemon再起動を要求しない。
         external_pane: result.state === 'unavailable' ? null
           : await readProjectExternalPane({ repoRoot, projectId }) };
     },
-    readHead: async () => ganttDisplayHead({ repoRoot, result: await reader.read() }),
+    readHead: async () => ganttDisplayHead({ result: await reader.read(), overlayHead }),
   };
 }
 
-async function ganttDisplayHead({ repoRoot, result }) {
-  return displayHeadDigest(result, result.state === 'verified'
-    ? await ganttLiveHeadDigest({ repoRoot, store: result.store }) : null);
+async function ganttDisplayHead({ result, overlayHead }) {
+  return displayHeadDigest(result, result.state === 'verified' ? await overlayHead(result.store) : null);
+}
+
+/**
+ * F6 (performance audit 2026-12-05): the overlay head of one serving (one repoRoot), rebuilt only when
+ * its inputs move. The 500 ms poll used to re-verify every note chain, recompute the frontier and run git
+ * each time. The key is the Store read model (the display reader hands back the same object while the
+ * Store source token is unchanged; note appends and overlay artifacts do not move that token) plus
+ * `ganttOverlayFingerprint`: the file identity of every other overlay input and HEAD read from `.git`.
+ * The digest itself is still built only by `ganttLiveHeadDigest` (ADR 0129 Decision 6). A full
+ * recomputation runs at least every GANTT_DISPLAY_REVALIDATE_MS, like the display reader's.
+ */
+function createGanttOverlayHead(repoRoot, now = Date.now) {
+  let kept = null;
+  let gitDirs = null;
+  const noteEntries = new Map(); // plan_key -> {signature, binding}
+  return async (store) => {
+    const startedAt = now();
+    const full = kept === null || startedAt - kept.verifiedAt >= GANTT_DISPLAY_REVALIDATE_MS;
+    if (full) {
+      gitDirs = null;
+      noteEntries.clear();
+    }
+    gitDirs ??= resolveGitDirs(repoRoot);
+    // Taken before the computation: a change made while it runs gives the next poll a new key.
+    const fingerprint = await ganttOverlayFingerprint({ repoRoot, store, gitDirs: await gitDirs });
+    if (!full && kept.store === store && kept.key === fingerprint.key) return kept.digest;
+    const digest = await ganttLiveHeadDigest({
+      repoRoot, store, noteSignatures: fingerprint.notes, noteEntries,
+    });
+    kept = { store, key: fingerprint.key, digest, verifiedAt: full ? startedAt : kept.verifiedAt };
+    return digest;
+  };
+}
+
+/** Absolute git dir and common dir of repoRoot (worktrees keep HEAD in the first, refs in the second). */
+async function resolveGitDirs(repoRoot) {
+  try {
+    const [gitDir, commonDir] = (await gitOutput(['rev-parse', '--absolute-git-dir', '--git-common-dir'], repoRoot))
+      .split('\n').map((line) => line.trim());
+    return { gitDir, commonDir: path.resolve(repoRoot, commonDir) };
+  } catch { return null; }
+}
+
+/** ino/size/mtime/ctime of a file, or of every file under a directory; a missing path is its own value. */
+async function treeSignature(target) {
+  let info;
+  try { info = await lstat(target); } catch (error) { return `${target}:${error?.code ?? 'unreadable'}`; }
+  if (!info.isDirectory()) return `${target}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+  const names = (await readdir(target).catch(() => [])).sort();
+  return [`${target}:dir`, ...await Promise.all(names.map((name) => treeSignature(path.join(target, name))))].join('\n');
+}
+
+/**
+ * Everything the overlay head reads besides the Store read model (enumerated from
+ * independenceForGantt, seamProposalsForGantt, noteHeadsForGantt and loadTodoStructurePresentation):
+ * per plan its note directory (task chain active + sealed segments), its structure source, and for every
+ * plan version directory `independence.json`, `seam-proposal.json` and `structure/` (binding,
+ * compile, finalization, realizations; a superseded source reads an older version's); plus HEAD
+ * (symbolic or detached), the ref it names and `packed-refs`. Writers publish by rename or append, so
+ * a change always moves ino, size or mtime.
+ */
+async function ganttOverlayFingerprint({ repoRoot, store, gitDirs }) {
+  const parts = [];
+  if (gitDirs === null) parts.push('git:unresolved');
+  else {
+    const head = await readFile(path.join(gitDirs.gitDir, 'HEAD'), 'utf8').catch((error) => `unreadable:${error?.code}`);
+    const ref = /^ref: (\S+)/u.exec(head)?.[1] ?? null;
+    parts.push(`git:${head.trim()}`,
+      ref === null ? 'ref:none' : await treeSignature(path.join(gitDirs.commonDir, ref)),
+      await treeSignature(path.join(gitDirs.commonDir, 'packed-refs')));
+  }
+  const notes = new Map();
+  for (const member of store.members) {
+    const planKey = member.plan.plan_key;
+    const sourceRef = path.resolve(repoRoot, todoStructureSourceRef(planKey));
+    const todoRoot = path.dirname(path.dirname(sourceRef)); // .lattice/todo
+    // The note store keeps each plan's chains under notes/<plan_key> (todo-note-store.mjs NOTE_ROOT_REF).
+    const noteSignature = await treeSignature(path.join(todoRoot, 'notes', planKey));
+    notes.set(planKey, noteSignature);
+    parts.push(`plan:${planKey}`, noteSignature, await treeSignature(sourceRef));
+    const plansDir = path.join(todoRoot, 'plans', planKey);
+    for (const version of (await readdir(plansDir).catch(() => [])).sort()) {
+      for (const name of ['independence.json', 'seam-proposal.json', 'structure']) {
+        parts.push(await treeSignature(path.join(plansDir, version, name)));
+      }
+    }
+  }
+  return { key: parts.join('\n'), notes };
 }
 
 async function renderGanttDisplayResult({ repoRoot, result, displayName, scope, env }) {

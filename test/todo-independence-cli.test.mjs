@@ -18,7 +18,7 @@ import {
   writeTodoIndependenceArtifact,
   writeTodoWitnessSet,
 } from '../src/todo-store.mjs';
-import { ganttLiveHeadDigest, renderTodoGanttForProject } from '../src/todo-cli.mjs';
+import { createTodoGanttDisplayServing, ganttLiveHeadDigest, renderTodoGanttForProject } from '../src/todo-cli.mjs';
 import { TODO_INDEPENDENCE_SCHEMA } from '../src/todo-independence-contracts.mjs';
 import { canonicalizeTodoArtifact, todoSelfDigest } from '../src/todo-contracts.mjs';
 
@@ -895,6 +895,47 @@ test('live head digestは独立性の変化を拾う', async (context) => {
 
   // 同じ状態からは同じ値が出る（描画側と検知側が食い違わない根拠）。
   assert.equal(await ganttLiveHeadDigest({ repoRoot: root, store: afterStore }), after);
+});
+
+test('F6: 使い回すlive headも、artifactの記録・HEADの前進・noteの追記を毎回拾い、作り直した値と一致する', async (context) => {
+  const root = await workspace(context);
+  const served = createTodoGanttDisplayServing({ repoRoot: root, projectId: 'project-1' });
+  // A new serving has no cache: what the cached head must equal after every change.
+  const fresh = () => createTodoGanttDisplayServing({ repoRoot: root, projectId: 'project-1' }).readHead();
+  const initial = await served.readHead();
+  assert.equal(await served.readHead(), initial);
+
+  const artifact = {
+    schema: TODO_INDEPENDENCE_SCHEMA, project_id: 'project-1', plan_key: 'main', plan_version: 'v1',
+    topology_digest: parse(runCli(root, ['verify', '--json']).stdout).verified_members[0].topology_digest,
+    base_sha: git(root, ['rev-parse', 'HEAD']), witness_set_digest: 'd'.repeat(64), compiled_at: NOW,
+    task_ids: ['T1', 'T2'],
+    task_boundaries: [{ task_id: 'T1', paths: ['src/t1.mjs'] }, { task_id: 'T2', paths: ['src/t2.mjs'] }],
+    conflict_resources: [], conflicts: [], precedences: [], unknowns: [],
+    wave_plan: { waves: [{ task_ids: ['T1', 'T2'] }], minimum_feasible_waves: 1 },
+    outcome: 'compiled', result_digest: '',
+    scope_expanded: ['T1', 'T2'].map((taskId) => ({ task_id: taskId, compared_witness_digest: null,
+      first_seen_path_count: 0, path_count: 0, added_paths: [], removed_paths: [], growth_events: 0, gate_shape: false })),
+  };
+  artifact.result_digest = todoSelfDigest(artifact, 'result_digest');
+  await writeTodoIndependenceArtifact({ repoRoot: root, artifact, now: NOW });
+  const recorded = await served.readHead();
+  assert.notEqual(recorded, initial, 'an artifact write does not move the Store source token');
+  assert.equal(recorded, await fresh());
+
+  // verified -> stale only through HEAD: nothing under .lattice changes.
+  await writeFile(path.join(root, 'NEXT.md'), 'next\n');
+  git(root, ['add', 'NEXT.md']);
+  git(root, ['commit', '--quiet', '-m', 'advance head']);
+  const advanced = await served.readHead();
+  assert.notEqual(advanced, recorded);
+  assert.equal(advanced, await fresh());
+
+  assert.equal(runCli(root, ['note', '--plan', 'main', '--task', 'T1', '--message', 'appended']).status, 0);
+  const noted = await served.readHead();
+  assert.notEqual(noted, advanced, 'a note append does not move the Store source token');
+  assert.equal(noted, await fresh());
+  assert.equal(await served.readHead(), noted);
 });
 
 test('未知の引数はusage failureで終わる', async (context) => {
