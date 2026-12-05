@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fixtureArgv } from './support/todo-add-fixture.mjs';
 
 const BIN = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 
@@ -20,7 +21,7 @@ async function repo(context, seat) {
   delete env.LATTICE_SEAT_ID;
   if (seat !== undefined) env.LATTICE_SEAT_ID = seat;
   const run = (args) => {
-    const out = spawnSync(process.execPath, [BIN, ...args], { cwd: root, encoding: 'utf8', env });
+    const out = spawnSync(process.execPath, fixtureArgv(BIN, args), { cwd: root, encoding: 'utf8', env });
     return { status: out.status, out: out.stdout.trim() ? JSON.parse(out.stdout) : null, err: out.stderr };
   };
   const task = (id) => ({ task_id: id, title: id, design_memo: id + 'を作る。', lane: 'main', narrative_ref: null,

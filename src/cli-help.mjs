@@ -141,10 +141,7 @@ Write commands:
   unblock --plan <key> --task <id>
   retire --plan <key> --task <id> --reason <text>
         # 1件を閉じる。planは書き直さず、他のtaskの状態とjournalはそのまま
-  add --plan <key> --task <id> --title <text> [--phase <id>] [--lane <lane>] [--done-condition <text>]
-      [--design-memo <text>] [--after <id>[,<id>...]] [--before <id>[,<id>...]] [--reason <text>]
-      [--owns <path>[#<function>][,...]] [--reads <path>[#<function>][,...]]
-        # 1件を足す（a39）。planの全体を書かずに軽量改訂で新plan_versionを作り、他のtaskはcarry。--owns/--reads は変える・読む関数を path#関数 で一度だけ宣言する（解決できない名前は行を書かず、近い名前を結果に返す。足すこと自体は失敗しない）
+  add ...   # 廃止。工程の追加は plan backchain --template --plan <key> --json の下書きで書く（その結果を必要とする後工程 before を名指し、lane・phase_id・design_memo・done・reason・owns/reads・after は下書きの task / step に書ける）。plan backchain --draft <file> --dry-run --json で、同じ後工程を既に支える工程と指摘を見てから登録する
   done --plan <key> --task <id> [--message <text>] [--test-result <markdown-file>]
         # taskを閉じる。--messageの文が閉じた記録になる（省略すると既定の文）。--evidence <file>は次のminorまでの別名で、fileの文を--messageとして読む。
         # 既にdoneなら何も足さずunchanged:trueで成功する（a12）
@@ -405,8 +402,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
     + '  # ブロックは最後の手段。待っているものが自分の工程表の工程なら todo predecessor add（前工程）、それ以外で名指しや確認ができるものは todo connect condition add（他条件に接続）を使う',
   'todo unblock': 'todo unblock --plan <key> --task <id>',
   'todo retire': 'todo retire --plan <key> --task <id> --reason <text>',
-  'todo add': 'todo add --plan <key> --task <id> --title <text> [--phase <id>] [--lane <lane>] [--done-condition <text>]'
-    + ' [--design-memo <text>] [--after <id>[,<id>...]] [--before <id>[,<id>...]] [--reason <text>]',
+  'todo add': 'todo add  # retired: lattice plan backchain --template --plan <key> --json, then --draft <file> [--dry-run] --json',
   'todo done': 'todo done --plan <key> --task <id> [--message <text>] [--test-result <markdown-file>]',
   'todo reopen': 'todo reopen --plan <key> --task <id> --reason <text> [--override-reason <text>]',
   'todo predecessor': [

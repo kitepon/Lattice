@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fixtureArgv } from './support/todo-add-fixture.mjs';
 
 import { claimsOf, judgeTask, neededAnchors, rangeIndex } from '../src/todo-judgment.mjs';
 
@@ -87,7 +88,7 @@ test('judgeTask: a name with no range is a whole-file claim and counted; moved c
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 const ENV = { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0',
   LATTICE_TODO_ACTOR_HOST: 'fixture', LATTICE_TODO_ACTOR_SESSION: 'fixture', LATTICE_TODO_ACTOR_AGENT: 'fixture' };
-const run = (root, args) => spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8', env: ENV });
+const run = (root, args) => spawnSync(process.execPath, fixtureArgv(CLI, args), { cwd: root, encoding: 'utf8', env: ENV });
 function success(root, args) {
   const result = run(root, args);
   assert.equal(result.status, 0, `${args.join(' ')}\n${result.stderr}\n${result.stdout}`);
@@ -140,11 +141,12 @@ test('declare: a read of a function another task writes conflicts; moving the cl
   assert.equal((await summaryOf(root)).relation_count, 0);
 });
 
-test('todo add --owns judges the new task; a finished task leaves no open relation', async (context) => {
+test('a draft task with owns judges the new task; a finished task leaves no open relation', async (context) => {
   const root = await repo(context);
   declare(root, 'P', '--owns', 'src/a.js#alpha');
-  const added = success(root, ['todo', 'add', '--plan', 'dev', '--task', 'N', '--title', 'N', '--phase', 'p',
-    '--design-memo', 'NO_PLAN', '--owns', 'src/a.js#alpha']);
+  await writeFile(path.join(root, 'n.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dev', steps: [{ before: 'R',
+    task: { task_id: 'N', title: 'N', phase_id: 'p', design_memo: 'NO_PLAN', owns: 'src/a.js#alpha' }, result: { capability: 'n', acceptance: 'n seen' } }] }));
+  const added = { declaration: success(root, ['plan', 'backchain', '--draft', 'n.json']).declarations.N };
   assert.deepEqual(added.declaration.conflicts.map(({ with: other }) => other), ['P']);
   assert.equal((await summaryOf(root)).relation_count, 1);
   success(root, ['todo', 'retire', '--plan', 'dev', '--task', 'N', '--reason', 'test']);

@@ -7,6 +7,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fixtureArgv } from './support/todo-add-fixture.mjs';
 import { renamePublishedFile } from '../src/fs-publish.mjs';
 import {
   TODO_LIMITS, canonicalizeTodoArtifact, isStrictTodoTimestamp, todoSelfDigest, todoTaskPin,
@@ -1551,7 +1552,7 @@ test('reopenで差し替え済みの旧doneが指す消えたblobは書き込み
 async function carriedBlocksFixture(context) {
   const root = await bareWorkspace(context);
   const cli = (args, agent = 'bot-a') => {
-    const result = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/lattice.mjs'), ...args], {
+    const result = spawnSync(process.execPath, fixtureArgv(path.resolve(import.meta.dirname, '../bin/lattice.mjs'), args), {
       cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0',
         LATTICE_RUNTIME_ERROR_REPORTING: '0', LATTICE_TODO_ACTOR_HOST: 'h', LATTICE_TODO_ACTOR_SESSION: agent,
         LATTICE_TODO_ACTOR_AGENT: agent } });

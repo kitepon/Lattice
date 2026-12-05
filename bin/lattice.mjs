@@ -219,6 +219,10 @@ if (help !== null) {
           cwd: process.cwd(), inputRef: flags.input ?? null, draftRef: flags.draft ?? null,
           dryRun: flags['dry-run'] === true, stdout: process.stdout, env: process.env,
         });
+      // A published draft/chain revision is a new plan version like `plan revise`: the independence record is carried onto it.
+      if (process.exitCode === 0 && flags['dry-run'] !== true && flags.template !== true) {
+        await (await import('../src/todo-cli.mjs')).carryIndependenceAfterRevision({ cwd: process.cwd() });
+      }
     } catch (error) {
       process.exitCode = projectCliFailure(process.stderr, error, { command: 'backchain', flags });
     }

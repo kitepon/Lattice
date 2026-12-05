@@ -738,6 +738,13 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
       revision, actor: authoring.actor, recordedAt: new Date().toISOString(),
     });
     effectiveChain = revision.backchain;
+    // The reason of each added task is recorded as the plan note the retired `todo add` wrote (todo-revision-note).
+    const noted = (draftReport?.added ?? []).filter(({ reason }) => reason !== null);
+    if (noted.length > 0) {
+      const { todoAddNoteBody } = await import('./todo-revision-note.mjs');
+      await (await import('./plan-revise.mjs')).appendRevisionHistoryNotes({ repoRoot, revision, actor: authoring.actor,
+        notes: noted.map(({ task_id: id, reason }) => ({ scope: 'plan', task_id: id, body: todoAddNoteBody(id, reason) })) });
+    }
   } else if (store === null) {
     const { runPlanCreate } = await import('./project-cli.mjs');
     let output = '';
@@ -764,6 +771,12 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
   const reboundTaskIds = unchanged || revision !== null
     ? await rebindCarriedWork({ repoRoot, planKey: chain.plan_key, env,
       carriedActors: carriedStartActors(member) }) : [];
+  // ADR 0204: the functions each added task changes are declared once, as `todo add` did (a failure never undoes the plan).
+  const declarations = revision === null || (draftReport?.added.length ?? 0) === 0 ? null : Object.fromEntries(await Promise.all(
+    draftReport.added.map(async ({ task_id: id, title, design_memo: memo, owns, reads }) => [id,
+      await (await import('./todo-cli.mjs')).declareOnAdd({ repoRoot, planKey: chain.plan_key, taskId: id,
+        flags: { title, 'design-memo': memo,
+          owns: Array.isArray(owns) ? owns.join(',') : owns, reads: Array.isArray(reads) ? reads.join(',') : reads } })])));
   const finalStore = await readTodoStore({ repoRoot });
   const finalMember = finalStore.members.find(({ plan }) => plan.plan_key === chain.plan_key);
   const result = {
@@ -776,6 +789,7 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
     rebound_task_ids: reboundTaskIds,
     feature_chain_findings: featureChainFindings,
     ...await draftOutput(draftReport, repoRoot),
+    ...(declarations === null ? {} : { declarations }),
     ...editAdvice,
     operation: unchanged ? 'unchanged' : revision !== null ? 'revise'
       : store === null ? 'create' : 'add',

@@ -43,8 +43,7 @@
 - 工程表の表示用読取（CLIのJSONだけを読むホスト向け、0.85.5）: `todo display read --json`が
   `lattice.todo_display_read_result.v1`、`todo display source --json`が`lattice.todo_store_display_source.v1`を返す。
   正本は[store display read](architecture/dfd-store-display-read.md)。
-- 1件の工程の追加（0.86.0）: `todo add --plan <key> --task <id> --title <text> …`が`lattice.todo_task_add_result.v2`を返す（v2は`declaration`を足した版）。
-  閉じるのは`todo retire`。`plan show`の各taskに`design_memo`。正本は[plan revise](architecture/dfd-plan-revise.md)のa39。
+- 1件の工程の追加: `todo add`は廃止（Owner決定C、2026-12-05）。`todo add`は`INPUT_INVALID/todo_add_retired`で断り、`next_action`に`lattice plan backchain --template --plan <key> --json`と`--draft`を返す。追加は下書きの`steps[]`で、その結果を必要とする後工程`before`を名指して書く（lane・phase_id・design_memo・done・reason・owns/reads・after・複数のbeforeを書ける）。`--dry-run`の`draft.steps[].already_feeding`が同じ後工程を既に支える工程（title・lane・state）を返す。閉じるのは`todo retire`。`plan show`の各taskに`design_memo`。正本は[plan draft](architecture/dfd-plan-draft.md)。
   旧schemaは既存storeの読取・移行互換としてだけ維持する。
 
 ### 2.1 ToDo設計メモと動的工程表

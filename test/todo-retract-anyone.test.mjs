@@ -8,6 +8,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fixtureArgv } from './support/todo-add-fixture.mjs';
 
 import {
   buildTodoPlan, createTodoStoreWriter, initializeTodoStore, readTodoStore, resolveTodoStartRetractionBinding,
@@ -19,7 +20,7 @@ const NOW = '2026-11-12T00:00:00.000Z';
 const seat = (agent) => ({ LATTICE_TODO_ACTOR_HOST: 'fixture', LATTICE_TODO_ACTOR_SESSION: agent, LATTICE_TODO_ACTOR_AGENT: agent });
 
 function run(root, args, agent) {
-  return spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8',
+  return spawnSync(process.execPath, fixtureArgv(CLI, args), { cwd: root, encoding: 'utf8',
     env: { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0',
       ...seat(agent) } });
 }
