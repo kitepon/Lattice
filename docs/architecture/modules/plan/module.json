@@ -39,6 +39,7 @@
     }
   ],
   "source": [
+    "bin/lattice.mjs",
     "src/chart-cli.mjs",
     "src/cli-help.mjs",
     "src/plan-backchain.mjs",
