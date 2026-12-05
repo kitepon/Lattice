@@ -121,7 +121,8 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
   // plan can be edited from the task the author names (the draft declares only the branch it touches).
   const ensure = (id, pointer) => {
     if (!tasks.has(id)) fail('task_unknown', pointer, { task_id: id, available_task_ids: [...tasks.keys()].sort() });
-    if (!ctasks.has(id)) {
+    // A task a light edit added to a bound plan has an empty chain entry (provides nothing): it is described by its own title too.
+    if (!ctasks.has(id) || ctasks.get(id).provides_feature_ids.length === 0) {
       const task = tasks.get(id);
       let featureId = id;
       if (features.has(featureId)) featureId = `${id}-result`;
@@ -129,7 +130,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
       features.set(featureId, { feature_id: featureId, capability: task.title,
         acceptance: task.done_condition ?? task.title, requires_feature_ids: [],
         provider: { kind: 'task', task_id: id } });
-      ctasks.set(id, { task_id: id, requires_feature_ids: [], provides_feature_ids: [featureId] });
+      ctasks.set(id, { task_id: id, requires_feature_ids: ctasks.get(id)?.requires_feature_ids ?? [], provides_feature_ids: [featureId] });
     }
     return ctasks.get(id);
   };
