@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
 import { link, lstat, mkdir, open, readFile, readdir, rename, rm, rmdir, utimes } from 'node:fs/promises';
 import path from 'node:path';
@@ -208,9 +209,32 @@ async function removeClaim(claimPath, claimsPath) {
   catch (error) { if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error?.code)) throw error; }
 }
 
+// l3 (SEC-169): locks a transaction holds across code of its own that takes the same locks (the --commit-store action).
+// Re-entry is scoped to that transaction's async context, so a plain writer in the same process still waits.
+const heldByTransaction = new AsyncLocalStorage();
+
+/**
+ * Takes every lock of `specs` (`{lockPath, ...withStoreLock options}`, in the given order) and runs `callback` holding them
+ * all; `withStoreLock` calls for those paths made from inside `callback` run without taking them again. Other processes
+ * and other async contexts wait as for any holder. Locks are released in reverse order when `callback` ends.
+ */
+export async function holdStoreLocks(specs, callback) {
+  const held = new Map();
+  const take = async (index) => {
+    if (index === specs.length) return heldByTransaction.run(held, callback);
+    return withStoreLock(specs[index], async (assertHeld) => {
+      held.set(path.resolve(specs[index].lockPath), assertHeld);
+      return take(index + 1);
+    });
+  };
+  return take(0);
+}
+
 /** Complete ownership is linked atomically; recovery never removes a live owner. */
 export async function withStoreLock({ lockPath, recoveryClaimsPath = `${lockPath}.recovery`,
   onRecoveryClaim = null, createParent = true, releasePath = () => lockPath, waitMs = 0 }, callback) {
+  const reentrant = heldByTransaction.getStore()?.get(path.resolve(lockPath));
+  if (reentrant !== undefined) return callback(reentrant);
   if (createParent) await mkdir(path.dirname(lockPath), { recursive: true });
   ownStart ??= observeStartIdentityRaw(process.pid).catch((error) => { ownStart = undefined; throw error; });
   ownHost ??= observeProcessHostIdentityRaw().then((value) => {
