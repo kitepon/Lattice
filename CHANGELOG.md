@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.119.1 — 2026-12-05
+
+- `plan backchain --draft` with a goal creates the chart when it does not exist yet, as `plan create` does, so a new chart can start from the goal side through the seat tool. [PR #296](https://github.com/kitepon/Lattice/pull/296)
+
 ## 0.119.0 — 2026-12-05
 
 Tasks join the goal chain when they are added, and the open part of every chart is audited on each write. [PR #293](https://github.com/kitepon/Lattice/pull/293) · [PR #294](https://github.com/kitepon/Lattice/pull/294) · [plan draft contract](docs/architecture/dfd-plan-draft.md) · [audit notices](docs/architecture/dfd-finding-handoff.md)
