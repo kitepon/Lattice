@@ -15,10 +15,10 @@ async function charts(context) {
   const root = await mkdtemp(path.join(tmpdir(), 'lattice-rejudge-'));
   context.after(() => rm(root, { recursive: true, force: true }));
   const env = { LATTICE_CHARTS_ROOT: root };
-  const ok = (chart, args) => {
+  const ok = (chart, args, extra = {}) => {
     const result = spawnSync(process.execPath, [CLI, ...args], { cwd: path.join(root, chart), encoding: 'utf8',
       env: { ...process.env, ...env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0',
-        LATTICE_TODO_ACTOR_HOST: 'fixture', LATTICE_TODO_ACTOR_SESSION: 'fixture', LATTICE_TODO_ACTOR_AGENT: 'bot-a' } });
+        LATTICE_TODO_ACTOR_HOST: 'fixture', LATTICE_TODO_ACTOR_SESSION: 'fixture', LATTICE_TODO_ACTOR_AGENT: 'bot-a', ...extra } });
     assert.equal(result.status, 0, `${chart}: ${args.join(' ')}\n${result.stderr}\n${result.stdout}`);
     return JSON.parse(result.stdout);
   };
@@ -43,14 +43,16 @@ async function charts(context) {
 const shown = ({ connections }) => connections.map(({ state, state_reason: reason, changed }) => [state, reason ?? null, changed?.kind ?? null]);
 
 test('target done settles, reopen opens it again, retire is gone: each judged at the next read', async (context) => {
+  // no charts root for the target's own commands: nothing is pushed (a1), so this covers the read-time fallback
+  const NOPUSH = { LATTICE_CHARTS_ROOT: '' };
   const { ok, entry, ready } = await charts(context);
   assert.deepEqual([shown(entry()), ready()], [[['open', null, null]], []]);
-  ok('alpha', ['todo', 'start', '--plan', 'a', '--task', 'P']);
-  ok('alpha', ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'merged']);
+  ok('alpha', ['todo', 'start', '--plan', 'a', '--task', 'P'], NOPUSH);
+  ok('alpha', ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'merged'], NOPUSH);
   assert.deepEqual([shown(entry()), ready()], [[['settled', 'target_done', 'done']], ['R']]);
-  ok('alpha', ['todo', 'reopen', '--plan', 'a', '--task', 'P', '--reason', 'found a defect']);
+  ok('alpha', ['todo', 'reopen', '--plan', 'a', '--task', 'P', '--reason', 'found a defect'], NOPUSH);
   assert.deepEqual([shown(entry()), ready()], [[['open', null, 'reopen']], []]);
-  ok('alpha', ['todo', 'retire', '--plan', 'a', '--task', 'P', '--reason', 'not needed']);
+  ok('alpha', ['todo', 'retire', '--plan', 'a', '--task', 'P', '--reason', 'not needed'], NOPUSH);
   assert.deepEqual([shown(entry()), ready()], [[['gone', 'target_retired', 'retire']], ['R']]);
 });
 

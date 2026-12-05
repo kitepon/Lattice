@@ -5,6 +5,7 @@ import { digestTodoArtifact } from './todo-contracts.mjs';
 import { readAllTodoNoticeWaits, todoNoticeWaitingDigest } from './todo-notice-store.mjs';
 import { createTodoReadiness } from './todo-readiness.mjs';
 import { projectTodoStatus, TODO_STATUS_DISPATCH_ONLY } from './todo-status.mjs';
+import { projectTodoCrossPlanDependencies } from './todo-store-view.mjs';
 
 const byText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
@@ -72,6 +73,20 @@ export function projectTodoNotices(store, { lane = null, declared = () => true, 
   const members = new Map(store.members.map((member) => [member.plan.plan_key, member]));
   const external = new Map((store.external_tasks ?? []).map((entry) => [
     `${entry.project_id}\0${entry.plan_key}\0${entry.task_id}`, entry]));
+  // a1: a cross-chart 接続 ended in the Store (settled / removed) no longer shows up as a prerequisite, so its end is the trigger.
+  const ended = new Map();
+  for (const edge of projectTodoCrossPlanDependencies(store.members)) {
+    if (edge.resolution === null || edge.from.project_id === edge.to.project_id) continue;
+    const settled = edge.resolution.kind === 'settled';
+    const evidence = settled ? edge.resolution.evidence ?? {} : {};
+    const trigger = { project_id: edge.from.project_id, plan_key: edge.from.plan_key, task_id: edge.from.task_id,
+      kind: settled ? 'done' : 'connection_removed',
+      event_digest: typeof evidence.event_digest === 'string' ? evidence.event_digest
+        : digestTodoArtifact([edge.event_digest, edge.resolution.kind, edge.resolution.at ?? null]),
+      recorded_at: evidence.recorded_at ?? edge.resolution.at ?? null, actor: evidence.actor ?? edge.resolution.actor ?? null };
+    const id = `${edge.to.plan_key}\0${edge.to.task_id}`;
+    ended.set(id, [...(ended.get(id) ?? []), trigger]);
+  }
   const notices = [];
   for (const ready of projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY).next_ready) {
     const member = members.get(ready.plan_key);
@@ -97,6 +112,7 @@ export function projectTodoNotices(store, { lane = null, declared = () => true, 
         (entry) => entry.phase_id === ref.phase_id && entry.task_id === undefined);
       if (event !== null) triggers.push(triggerOf(members.get(ref.plan_key), event, { phase_id: ref.phase_id }));
     }
+    triggers.push(...(ended.get(`${member.plan.plan_key}\0${task.task_id}`) ?? []));
     const own = latestEvent(member, (entry) => entry.task_id === task.task_id);
     if (own?.kind === 'unblock') triggers.push(triggerOf(member, own, { task_id: task.task_id }));
     // A task that waited on nothing was never waited on; next_ready already shows it.

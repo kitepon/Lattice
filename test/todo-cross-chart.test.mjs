@@ -125,7 +125,8 @@ test('an unreadable chart reads as waiting and is named; connect without the env
 
   ok('beta', connect);
   ok('alpha', ['todo', 'start', '--plan', 'a', '--task', 'P']);
-  ok('alpha', ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'merged']);
+  // no charts root for the done: nothing is pushed, so the read-time judgment is what this test covers (a1)
+  ok('alpha', ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'merged'], { LATTICE_CHARTS_ROOT: '' });
   const findings = (status) => status.cross_plan_findings.entries.map(({ ref, reason }) => [ref.project_id, ref.task_id, reason]);
   const noEnv = ok('beta', ['todo', 'status', '--json'], { LATTICE_CHARTS_ROOT: '' });
   assert.deepEqual([ready(noEnv), findings(noEnv)], [[], [['alpha', 'P', 'charts_root_unset']]]);

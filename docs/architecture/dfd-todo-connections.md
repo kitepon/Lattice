@@ -90,3 +90,7 @@ plan-scoped chain → readiness: task not startable → status/show/start refusa
 Schedule exits 0 → CLI `todo connect resolve` → `connection_resolved` → readiness: startable → startable notice (existing).
 `todo connect --to task:...` → today's `cross_plan_dependency`; readiness reads the other chart (`external_tasks`).
 No product reads another product's store: BellTeam's schedule store is never read by Lattice.
+
+## Push on change (a1)
+
+The lifecycle side of the Task 接続 resolution: [dfd-connect](dfd-connect.md#push-on-change-a1-connect-push-owner-ruling-2026-12-05). Plan calls the Store's `applyTodoConnectionChanges` once per waiting chart after a write that finished, retired, removed, changed or reopened a task; the Store owns the records, locks and idempotence, Plan owns what changed, who waits and who is told. A resolved edge is read as `settled` / `gone` (state_reason = the machine reason) and never blocks.
