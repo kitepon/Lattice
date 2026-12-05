@@ -175,9 +175,9 @@ error transport; helper cleanup must not turn a refused release into success.
 
 | State / protected asset | Observation and action | Transition / self-exit |
 |---|---|---|
-| Free | Observe this process's PID, process-start identity and OS host/PID domain | Prepare a complete private record; no shared lock is owned yet. Identity observation failure publishes nothing; restored observer allows retry. |
+| Free | Observe this process's PID, process-start identity and OS host/PID domain (own identity is observed once per process and reused; an injected observer is always called) | Prepare a complete private record; no shared lock is owned yet. Identity observation failure publishes nothing; restored observer allows retry. |
 | Preparing | Sync complete owner record before exclusive atomic publication; initializing identity also names any temporary/recovery claim | Publish once → owned. A crash leaves only an identified temporary; next acquirer proves that owner dead and removes it. No empty shared-lock window. |
-| Owned, live local owner | Same start identity is observed, including the initializer/recovery claimant | Preserve owner and return existing busy code or existing bounded wait. Owner releases → free; owner death → recoverable. Never reclaim by elapsed time. |
+| Owned, live local owner | Same start identity is observed, including the initializer/recovery claimant | Preserve owner and return existing busy code or existing bounded wait (retry interval doubles from `retryIntervalMs` to 250 ms with jitter; L1/L2/L3 rules are unchanged). Owner releases → free; owner death → recoverable. Never reclaim by elapsed time. |
 | Owner observation unavailable | Observer fails/returns absent while the PID exists, or identity/domain cannot be established | Preserve bytes, return typed busy/invalid reason. A retry observes again; successful owner release exits normally. Observation failure is not proof of death. |
 | Recoverable, proven-dead local owner | PID absent or complete process-start identity differs; exclusive identified recovery claim, then reread exact lock identity before any removal | Reclaim only that owner → free → fresh acquisition and state reread. A live replacement stays intact; multiple live recovery claimants preserve each other and exit busy, then a sole retry can recover. |
 | Recovery claimant died | Claim name/record identifies its PID/start/domain even before claim body initialization | Next contender proves the claimant dead, removes only its claim and retries. Recovery never creates a second anonymous permanent lock. |
@@ -193,6 +193,8 @@ previously assumed v1 metadata was identical to on-disk lock bytes must instead
 check the two explicit contracts and legacy behavior separately in t12.
 
 ## Pull execution mode
+
+The scripted managed driver (`driveScriptedManagedEpoch`) observes each running worker, then waits 20 ms doubling to 100 ms while nothing progressed and returns to 20 ms on a terminal worker or a drained escalation (audit F12); escalation is still handled only right after `replaceEventsAtomically`, so its delay is at most the 100 ms cap.
 
 R1–R10 above describe the managed daemon path. Pull execution is another current
 implementation of runtime observation/hold/resume, not an exemption from claims
