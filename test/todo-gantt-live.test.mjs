@@ -432,7 +432,7 @@ test('F7: loopbackのviewerは「工程表」と呼び、公開とkitepon.devの
   assert.match(missing, /href="\/projects\/">公開工程表の一覧へ/u);
 });
 
-test('F2: ?lang=enのviewerは英語で、言語の切替と戻り先が言語を保つ', async (context) => {
+test('F2: ?lang=enのviewerは英語で、戻り先が言語を保つ', async (context) => {
   const html = ganttHtml();
   const dashboard = await startTodoGanttDashboardServer({ registry: createTodoGanttProjectRegistry([
     { projectId: 'project-1', displayName: 'Project', render: async () => ({ html, head_digest: 'a' }), readHead: async () => 'a' },
@@ -444,14 +444,17 @@ test('F2: ?lang=enのviewerは英語で、言語の切替と戻り先が言語�
     assert.ok(english.includes(phrase), phrase);
   }
   assert.match(english, /<a class="lattice-live-back" href="\/projects\/\?lang=en">/u);
-  assert.match(english, /<a class="lattice-live-lang" href="\.\/" lang="ja" hreflang="ja">日本語<\/a>/u);
-  // Only the author's own text (the title 工程1), the switch label and the zoom glyph stay Japanese.
+  // Only the author's own text (the title 工程1) and the zoom glyph stay Japanese.
   const visible = english.replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gu, '')
     .replace(/<[^>]*\s(?:aria-label|title|content)="([^"]*)"[^>]*>/gu, ' $1 ').replace(/<[^>]*>/gu, ' ');
-  assert.deepEqual([...new Set(visible.match(/\S*[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]\S*/gu).map((word) => word.replace(/[.,:]$/u, '')))].sort(), ['工程1', '日本語', '＋'].sort());
+  assert.deepEqual([...new Set(visible.match(/\S*[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]\S*/gu).map((word) => word.replace(/[.,:]$/u, '')))].sort(), ['工程1', '＋'].sort());
   const japanese = await (await fetch(new URL('/projects/project-1/', dashboard.url))).text();
   assert.match(japanese, /<html lang="ja">/u);
-  assert.match(japanese, /<a class="lattice-live-lang" href="\?lang=en" lang="en" hreflang="en">English<\/a>/u);
+  // F2 ruling: English only by arriving with ?lang=en (the hub's /en/ links); the viewer adds no language switch.
+  assert.doesNotMatch(`${japanese}${english}`, /lattice-live-lang|hreflang/u);
+  for (const list of ['/projects/', '/projects/?lang=en']) {
+    assert.doesNotMatch(await (await fetch(new URL(list, dashboard.url))).text(), /hreflang|class="lang"/u, list);
+  }
   assert.match(await (await fetch(new URL('/projects/?lang=en', dashboard.url))).text(), /href="\/projects\/project-1\/\?lang=en"/u);
   const root = await fetch(new URL('/?lang=en', dashboard.url), { redirect: 'manual' });
   assert.equal(root.headers.get('location'), '/projects/project-1/?lang=en');
