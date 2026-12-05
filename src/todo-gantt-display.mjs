@@ -168,13 +168,22 @@ function omittedMarkup() {
   return `<p>表示していない情報: ${GANTT_DISPLAY_OMITTED_OVERLAYS.map((name) => `<code>${escapeHtmlText(name)}</code>`).join(' · ')}</p>`;
 }
 
+// A task's narrative_ref names a file or line that is gone: the Store read is fine, the page body cannot be drawn.
+const NARRATIVE_REASONS = new Set(['narrative_missing', 'narrative_line_missing', 'narrative_path_outside_repo',
+  'unsafe_narrative_path', 'narrative_path_alias_or_escape', 'narrative_invalid_utf8']);
+
+function fixHintMarkup(reason) {
+  return NARRATIVE_REASONS.has(reason)
+    ? '<p>古い参照: タスクの本文が指すファイルまたは行が見つかりません。<code>lattice todo verify</code> で対象を確かめ、参照を直してください。</p>' : '';
+}
+
 /** `dropped` = Store dropped_members plus projection drops. Never claims validation. */
 export function degradedBannerHtml({ state, verifiedAt = null, inconsistency, dropped = [] }) {
   const { code, reason } = publicDiagnostic(inconsistency);
   const lead = state === 'last_verified'
     ? `最後に確認できた状態（${escapeHtmlText(verifiedAt ?? '-')}）を表示中。現在の計画は整合していない`
     : '未検証の現在の状態を表示中。計画は整合していない';
-  return `<aside role="status" data-display-state="${escapeHtmlText(state)}" style="${BANNER_STYLE}"><strong>${lead}: <code>${escapeHtmlText(code)}</code> / <code>${escapeHtmlText(reason)}</code></strong>${omittedMarkup()}${droppedMarkup(dropped)}</aside>`;
+  return `<aside role="status" data-display-state="${escapeHtmlText(state)}" style="${BANNER_STYLE}"><strong>${lead}: <code>${escapeHtmlText(code)}</code> / <code>${escapeHtmlText(reason)}</code></strong>${fixHintMarkup(reason)}${omittedMarkup()}${droppedMarkup(dropped)}</aside>`;
 }
 
 /** HTTP 200 page for `unavailable` (and an unverified view with nothing projectable). */

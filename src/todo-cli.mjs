@@ -4999,20 +4999,27 @@ async function ganttOverlayFingerprint({ repoRoot, store, gitDirs }) {
 }
 
 async function renderGanttDisplayResult({ repoRoot, result, displayName, scope, env }) {
-  const render = async (store, state, dropped) => {
+  const render = async (store, state, dropped, inconsistency = result.inconsistency) => {
     const { rendered } = await renderTodoGanttForProject({
       repoRoot, stable: true, displayName, scope, env, readModel: store, degraded: true,
     });
     return { html: rendered.html, banner_html: degradedBannerHtml({
-      state, verifiedAt: result.verified_at, inconsistency: result.inconsistency, dropped }) };
+      state, verifiedAt: result.verified_at, inconsistency, dropped }) };
   };
   const storeDropped = Array.isArray(result.dropped_members) ? result.dropped_members : [];
   switch (result.state) {
     case 'verified': {
-      const { rendered } = await renderTodoGanttForProject({
-        repoRoot, stable: true, displayName, scope, env, readModel: result.store,
-      });
-      return { html: rendered.html };
+      try {
+        const { rendered } = await renderTodoGanttForProject({
+          repoRoot, stable: true, displayName, scope, env, readModel: result.store,
+        });
+        return { html: rendered.html };
+      } catch (error) {
+        // The Store read verified, but a body the page draws (a narrative_ref file or line) is gone:
+        // a typed fault is a banner state like the Store's own, never a raw 500.
+        if (!(error instanceof TodoStoreError)) throw error;
+        return render(result.store, 'unverified', storeDropped, { code: error.code, detail: { reason: error.detail?.reason } });
+      }
     }
     case 'unverified': {
       const { store, dropped } = projectUnverifiedStore(result.store);
