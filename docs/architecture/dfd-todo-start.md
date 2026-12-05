@@ -11,7 +11,7 @@ excess-detection/replan and source-commit-before-resume corrections.
 Unchanged rows retain the baseline trace. Store recovery rows and the Store reopen
 contract below describe this S3 implementation; other target rows remain proposals.
 
-Corrections to assumptions: dependency-not-done surfaces as STORE_INCONSISTENT/invalid_start_transition (no "plan order" code); manifest CAS (todo-store.mjs:2822/4418) belongs to activation/revision, not start; dashboard ensure runs BEFORE the mutation.
+Corrections to assumptions: dependency-not-done surfaces as STORE_INCONSISTENT/invalid_start_transition (no "plan order" code); manifest CAS (todo-store.mjs:2822/4418) belongs to activation/revision, not start; dashboard ensure runs AFTER the mutation (F20, 2026-12-05; before that it ran first and read the Store a second time).
 
 ## Table 1 — steps (cli = src/todo-cli.mjs, store = src/todo-store.mjs, ind = src/todo-independence.mjs, guid = src/todo-independence-guidance.mjs)
 | # | where | input | reads | decision | on failure/unknown | output |
@@ -20,7 +20,7 @@ Corrections to assumptions: dependency-not-done surfaces as STORE_INCONSISTENT/i
 | 2 | cli runTodoCli 3781; --commit-store stripped 3798 | argv | — | trailing --commit-store allowed (278) | refuse STORE_COMMIT_UNSUPPORTED exit 2 | argv, atomicCommit |
 | 3 | matchFlagCommand (todo-authoring-input.mjs:201/170), start spec cli 4130-4152 | plan, task, override-reason, parallel-frontier, serial-confirmed, rebind, reason | — | ids must be identifiers; override-reason non-empty | refuse INVALID_ARGUMENTS exit 2; `--json` not in known → rejected; --serial-confirmed accepted, never read | startTask closure |
 | 4 | cli resolveRepoRoot ~296 | cwd | git rev-parse | — | refuse REPO_UNRESOLVED | repoRoot |
-| 5 | cli 4266-4268 ensureActiveProjectDashboard (3614), non-strict | env | store (stable read), project identity, dashboard registry | LATTICE_DASHBOARD_AUTOSTART=0 skips | DEGRADE: all errors → null; last block writes dashboard_delivery.v1 failed to stderr (3637-3643) | activity (discarded) |
+| 5 | cli runTodoCli → ensureActiveProjectDashboard, non-strict, after the mutation (steps 6-18) | env | write succeeded: Store display source (manifest `project_id`; the write's own strict read proved the Store readable); write refused: store (stable read, as before); then project identity, dashboard registry | LATTICE_DASHBOARD_AUTOSTART=0 skips; an unreadable Store skips (never registered) | DEGRADE: all errors → null; last block writes dashboard_delivery.v1 failed to stderr; the refused write's error is rethrown after it | activity (discarded) |
 | 6 | cli startTask 847 → readTodoStore (store 1508) unlocked, not forWrite | repoRoot | manifest, plans, journals, snapshots | store integrity + locked recovery when needed | validated journal-ahead/cache/marker state recovers automatically; unknown identity/digest corruption retains typed failure | store |
 | 7 | cli 850-858 projectTodoStatus DISPATCH_ONLY (todo-status.mjs:565; isNodeReady 513) | store | memory | is target in next_ready? | u03 B8: --parallel-frontier on a non-ready target is ignored (no refusal); non-ready alone not refused here | next_ready, active_set, targetReady |
 | 8 | cli 859-877 lookup | planKey, taskId | members | case-insensitive id match | STORE_INCONSISTENT/plan_not_active, TASK_NOT_FOUND, TASK_ID_AMBIGUOUS | resolvedTaskId |

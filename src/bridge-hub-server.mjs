@@ -58,6 +58,11 @@ const UNTRUSTED_CLIENT_IP_HEADERS = new Set([
   'x-cluster-client-ip', 'x-proxyuser-ip',
 ]);
 const PROJECT_ROUTE = /^\/projects\/([^/]+)(?:\/.*)?$/u;
+// F2 (performance audit 2026-12-05): a terminal that sleeps or changes address inside the 90 s heartbeat window
+// used to hold the visitor until the OS SYN timeout (~130 s). Both limits end before the upstream sends its
+// headers; once it has, the body (the SSE `/events` stream included) is never timed out.
+const UPSTREAM_CONNECT_TIMEOUT_MS = 3_000;
+const UPSTREAM_HEADERS_TIMEOUT_MS = 30_000;
 
 export class BridgeHubServerError extends Error {
   constructor(code, message, detail = undefined, cause = undefined) {
@@ -436,6 +441,7 @@ export async function writeBridgeHubRegistry({ env = process.env, entries }) {
 export async function startBridgeHubServer({
   registryStore, port = 0, allowedHosts, readOnlyHosts = new Set(), env = process.env, fetchImpl = fetch,
   now = () => new Date(), ttlMs = BRIDGE_HUB_HEARTBEAT_TTL_MS, listenAddress = LOOPBACK,
+  upstreamConnectTimeoutMs = UPSTREAM_CONNECT_TIMEOUT_MS, upstreamHeadersTimeoutMs = UPSTREAM_HEADERS_TIMEOUT_MS,
 } = {}) {
   // fetchImpl is accepted for DI parity with the rest of this codebase's bridge
   // modules (see bridge-server.mjs's resolveUpstream) but this server's proxy
@@ -603,12 +609,15 @@ export async function startBridgeHubServer({
     const targetHost = entry.address.includes(':') ? `[${entry.address}]` : entry.address;
     const target = new URL(requestUrl, `http://${targetHost}:${entry.port}/`);
     let upstreamResponse = null;
+    let timer = null;
+    const giveUp = (code) => () => proxyRequest.destroy(Object.assign(new Error(code), { code }));
     const proxyRequest = httpRequest(target, {
       method: incoming.method,
       // F7: the terminal's viewer shows the public wording only for what the hub relays.
       headers: { ...hubForwardHeaders(incoming.headers), ...hubForwardedHeaders(incoming, host), host: target.host,
         'x-lattice-surface': 'public-hub' },
     }, (incomingResponse) => {
+      clearTimeout(timer);
       upstreamResponse = incomingResponse;
       response.writeHead(incomingResponse.statusCode ?? 502, hubForwardHeaders(incomingResponse.headers));
       incomingResponse.once('error', () => response.destroy());
@@ -617,10 +626,25 @@ export async function startBridgeHubServer({
       // it arrives rather than waiting for the upstream response to end.
       incomingResponse.pipe(response);
     });
-    proxyRequest.once('error', (error) => respondError(response, 502,
-      error?.code === 'ECONNREFUSED' ? 'BRIDGE_HUB_UPSTREAM_REFUSED' : 'BRIDGE_HUB_PROXY_FAILED'));
+    timer = setTimeout(giveUp('BRIDGE_HUB_UPSTREAM_CONNECT_TIMEOUT'), upstreamConnectTimeoutMs);
+    proxyRequest.once('socket', (socket) => {
+      const connected = () => {
+        clearTimeout(timer);
+        if (upstreamResponse === null) timer = setTimeout(giveUp('BRIDGE_HUB_UPSTREAM_HEADERS_TIMEOUT'), upstreamHeadersTimeoutMs);
+      };
+      if (socket.connecting) socket.once('connect', connected); else connected();
+    });
+    proxyRequest.once('error', (error) => {
+      clearTimeout(timer);
+      if (error?.code === 'BRIDGE_HUB_UPSTREAM_CONNECT_TIMEOUT' || error?.code === 'BRIDGE_HUB_UPSTREAM_HEADERS_TIMEOUT') {
+        respondError(response, 504, error.code);
+        return;
+      }
+      respondError(response, 502, error?.code === 'ECONNREFUSED' ? 'BRIDGE_HUB_UPSTREAM_REFUSED' : 'BRIDGE_HUB_PROXY_FAILED');
+    });
     incoming.once('aborted', () => proxyRequest.destroy());
     response.once('close', () => {
+      clearTimeout(timer);
       if (!response.writableFinished) {
         proxyRequest.destroy();
         upstreamResponse?.destroy();

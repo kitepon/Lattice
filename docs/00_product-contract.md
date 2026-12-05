@@ -467,6 +467,9 @@ ToDoが段の最下行になる。配線規約は[ADR 0068](adr/0068-gantt-route
 
 工程表はstoreを都度読む動的viewerだけを運用表示面とする。`todo gantt serve --port <0..65535>`はloopback-onlyの
 foreground read-only viewerで、stable store readとSSEにより更新を反映し、mixed viewを最新として表示しない。
+隠れたタブはSSEを閉じ（バッジ「進捗: 一時停止」）、再び表示された時につなぎ直して、その間に変わっていれば
+再読込する。同じprojectへの同時の読み込みは描画1回を共有し、gzipを受ける相手には圧縮して返す。
+公開hubの中継は、端末への接続を3秒、応答ヘッダーを30秒で打ち切って504を返す。ヘッダーの後（SSEを含む）は打ち切らない。
 live result v3は`project_id`、project scope、選択scope、起動時点で含むplan key群、HTML media type、
 動的表示であること、`/projects/<project_id>/`のproject固有URL、同じnamespace配下の`events_url`を返す。
 各projectのforeground sessionは独立portで同時起動でき、project間でHTML、SSE、store stateを共有しない。

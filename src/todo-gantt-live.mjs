@@ -1,4 +1,6 @@
 import { createServer } from 'node:http';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 
 import { TODO_DASHBOARD_CODE_VERSION } from './todo-dashboard-registry.mjs';
 import { englishGanttHtml } from './todo-gantt-english.mjs';
@@ -10,6 +12,31 @@ const SSE_STALE_MS = 62_500;
 const SSE_WATCHDOG_MS = 12_500;
 const HTTP_ERROR_SCHEMA = 'lattice.todo_gantt_http_error.v1';
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+const gzipAsync = promisify(gzip);
+
+/** True when the client takes gzip (an explicit `q=0` refuses it). */
+function acceptsGzip(header) {
+  return String(header ?? '').split(',').some((entry) => {
+    const [name, ...parameters] = entry.trim().toLowerCase().split(';').map((part) => part.trim());
+    return name === 'gzip' && !parameters.some((parameter) => /^q=0(?:\.0*)?$/u.test(parameter));
+  });
+}
+
+/**
+ * F1/F6 (performance audit 2026-12-05): callers that ask for the same project while a call is running
+ * share that call. A live change reloads every open tab at once; they used to render (and re-read the head)
+ * once each. A shared render can predate a tab's request by at most one render; the page carries the head it
+ * was drawn from, so the SSE comparison reloads it again if the chart moved meanwhile.
+ */
+function shareInFlight() {
+  const running = new Map();
+  return (projectId, call) => {
+    if (running.has(projectId)) return running.get(projectId);
+    const pending = Promise.resolve().then(call).finally(() => running.delete(projectId));
+    running.set(projectId, pending);
+    return pending;
+  };
+}
 
 function projectPath(projectId) {
   return `/projects/${encodeURIComponent(projectId)}/`;
@@ -74,7 +101,7 @@ function brandHeader({ english, hub }) {
 }
 
 function liveHtml(html, headDigest, eventsPath, externalPane = null, bannerHtml = null, surface = { english: false, hub: false }) {
-  const controller = `<script>(()=>{const badge=document.createElement('div');badge.setAttribute('role','status');badge.style.cssText='position:fixed;right:12px;bottom:12px;z-index:99;padding:6px 10px;border:1px solid #d9d8d4;border-radius:4px;background:#fcfcfb;font:600 12px system-ui';badge.textContent='進捗: 接続中';document.body.append(badge);const head=${JSON.stringify(headDigest)};let lastReceipt=Date.now();let stream=null;const receive=event=>{const next=JSON.parse(event.data);if(typeof next.head_digest!=='string')return;lastReceipt=Date.now();badge.textContent='進捗: 最新';if(next.head_digest!==head){badge.textContent='進捗: 更新を反映中';location.reload();}};const connect=()=>{if(stream)stream.close();badge.textContent='進捗: 接続中';stream=new EventSource(${JSON.stringify(eventsPath)});stream.onopen=()=>{lastReceipt=Date.now();};stream.addEventListener('state',receive);stream.addEventListener('ping',receive);stream.addEventListener('lattice-error',event=>{lastReceipt=Date.now();const detail=JSON.parse(event.data);badge.textContent='進捗: エラー '+detail.code;badge.style.borderColor='#d03b3b';});stream.onerror=()=>{badge.textContent='進捗: 再接続中';};};connect();setInterval(()=>{if(Date.now()-lastReceipt>${SSE_STALE_MS})connect();},${SSE_WATCHDOG_MS});})();</script>`;
+  const controller = `<script>(()=>{const badge=document.createElement('div');badge.setAttribute('role','status');badge.style.cssText='position:fixed;right:12px;bottom:12px;z-index:99;padding:6px 10px;border:1px solid #d9d8d4;border-radius:4px;background:#fcfcfb;font:600 12px system-ui';badge.textContent='進捗: 接続中';document.body.append(badge);const head=${JSON.stringify(headDigest)};let lastReceipt=Date.now();let stream=null;const receive=event=>{const next=JSON.parse(event.data);if(typeof next.head_digest!=='string')return;lastReceipt=Date.now();badge.textContent='進捗: 最新';if(next.head_digest!==head){badge.textContent='進捗: 更新を反映中';location.reload();}};const connect=()=>{if(stream)stream.close();lastReceipt=Date.now();badge.textContent='進捗: 接続中';stream=new EventSource(${JSON.stringify(eventsPath)});stream.onopen=()=>{lastReceipt=Date.now();};stream.addEventListener('state',receive);stream.addEventListener('ping',receive);stream.addEventListener('lattice-error',event=>{lastReceipt=Date.now();const detail=JSON.parse(event.data);badge.textContent='進捗: エラー '+detail.code;badge.style.borderColor='#d03b3b';});stream.onerror=()=>{badge.textContent='進捗: 再接続中';};};const pause=()=>{if(stream)stream.close();stream=null;badge.textContent='進捗: 一時停止';};document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();else connect();});if(document.hidden)pause();else connect();setInterval(()=>{if(!document.hidden&&Date.now()-lastReceipt>${SSE_STALE_MS})connect();},${SSE_WATCHDOG_MS});})();</script>`;
   const publicMetadata = '<meta name="description" content="Latticeで管理しているプロジェクトの依存工程と進捗を確認できます。"><meta name="theme-color" content="#f7f3ea">';
   const publicStyle = '<style>body[data-gantt-root]{grid-template-rows:auto minmax(0,1fr)}.lattice-live-brand{z-index:10;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;padding:10px 16px;border-bottom:1px solid #d8d0c5;background:#f7f3ea;color:#6c655d;font:600 12px/1.5 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}.lattice-live-brand a{color:#201d19;text-decoration:none}.lattice-live-brand a:hover{color:#315cbe}.lattice-live-brand strong{color:#201d19}.lattice-live-brand-note{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lattice-live-back{margin-left:auto!important;color:#315cbe!important;font-weight:750}@media(max-width:560px){.lattice-live-brand{padding:9px 12px}.lattice-live-brand-note{display:none}}@media(max-width:900px),(pointer:coarse){.lattice-live-brand{padding-top:0;padding-bottom:0}.lattice-live-brand a{display:inline-flex;align-items:center;min-width:44px;min-height:44px}}</style>';
   const publicHeader = brandHeader(surface);
@@ -240,6 +267,8 @@ export async function startTodoGanttDashboardServer({
   const lastHeartbeats = new Map();
   let eventId = 0;
   let checking = false;
+  const sharedRender = shareInFlight();
+  const sharedHead = shareInFlight();
   let closed = false;
   const reconcileClients = () => {
     const active = new Set(registry.list().map(({ projectId }) => projectId));
@@ -318,7 +347,7 @@ export async function startTodoGanttDashboardServer({
         clientsByProject.get(project.projectId).add(response);
         request.on('close', () => clientsByProject.get(project.projectId)?.delete(response));
         try {
-          const head = await project.readHead();
+          const head = await sharedHead(project.projectId, project.readHead);
           lastHeads.set(project.projectId, head);
           if (!lastHeartbeats.has(project.projectId)) lastHeartbeats.set(project.projectId, Date.now());
           sendEvent(response, 'state', ++eventId, { head_digest: head });
@@ -329,18 +358,22 @@ export async function startTodoGanttDashboardServer({
         }
         return;
       }
-      const rendered = await project.render({
+      const rendered = await sharedRender(project.projectId, () => project.render({
         projectId: project.projectId,
         displayName: project.displayName,
-      });
+      }));
       lastHeads.set(project.projectId, rendered.head_digest);
       // 外部ペイン設定は描画のたびにrender側が読み直す。差した／外した側は再起動を要さない。
       const html = liveHtml(rendered.html, rendered.head_digest,
         `${projectPath(project.projectId)}events`, rendered.external_pane ?? null,
         rendered.banner_html ?? null, surface);
+      // F1: the page is several MB on a large chart and about 1/20 gzipped; the hub hop is a real network.
+      const compressed = acceptsGzip(request.headers['accept-encoding']);
+      const body = compressed ? await gzipAsync(html) : html;
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8',
-        'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-      response.end(html);
+        'cache-control': 'no-store', 'x-content-type-options': 'nosniff', vary: 'accept-encoding',
+        ...(compressed ? { 'content-encoding': 'gzip' } : {}) });
+      response.end(body);
     } catch (error) {
       finishRequestFailure(response, error?.code ?? 'GANTT_RENDER_FAILED', requestPath);
     }
@@ -363,7 +396,7 @@ export async function startTodoGanttDashboardServer({
         const clients = clientsByProject.get(project.projectId);
         if (clients === undefined || clients.size === 0) continue;
         try {
-          const head = await project.readHead();
+          const head = await sharedHead(project.projectId, project.readHead);
           if (lastHeads.get(project.projectId) !== head) {
             lastHeads.set(project.projectId, head);
             for (const client of clients) sendEvent(client, 'state', ++eventId, { head_digest: head });

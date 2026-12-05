@@ -221,7 +221,8 @@ export function translateText(value) {
 }
 
 const SCRIPT_PHRASES = Object.freeze([['進捗: 接続中', 'Progress: connecting'], ['進捗: 最新', 'Progress: up to date'],
-  ['進捗: 更新を反映中', 'Progress: updating'], ['進捗: エラー ', 'Progress: error '], ['進捗: 再接続中', 'Progress: reconnecting']]);
+  ['進捗: 更新を反映中', 'Progress: updating'], ['進捗: エラー ', 'Progress: error '], ['進捗: 再接続中', 'Progress: reconnecting'],
+  ['進捗: 一時停止', 'Progress: paused']]);
 
 /** The served page in English. */
 export function englishGanttHtml(html) {
