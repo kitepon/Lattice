@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFile, mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -465,4 +465,35 @@ test('実Store: 壊れたjournalは500でなくunverifiedの200で描かれ、�
   const verified = await (await fetch((await serve(context, healed)).url)).text();
   assert.doesNotMatch(verified, /data-display-state/u);
   assert.match(verified, /title T1/u);
+});
+
+test('verified Store whose task narrative line is gone: 200 with a banner naming the stale reference, never a raw 500 JSON', async (context) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'lattice-display-narrative-'));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  assert.equal(spawnSync('git', ['init', '--quiet'], { cwd: root }).status, 0);
+  await mkdir(path.join(root, 'docs'), { recursive: true });
+  await writeFile(path.join(root, 'docs', 'n.md'), '# n\n\n- [ ] T1\n');
+  await initializeTodoStore({
+    repoRoot: root, writer: createTodoStoreWriter({ caller: 'g4-migration' }),
+    projectId: 'project-1', repositories: [{ repo_id: 'self', path: '.' }], now: NOW,
+    plans: [{
+      plan: { schema: 'lattice.todo_plan.v1', project_id: 'project-1', plan_key: 'main',
+        plan_version: 'v1', predecessor_plan_digest: null,
+        tasks: [{ ...task('T1'), narrative_ref: 'docs/n.md#L3' }, task('T2')],
+        hard_dependencies: [], joins: [] },
+      genesis: { actor: ACTOR, recorded_at: NOW },
+    }],
+  });
+  const served = createTodoGanttDisplayServing({ repoRoot: root, projectId: 'project-1' });
+  const live = await serve(context, served);
+  assert.equal((await fetch(live.url)).status, 200);
+  await writeFile(path.join(root, 'docs', 'n.md'), '# n\n'); // the line the task points at is gone
+  const response = await fetch(live.url);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /text\/html/u);
+  const html = await response.text();
+  assert.match(html, /<code>STORE_INCONSISTENT<\/code> \/ <code>narrative_line_missing<\/code>/u);
+  assert.match(html, /lattice todo verify/u);
+  assert.match(html, /data-task-id="T1"/u);
+  assert.doesNotMatch(/<aside[\s\S]*?<\/aside>/u.exec(html)[0], /docs\/n\.md/u); // the banner names the kind, not the path
 });
