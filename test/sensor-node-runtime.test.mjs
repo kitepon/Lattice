@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { sensorCliInvocation } from '../src/sensor-runtime.mjs';
 import {
   installSqliteExperimentalWarningFilter,
   sensorNodeRuntimeFlags,
@@ -33,4 +34,10 @@ test('対象NodeはSQLite警告だけを抑止し、他の警告とrestore後の
   restore();
   processObject.emitWarning(SQLITE_EXPERIMENTAL_WARNING_MESSAGE, 'ExperimentalWarning');
   assert.equal(emitted.length, 2);
+});
+
+test('センサーCLIは--liftoff-onlyを付けて起動し、自分でもう1回再起動しない', () => {
+  const { args } = sensorCliInvocation(['status', '.']);
+  assert.equal(args[0], '--liftoff-only');
+  assert.deepEqual(args.slice(-2), ['status', '.']);
 });
