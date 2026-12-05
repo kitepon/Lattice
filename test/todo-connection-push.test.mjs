@@ -100,13 +100,17 @@ test('R2: reopen removes a settled connection too, so nothing re-blocks', async 
   assert.deepEqual(connection(ok('beta', ['todo', 'show', '--plan', 'b', '--task', 'R5', '--json'])), [['gone', 'target_reopened']]);
 });
 
-test('a settled connection no longer waits when the target chart becomes unreadable; a failed waiting chart never fails the command', async (context) => {
+test('a settled connection no longer waits when the target chart becomes unreadable', async (context) => {
   const { root, ok } = await charts(context);
   ok('alpha', ['todo', 'start', '--plan', 'a', '--task', 'P']);
   ok('alpha', ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'ok']);
   await rename(path.join(root, 'alpha'), path.join(root, 'alpha-moved'));
   assert.deepEqual(ok('beta', ['todo', 'status', '--json']).next_ready.map(({ task_id: id }) => id), ['R']);
   await rename(path.join(root, 'alpha-moved'), path.join(root, 'alpha'));
+});
+
+test('a waiting chart that cannot be written is reported failed and never fails the target command', { skip: process.platform === 'win32' }, async (context) => {
+  const { root, ok } = await charts(context);
   // beta cannot be written: the push is reported failed and Q's own retire still succeeds
   execFileSync('chmod', ['-R', 'a-w', path.join(root, 'beta', '.lattice')]);
   const retired = ok('alpha', ['todo', 'retire', '--plan', 'a', '--task', 'Q', '--reason', 'gone']);

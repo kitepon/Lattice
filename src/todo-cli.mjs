@@ -6063,9 +6063,9 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
  */
 export async function runNoticedWrite({ cwd, env, stdout, run }) {
   const repoRoot = resolveRepoRoot(cwd);
-  const before = repoRoot === null ? null : await openNoticeView(repoRoot, env)
-    .catch(async () => (await lstat(path.join(repoRoot, '.lattice', 'todo', 'manifest.json')).then(() => true, () => false)
-      ? null : { notices: [], store: null }));
+  // A chart with no Store yet is not read first: a read that creates its directories would make the first plan create's rename fail on Windows.
+  const hasStore = repoRoot !== null && await lstat(path.join(repoRoot, '.lattice', 'todo', 'manifest.json')).then(() => true, () => false);
+  const before = repoRoot === null ? null : hasStore ? await openNoticeView(repoRoot, env).catch(() => null) : { notices: [], store: null };
   let captured = '';
   const code = await run({ write(value) { captured += value; return true; } });
   const line = captured.trim();
