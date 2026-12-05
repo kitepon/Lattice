@@ -16,7 +16,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { link, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { bridgeConfigPaths } from './bridge-config.mjs';
@@ -25,6 +25,8 @@ import { TERMINAL_IDENTIFIER, TERMINAL_IDENTITY_SCHEMA, terminalIdentityPath, te
 import { readServedTodoDashboardProjectIds } from './todo-dashboard-registry.mjs';
 
 export { BRIDGE_HUB_HEARTBEAT_INTERVAL_MS };
+
+const HUB_TTL_GRACE_MS = 150_000; // hub TTL 90 s + sweep interval 30 s + margin
 
 const HEARTBEAT_RESULT_SCHEMA = 'lattice.bridge_hub_heartbeat_result.v1';
 const REGISTRATION_REQUEST_SCHEMA = 'lattice.bridge_hub_registration_request.v1';
@@ -79,6 +81,37 @@ export async function readOrCreateBridgeHubTerminalId({ env = process.env } = {}
   }
 }
 
+/** The per-terminal secret the hub issued at first registration, or null. Kept 0600 in the identity file. */
+export async function readBridgeHubTerminalSecret({ env = process.env } = {}) {
+  try {
+    const value = JSON.parse(await readFile(terminalIdentityPath(env), 'utf8'));
+    return typeof value?.terminal_secret === 'string' && value.terminal_secret.length > 0 ? value.terminal_secret : null;
+  } catch { return null; }
+}
+
+async function writeIdentity({ env, terminalId, secret }) {
+  const ref = terminalIdentityPath(env);
+  const temporary = `${ref}.${randomBytes(8).toString('hex')}.tmp`;
+  const document = { schema: TERMINAL_IDENTITY_SCHEMA, terminal_id: terminalId,
+    ...(secret === null ? {} : { terminal_secret: secret }) };
+  await writeFile(temporary, `${JSON.stringify(document)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  await rename(temporary, ref);
+}
+
+export async function storeBridgeHubTerminalSecret({ env = process.env, terminalId, secret }) {
+  await writeIdentity({ env, terminalId, secret });
+}
+
+/**
+ * Self-exit for a lost or refused secret: a fresh terminal id (and no secret), so the terminal registers again
+ * as a new one once its old hub entry has expired. Only ever called after the hub refused us for longer than the TTL.
+ */
+export async function rotateBridgeHubTerminalIdentity({ env = process.env } = {}) {
+  const terminalId = randomBytes(16).toString('hex');
+  await writeIdentity({ env, terminalId, secret: null });
+  return terminalId;
+}
+
 /**
  * The name this terminal registers under (ADR 0197). It is the public label
  * derived from the terminal id, never the OS hostname: the hub landing is
@@ -115,12 +148,14 @@ export function buildBridgeHubRegistrationRequest({ terminalId, port, projectIds
  * hub is unreachable, matching `bridge-registrar.mjs`'s posture. Failures are
  * returned typed so callers can surface or log them instead of losing them.
  */
-export async function sendBridgeHubHeartbeat({ hubUrl, request, fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export async function sendBridgeHubHeartbeat({ hubUrl, request, secret = null, fetchImpl = fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS }) {
   let response;
   try {
     response = await fetchImpl(new URL(REGISTER_PATH, hubUrl), {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json',
+        ...(secret === null ? {} : { 'x-lattice-terminal-secret': secret }) },
       body: JSON.stringify(request),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -186,6 +221,7 @@ export function createBridgeHubHeartbeatController({
   readServedProjectIds = readServedTodoDashboardProjectIds,
 } = {}) {
   let lastSentAt = null;
+  let deniedSince = null;
   let lastResult = null;
   let lastResultAt = null;
   const record = (result, atMs) => {
@@ -214,9 +250,22 @@ export function createBridgeHubHeartbeatController({
       const request = buildBridgeHubRegistrationRequest({
         terminalId, port: config.listen.port, projectIds,
       });
-      return record(
-        await sendBridgeHubHeartbeat({ hubUrl: config.hub.url, request, fetchImpl }), nowMs,
-      );
+      const secret = await readBridgeHubTerminalSecret({ env });
+      const result = await sendBridgeHubHeartbeat({ hubUrl: config.hub.url, request, secret, fetchImpl });
+      const issued = result.result?.terminal_secret;
+      if (typeof issued === 'string' && issued.length > 0) {
+        // Written before the result is recorded or logged; the secret never reaches `bridge status`.
+        await storeBridgeHubTerminalSecret({ env, terminalId, secret: issued });
+        delete result.result.terminal_secret;
+      }
+      if (result.state === 'rejected' && (result.status === 401 || result.status === 403)) {
+        deniedSince ??= nowMs;
+        if (nowMs - deniedSince > HUB_TTL_GRACE_MS) {
+          await rotateBridgeHubTerminalIdentity({ env });
+          deniedSince = null;
+        }
+      } else deniedSince = null;
+      return record(result, nowMs);
     },
     lastHeartbeatResult: () => lastResult,
     lastHeartbeatSummary: () => bridgeHubHeartbeatSummary(lastResult, lastResultAt),

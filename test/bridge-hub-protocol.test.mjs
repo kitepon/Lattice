@@ -121,8 +121,9 @@ test('TTLを過ぎた端末が持つproject_idは、主張してきた端末へ�
     registry: owned,
     request: request({ terminal_id: 'yuzu-win', display_name: 'yuzu-pc',
       project_ids: ['chromeblocker'] }),
-    // TTL 90秒を大きく超えた時刻。所有者はofflineである。
+    // TTL 90秒を大きく超えた時刻。所有者はofflineである。SEC-163: 所有者の鍵を示した時だけ明け渡す。
     remoteAddress: '192.168.1.77', now: new Date('2026-08-10T04:05:00.000Z'),
+    provenTerminalIds: new Set(['kikoeru-mac']),
   });
   assert.deepEqual(result.registered, ['chromeblocker']);
   assert.deepEqual(result.rejected, []);
@@ -144,6 +145,7 @@ test('adoptへ明示した衝突project_idだけ所有者が移り、他のproje
     request: request({ terminal_id: 'yuzu-win', display_name: 'yuzu-pc',
       project_ids: ['chromeblocker'], adopt: ['chromeblocker'] }),
     remoteAddress: '192.168.1.77', now: new Date('2026-08-10T04:05:00.000Z'),
+    provenTerminalIds: new Set(['kikoeru-mac']),
   });
   assert.deepEqual(result.adopted, ['chromeblocker']);
   const byProject = Object.fromEntries(registry.map((entry) => [entry.project_id, entry]));
@@ -219,4 +221,21 @@ test('projectBridgeHubRegistryはカスタムttlMsを尊重する', () => {
     registry: owned, now: new Date('2026-08-10T04:00:05.000Z'), ttlMs: 1_000,
   });
   assert.equal(projected[0].status, 'offline');
+});
+
+test('SEC-163: 所有者の鍵を示さないadoptと、offline所有者のid横取りは拒否される（live・offlineとも）', () => {
+  const owned = applyBridgeHubRegistration({
+    registry: [], request: request({ project_ids: ['kikoeru'] }),
+    remoteAddress: '192.168.1.42', now: new Date('2026-08-10T04:00:00.000Z'),
+  }).registry;
+  for (const at of ['2026-08-10T04:00:10.000Z', '2026-08-10T04:05:00.000Z']) {
+    const { registry, result } = applyBridgeHubRegistration({
+      registry: owned,
+      request: request({ terminal_id: 'intruder', display_name: 'x', project_ids: ['kikoeru'], adopt: ['kikoeru'] }),
+      remoteAddress: '10.0.0.9', now: new Date(at),
+    });
+    assert.deepEqual(result.registered, []);
+    assert.deepEqual(result.rejected, [{ project_id: 'kikoeru', owning_terminal_id: 'kikoeru-mac' }]);
+    assert.equal(registry.find((entry) => entry.project_id === 'kikoeru').terminal_id, 'kikoeru-mac');
+  }
 });
