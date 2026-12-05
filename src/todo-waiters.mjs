@@ -41,7 +41,7 @@ export async function listTodoConnectionWaiters(store, env) {
       waiters.set(key, [...(waiters.get(key) ?? []), {
         project_id: edge.to.project_id, plan_key: edge.to.plan_key, task_id: edge.to.task_id, kind: 'task', state,
         ...(stateReason === undefined ? {} : { state_reason: stateReason }),
-        reason: edge.reason, since: edge.connected_at, event_digest: edge.event_digest }]);
+        reason: edge.reason, since: edge.connected_at, event_digest: edge.event_digest, resolution: edge.resolution ?? null }]);
     }
   }
   for (const [key, list] of waiters) {

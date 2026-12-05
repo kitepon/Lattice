@@ -89,6 +89,7 @@ import {
   readTodoStoreDisplaySource,
   readTodoStoreForDisplay,
   readTodoChartMeta,
+  applyTodoConnectionChanges,
   readTodoStoreStable,
   rebuildTodoSnapshot,
   writeTodoIndependenceArtifact,
@@ -171,6 +172,9 @@ import { compileSeamProposalArtifact, declaredConcernSymbols } from './seam-prop
 import { collectSensorEvidence } from './sensor-adapter.mjs';
 import { newTodoNotices, projectTodoNotices, waitInEffect, withTodoPriorityWaits } from './todo-notices.mjs';
 import { AUDIT_KIND, projectAuditNotices } from './todo-chart-audit.mjs';
+import {
+  connectionChanges, projectConnectionNotices, pushConnectionChanges, targetStates,
+} from './todo-connection-push.mjs';
 import {
   externalCycle, readTodoExternalChart, readTodoExternalTasks, TODO_CHARTS_ROOT_ENV, withTodoExternalTasks,
 } from './todo-external.mjs';
@@ -5099,12 +5103,8 @@ async function openNoticeView(repoRoot, env) {
     .filter((wait) => waitInEffect(store, wait));
   // The audit findings of the open trees ride the same contract (dfd-finding-handoff); advisory, so a failure costs only them.
   const audit = await projectAuditNotices({ repoRoot, store }).catch(() => []);
-  const notices = [...projectTodoNotices(store, { declared, waits }), ...audit];
+  const notices = [...projectTodoNotices(store, { declared, waits }), ...audit, ...projectConnectionNotices(store)];
   return { store, notices, waitUnreadable: stored.unreadable };
-}
-
-async function openNotices(repoRoot, env) {
-  return (await openNoticeView(repoRoot, env)).notices;
 }
 
 /** lane -> notice_id -> [{waiting_digest, recipients}] from ack set records. */
@@ -5130,20 +5130,58 @@ function withAckState(notice, index) {
 
 const noticeRecipients = (notice) => [...new Set([notice.lane, ...notice.waiting.map(({ agent }) => agent)])].sort();
 
+/**
+ * a1 (dfd-connect.md "Push on change"): the end of every 接続 to a task this write finished, retired, removed, changed or reopened is
+ * written into the waiting charts (Store applyTodoConnectionChanges), and each waiting lane gets a notice (the ended 接続, and the
+ * startable notice if the waiting task became startable). A failed chart is reported in `results`; nothing here fails the write.
+ */
+async function pushToWaiters({ repoRoot, env, before, after }) {
+  const none = { results: [], notices: [] };
+  try {
+    const changes = connectionChanges(targetStates(before), targetStates(after));
+    if (changes.length === 0 || !(typeof env?.[TODO_CHARTS_ROOT_ENV] === 'string' && env[TODO_CHARTS_ROOT_ENV] !== '')) return none;
+    const { waiters } = await listTodoConnectionWaiters(after, env);
+    if (waiters.size === 0) return none;
+    const actor = resolveTodoActor(env);
+    const { results } = await pushConnectionChanges({ projectId: after.project_id, changes, waiters, env, actor,
+      now: new Date().toISOString(), apply: applyTodoConnectionChanges });
+    const told = new Set(results.filter(({ status }) => status === 'applied').map((entry) => `${entry.project_id}\0${entry.plan_key}\0${entry.task_id}`));
+    const notices = [];
+    for (const chart of [...new Set([...told].map((id) => id.split('\0')[0]))].sort()) {
+      const view = await openNoticeView(path.join(path.resolve(env[TODO_CHARTS_ROOT_ENV]), chart), env).catch(() => null);
+      for (const notice of view?.notices ?? []) {
+        const ours = told.has(`${chart}\0${notice.plan_key}\0${notice.task_id}`);
+        if (!ours) continue;
+        const fresh = ['connection_settled', 'connection_removed'].includes(notice.kind)
+          ? changes.some(({ plan_key: plan, task_id: task }) => notice.target.project_id === after.project_id && notice.target.plan_key === plan && notice.target.task_id === task)
+          : (notice.kind ?? 'startable') === 'startable';
+        if (fresh) notices.push({ ...notice, project_id: chart });
+      }
+    }
+    return { results, notices };
+  } catch (error) {
+    return { results: [{ status: 'failed', reason: error?.detail?.reason ?? error?.message ?? 'push_unavailable' }], notices: [] };
+  }
+}
+
 /** A committed write is never undone for its notices: an unreadable projection says so and `notice list` recovers. */
 async function withNotices(repoRoot, result, before, env) {
   if (result === null || typeof result !== 'object' || typeof result.result_digest !== 'string') return result;
   let extra;
   try {
     if (before === null) throw new Error('notices_before_unreadable');
-    const released = newTodoNotices(before, await openNotices(repoRoot, env));
+    const after = await openNoticeView(repoRoot, env);
+    const released = newTodoNotices(before.notices, after.notices);
+    // a1: what this write changed in a task other charts wait on is written into those charts and their lanes are told.
+    const pushed = before.store === null ? { results: [], notices: [] } : await pushToWaiters({ repoRoot, env, before: before.store, after: after.store });
     // An unreadable ack set only means nobody counts as covered yet: delivery repeats, nothing is lost.
     const index = ackIndex(released.length === 0 ? []
       : await readAllTodoNoticeAcks({ repoRoot }).then(({ acks }) => acks, () => []));
-    extra = { notices: released.map((notice) => {
+    extra = { notices: [...released.map((notice) => {
       const { acked: _acked, ...rest } = withAckState(notice, index);
       return rest;
-    }) };
+    }), ...pushed.notices],
+    ...(pushed.results.length === 0 ? {} : { connections: pushed.results }) };
   } catch (error) {
     extra = { notices: null, notices_unavailable: error?.detail?.reason ?? error?.message ?? 'notices_unreadable' };
   }
@@ -5235,7 +5273,7 @@ async function noticePriority({ repoRoot, env, planKey, taskId, reason, cancel }
   } else if (!['pending', 'blocked'].includes(task.status)) {
     rest = { state: 'not_pending', status: task.status, since: null, reason: null, notice: null, next_action: null };
   } else {
-    const notice = view.notices.find((entry) => entry.kind !== AUDIT_KIND && entry.plan_key === planKey && entry.task_id === taskId) ?? null;
+    const notice = view.notices.find((entry) => (entry.kind ?? 'startable') === 'startable' && entry.plan_key === planKey && entry.task_id === taskId) ?? null;
     const ready = notice !== null || projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY).next_ready
       .some((entry) => entry.plan_key === planKey && entry.task_id === taskId);
     if (ready) {
@@ -5989,7 +6027,7 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     if (writesTodoStore(argv)) {
       await ensureActiveProjectDashboard({ repoRoot, env, stderr });
     }
-    const before = changesChart(argv) ? await openNotices(repoRoot, env).catch(() => null) : null;
+    const before = changesChart(argv) ? await openNoticeView(repoRoot, env).catch(() => null) : null;
     const written = atomicCommit
       ? await commitTodoStoreMutation({ repoRoot, argv, action, env })
       : await action(repoRoot);
@@ -6025,8 +6063,9 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
  */
 export async function runNoticedWrite({ cwd, env, stdout, run }) {
   const repoRoot = resolveRepoRoot(cwd);
-  const before = repoRoot === null ? null : await openNotices(repoRoot, env)
-    .catch(async () => (await lstat(path.join(repoRoot, '.lattice', 'todo', 'manifest.json')).then(() => true, () => false) ? null : []));
+  // A chart with no Store yet is not read first: a read that creates its directories would make the first plan create's rename fail on Windows.
+  const hasStore = repoRoot !== null && await lstat(path.join(repoRoot, '.lattice', 'todo', 'manifest.json')).then(() => true, () => false);
+  const before = repoRoot === null ? null : hasStore ? await openNoticeView(repoRoot, env).catch(() => null) : { notices: [], store: null };
   let captured = '';
   const code = await run({ write(value) { captured += value; return true; } });
   const line = captured.trim();

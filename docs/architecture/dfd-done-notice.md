@@ -121,6 +121,10 @@ after the other chart's done and keeps its id. A write in the waiting chart does
 
 The same notice contract also carries audit findings of the open trees (`kind: "audit_finding"`, recipient = the flagged task's lane): shape, id rule, triggers and ack in [finding handoff](dfd-finding-handoff.md#open-tree-audit-as-notices-i2-owner-2026-12-05-snow-whites-contract). Startable notices gain `kind: "startable"`; delivery, ack and the `notices` of a write result are unchanged.
 
+## Connection notices (a1, 2026-12-05)
+
+Two more kinds ride the same contract, addressed to the lane of a waiting task on another chart: `connection_settled` and `connection_removed` (fields in [dfd-connect](dfd-connect.md#push-on-change-a1-connect-push-owner-ruling-2026-12-05)). They are returned in `notices` of the write that changed the target (with the waiting chart's `project_id`), listed by `todo notice list` of the waiting chart and acked per lane. A waiting task whose 接続 ended gets its startable notice too: the ended 接続 is its trigger (`projectTodoNotices`).
+
 ## Out of scope
 
 Script/CI completion notices (Trony); delivery code (Flora); notices for tasks with no prerequisite (a wait on such a task answers `startable_now`);

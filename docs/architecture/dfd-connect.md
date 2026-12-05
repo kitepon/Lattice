@@ -201,3 +201,24 @@ always, when its own tasks change.
 
 Verification for n2: tests fail before and pass after for done, retire, reopen, missing target (chart readable), schedule removed (the remove command, then reader state `gone`), the waiters list across two charts
 (`todo show`, `todo waiters`, display read `--open`, mutation result) and the K2 token moving on appear/remove; an unreadable chart stays `open` and named in `unread`.
+
+
+## Push on change (a1-connect-push, Owner ruling 2026-12-05)
+
+Purpose: nothing stays waiting after what it waits on finishes or changes. When a task T of this chart finishes, is retired, is removed by a revision,
+changes its content or is reopened, every task on any chart with a task 接続 to T gets the end written into its connection, and its lane is told in the
+result of the command that changed T. Read-time judgment (`judgeTaskConnection`) stays only as the fallback for a connection no push has ended.
+
+| Owner / step | Input / read | Output / decision | Failure / recovery |
+|---|---|---|---|
+| Plan: `connectionChanges(before, after)` (`todo-connection-push.mjs`, pure) | `targetStates` of this chart before and after the write: status, `todoTaskContentDigest` (title, done_condition, lane, split) and the task's latest journal event | Per task: not done → done = `settled` (evidence = T's done event); gone from the plan = `removed target_removed`; now retired = `target_retired`; finished → not finished = `target_reopened` (also supersedes a settled end); content digest changed while not done = `target_content_changed`. A done task's content change is not pushed (nothing waits on it). | Pure. |
+| Plan: `pushToWaiters` (todo-cli; runs inside `withNotices`, so for every write of `changesChart` and for `plan create|revise|backchain` via `runNoticedWrite`) | `listTodoConnectionWaiters` (now carries `resolution`), the changes, the actor | For each waiting chart one Store call `applyTodoConnectionChanges({repoRoot: <waiting chart>, changes})` (s1: one waiting-chart lock; no two chart locks held at once). A waiter already ended the same way is skipped; `removed` supersedes a settle; a settle after a removal is not sent. Result: `connections: [{project_id, plan_key, task_id, from, status: applied|already|no_edge|failed, reason?}]` on T's own command result (absent when nothing was pushed). | A locked, unwritable or unreadable waiting chart is `failed` + reason in `connections` and never fails T's command or its other waiters; an unreadable chart is named in `waiters` as before and keeps the read-time fallback. Same-chart 前工程 is unchanged. |
+| Plan: notices for the waiting lanes | the waiting chart read right after the write (`openNoticeView`) | Appended to T's result `notices` (each with `project_id` of the waiting chart): `connection_settled` / `connection_removed` and, when the waiting task became startable, its startable notice (the ended 接続 is now its trigger, so the startable rule needs no change). | A waiting chart that cannot be read for notices costs only its notices. |
+| Plan: `projectConnectionNotices(store)` in the waiting chart | ended cross-chart edges of the chart's plan-scoped chain | Derived like audit notices, so `todo notice list [--lane L]` recovers them and `notice ack --lane L` clears them; closed when the waiting task leaves pending/blocked. | — |
+
+Notice kinds (the contract Flora reads; every other field is the startable notice's): `kind: "connection_settled"` | `"connection_removed"`;
+`notice_id` = sha256 of `[kind, project_id, plan_key, task_id, "<project>/<plan>/<task>" of the target, edge event digest, resolution.at]`;
+`project_id, plan_key, plan_version, task_id, title, lane` = the WAITING task and its lane (the recipient); `target: {project_id, plan_key, task_id}`;
+`reason` = `target_done` | `target_removed` | `target_retired` | `target_reopened` | `target_content_changed`; `why`; `resolution` (the Store record);
+`waiting: []`; `waiting_digest` = the no-waiters digest; `triggers: []`; `summary`; `next_action`. Ack key (notice_id, no-waiters digest), recipients [lane]; no Store format change.
+Reminder handling (R3/R4) is BellTeam's: it decides per waiting chart whether to send the lane the notice at once.
