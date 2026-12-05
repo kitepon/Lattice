@@ -139,6 +139,11 @@ function busyGuidance(waitedMs: number): ToolResult {
   };
 }
 
+/** Success-shaped answer for a call the host cancelled (nobody waits on it). */
+function cancelledResult(): ToolResult {
+  return { content: [{ type: 'text', text: 'This call was cancelled by the client.' }] };
+}
+
 export class QueryPool {
   private idle: PoolWorker[] = [];
   private queue: Job[] = [];
@@ -293,7 +298,7 @@ export class QueryPool {
   }
 
   /** Run a read tool on the pool. Always resolves (never rejects). */
-  run(toolName: string, args: Record<string, unknown>): Promise<ToolResult> {
+  run(toolName: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     return new Promise<ToolResult>((resolve) => {
       const job: Job = {
         id: this.nextId++, toolName, args, resolve,
@@ -306,6 +311,14 @@ export class QueryPool {
         if (!job.settled) this.settle(job, busyGuidance(Date.now() - job.enqueuedAt));
       }, this.softTimeoutMs);
       job.softTimer.unref?.();
+      // MCP `notifications/cancelled`: answer now. A queued job is then skipped by drain();
+      // a running one keeps its worker (shortcut: not terminated, because a replacement cold start
+      // would stall every later call; upgrade if cancelled work is seen to pile up).
+      if (signal) {
+        const cancel = () => this.settle(job, cancelledResult());
+        if (signal.aborted) { cancel(); return; }
+        signal.addEventListener('abort', cancel, { once: true });
+      }
       this.queue.push(job);
       this.drain();
     });

@@ -2374,6 +2374,7 @@ export class ToolHandler {
     toolName: string,
     args: Record<string, unknown>,
     sessionState?: ExploreSessionState,
+    signal?: AbortSignal,
   ): Promise<ToolResult> {
     if (this.closing) return this.textResult('This MCP session is closing; retry with a connected session.');
     this.activeCalls++;
@@ -2469,7 +2470,7 @@ export class ToolHandler {
       const projectPath = pooled ? args.projectPath ?? this.cg?.getProjectRoot() : undefined;
       const wasDegraded = project.isWatcherDegraded?.();
       const raw = (pooled && projectPath)
-        ? await this.queryPool!.run(toolName, { ...dispatchArgs, projectPath })
+        ? await this.queryPool!.run(toolName, { ...dispatchArgs, projectPath }, signal)
         : await this.executeReadTool(toolName, dispatchArgs);
       const answeredFrom = raw._cgAnswerFiles;
       delete raw._cgAnswerFiles;

@@ -461,3 +461,41 @@ test('collectorはcollectSensorEvidence経路を使いfixture executorを注入�
   assert.equal(executed.filter((entry) => entry === `query:${target}`).length, 4);
   assert.equal(executed.includes('status:'), true);
 });
+
+test('callee closureは1節点につきcallees一回だけを引き、64の上限で決定的に切る', async () => {
+  const root = 'rootFn';
+  const { query_set: querySet } = buildSeamProposalQuerySet({ conflictResources: [{
+    resource_id: 'symbol-shared', kind: 'symbol', target: root,
+  }] });
+  const childCount = 100;
+  const children = Array.from({ length: childCount }, (_, index) => `child${String(index).padStart(3, '0')}`);
+  const status = {
+    initialized: true, version: 'test', pendingChanges: { added: 0, modified: 0, removed: 0 }, worktreeMismatch: null,
+    index: { builtWithVersion: 'test', builtWithExtractionVersion: 1, currentExtractionVersion: 1,
+      reindexRecommended: false, engineBehindIndexFiles: 0, state: 'complete', pendingRefs: 0 },
+  };
+  const run = async () => {
+    const executed = [];
+    const execute = async ({ operation, target }) => {
+      executed.push(operation);
+      if (operation === 'status') return { code: 0, stdout: JSON.stringify(status), stderr: '' };
+      if (operation === 'query') return { code: 0, stdout: JSON.stringify([exactNode(target, 'src/a.mjs')]), stderr: '' };
+      if (operation === 'callees') {
+        const callees = target === root ? children.map((name) => exactNode(name, 'src/a.mjs')) : [];
+        return { code: 0, stdout: JSON.stringify({ symbol: target, callees }), stderr: '' };
+      }
+      return { code: 0, stdout: '[]', stderr: '' };
+    };
+    const bundle = await collectSeamProposalEvidenceBundle({ cwd: '/repo', querySet, execute });
+    return { executed, closure: bundle.raw_collected.graph_closure };
+  };
+  const first = await run();
+  const again = await run();
+  assert.equal(first.closure.complete, false);
+  assert.equal(first.closure.expansions.length, 64);
+  assert.deepEqual(first.closure.expansions.map(({ parent }) => parent.name).sort(), children.slice(0, 64));
+  assert.deepEqual(again.closure.expansions.map(({ parent }) => parent.name).sort(),
+    first.closure.expansions.map(({ parent }) => parent.name).sort());
+  assert.equal(first.closure.expansions.every(({ exact }) => exact), true);
+  assert.equal(first.executed.filter((operation) => operation === 'status').length, 1);
+});
