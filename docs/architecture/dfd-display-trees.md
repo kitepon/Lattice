@@ -11,7 +11,7 @@ trees itself. Contract agreed with Flora and accepted by Snow White on 2026-11-1
 | Step | Input | Output | Failure |
 |---|---|---|---|
 | Store `readTodoStoreForDisplay({repoRoot})` | the chart's Store | envelope `{state, store, ...}` (unchanged) | an inconsistency is a state; `unavailable` has `store: null` |
-| Plan `projectTodoTrees(store)` (`src/todo-trees.mjs`, pure) | `store.members` of the envelope (verified, unverified raw, or last_verified checkpoint: the members that were read) | `[{tree_id, tasks:[{plan_key, task_id}], total, finished}]` | never throws: a missing list reads as empty; an edge whose endpoint is not a task of this chart, or a malformed edge/event, is skipped and the rest is still drawn |
+| Plan `projectTodoTrees(store)` (`src/todo-trees.mjs`, pure) | `store.members` of the envelope (verified, unverified raw, or last_verified checkpoint: the members that were read) | `[{tree_id, tasks:[{plan_key, task_id}], total, finished}]` | never throws; union-find with path halving, so a 10,000-task chain costs ~10 ms (perf F7); a missing list reads as empty; an edge whose endpoint is not a task of this chart, or a malformed edge/event, is skipped and the rest is still drawn |
 | Plan `displayRead` (todo-cli) | envelope + `projectTodoTrees` | `lattice.todo_display_read_result.v1` gains top-level `trees` beside `external_tasks` (additive); no `store` = `trees: []` | — |
 
 ## Tree rule
