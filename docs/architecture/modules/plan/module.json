@@ -62,6 +62,7 @@
     "src/todo-status.mjs",
     "src/todo-store-view.mjs#compactDisplayStore",
     "src/todo-store-view.mjs#openDisplayResult",
+    "src/todo-contracts.mjs",
     "src/todo-trees.mjs"
   ]
 }

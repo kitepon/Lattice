@@ -118,6 +118,16 @@ export function exactRecord(value, keys) {
   return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
 }
 
+const KEY_JSON = new Map();
+const keyJson = (key) => {
+  let encoded = KEY_JSON.get(key);
+  if (encoded === undefined) {
+    encoded = JSON.stringify(key);
+    if (KEY_JSON.size < 4_096) KEY_JSON.set(key, encoded);
+  }
+  return encoded;
+};
+
 function canonicalPart(value, seen, depth) {
   if (depth > 40) throw new TypeError('todo artifact nesting limit exceeded');
   if (value === null || typeof value === 'boolean') return JSON.stringify(value);
@@ -134,11 +144,23 @@ function canonicalPart(value, seen, depth) {
   if (Array.isArray(value)) {
     if (Object.getPrototypeOf(value) !== Array.prototype
       || Reflect.ownKeys(value).length !== value.length + 1) throw new TypeError('todo artifact array is not dense');
-    result = `[${value.map((entry) => canonicalPart(entry, seen, depth + 1)).join(',')}]`;
+    result = '[';
+    for (let index = 0; index < value.length; index += 1) {
+      if (index > 0) result += ',';
+      result += canonicalPart(value[index], seen, depth + 1);
+    }
+    result += ']';
   } else {
-    if (Object.getPrototypeOf(value) !== Object.prototype
-      || Reflect.ownKeys(value).some((key) => typeof key !== 'string')) throw new TypeError('todo artifact must use plain objects');
-    result = `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalPart(value[key], seen, depth + 1)}`).join(',')}}`;
+    if (Object.getPrototypeOf(value) !== Object.prototype) throw new TypeError('todo artifact must use plain objects');
+    if (Reflect.ownKeys(value).some((key) => typeof key !== 'string')) throw new TypeError('todo artifact must use plain objects');
+    result = '{';
+    let first = true;
+    for (const key of Object.keys(value).sort()) {
+      if (!first) result += ',';
+      first = false;
+      result += `${keyJson(key)}:${canonicalPart(value[key], seen, depth + 1)}`;
+    }
+    result += '}';
   }
   seen.delete(value);
   return result;

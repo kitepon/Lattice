@@ -31,8 +31,12 @@ export function projectTodoTrees(store) {
       parent.set(id, id);
     }
   }
+  // Path halving keeps long chains near-linear; tree_id is the smallest member so output is unchanged.
   const root = (id) => {
-    while (parent.get(id) !== id) id = parent.get(id);
+    while (parent.get(id) !== id) {
+      parent.set(id, parent.get(parent.get(id)));
+      id = parent.get(id);
+    }
     return id;
   };
   // An edge with an endpoint that is not a task here (another chart, a removed task, a bad ref) is skipped.
