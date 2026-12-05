@@ -3,6 +3,9 @@ import { lstatSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { sensorNodeRuntimeFlags } from './sensor-node-runtime.mjs';
 
+// The sensor CLI re-launches itself once without this flag (about 45 ms per call), so pass it as the bundled launcher does.
+const WASM_LIFTOFF_FLAG = '--liftoff-only';
+
 export const LATTICE_SENSOR_CLI = fileURLToPath(
   new URL('../sensor/dist/bin/lattice-sensor.js', import.meta.url),
 );
@@ -31,7 +34,7 @@ export function sensorCliInvocation(args) {
   assertBundledSensor();
   return Object.freeze({
     command: process.execPath,
-    args: Object.freeze([...sensorNodeRuntimeFlags(), LATTICE_SENSOR_CLI, ...args]),
+    args: Object.freeze([WASM_LIFTOFF_FLAG, ...sensorNodeRuntimeFlags(), LATTICE_SENSOR_CLI, ...args]),
   });
 }
 

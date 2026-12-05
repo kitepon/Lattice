@@ -15,6 +15,8 @@
     "sensor/",
     "src/function-split-verify.mjs",
     "src/sensor-cli.mjs",
+    "src/sensor-node-runtime.mjs",
+    "src/sensor-runtime.mjs",
     "src/seam-proposal-queries.mjs"
   ]
 }
