@@ -8,6 +8,7 @@ import { canonicalizeArtifact } from './artifact-contracts.mjs';
 import { selfDigest } from './runtime-contracts.mjs';
 
 const SHA256 = /^[0-9a-f]{64}$/;
+const MAX_RETRY_BACKOFF_MS = 250;
 const ID = /^[0-9A-Za-z](?:[0-9A-Za-z._-]{0,127})$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const LOCK_NAME = '.lifecycle.lock';
@@ -81,6 +82,9 @@ function validateOptions({ lockPath, runDir, sessionNonceDigest, operation, requ
     || typeof now !== 'function') fail('RUN_LOCK_INVALID', 'lifecycle lock入力不正');
   return resolved;
 }
+
+// 自分のstart identityはprocessの寿命の間変わらない。lockのたびに外部コマンドを起こさない。
+let ownIdentityCache = null;
 
 async function defaultObserver(pid) {
   const { observeManagedProcessStartIdentity } = await import('./runtime-managed-supervisor.mjs');
@@ -290,7 +294,11 @@ export async function acquireRuntimeLifecycleLock({
   const resolvedLockPath = validateOptions({ lockPath, runDir, sessionNonceDigest, operation,
     requestId, timeoutMs, retryIntervalMs, processStartIdentity, observeProcessStartIdentity, now });
   const observer = observeProcessStartIdentity ?? defaultObserver;
-  const ownerIdentity = processStartIdentity ?? await observer(process.pid);
+  const ownerIdentity = processStartIdentity ?? (observeProcessStartIdentity === null
+    ? await (ownIdentityCache ??= defaultObserver(process.pid).catch((error) => {
+      ownIdentityCache = null; throw error;
+    }))
+    : await observer(process.pid));
   if (!validProcessStartIdentity(ownerIdentity) || ownerIdentity.pid !== process.pid) {
     fail('RUN_LOCK_INVALID', 'acquirer process start identity不正');
   }
@@ -311,6 +319,15 @@ export async function acquireRuntimeLifecycleLock({
   artifact.lock_digest = selfDigest(artifact, 'lock_digest');
   const deadline = Date.now() + timeoutMs;
   await removeDeadTemporaries(resolvedLockPath);
+
+  // 待つ間は倍々に伸ばし、揃って待つ取得者の同期を崩すため半分までジッターを掛ける。
+  // 上限を越えるのはretryIntervalMsが上限より大きい時だけで、その値を下回らない。
+  let backoffMs = retryIntervalMs;
+  const nextWaitMs = () => {
+    const waitMs = Math.max(1, Math.round(backoffMs * (0.5 + Math.random() / 2)));
+    backoffMs = Math.min(backoffMs * 2, Math.max(retryIntervalMs, MAX_RETRY_BACKOFF_MS));
+    return Math.min(waitMs, Math.max(1, deadline - Date.now()));
+  };
 
   while (true) {
     if (await createLock(resolvedLockPath, artifact, publishLink)) {
@@ -335,7 +352,7 @@ export async function acquireRuntimeLifecycleLock({
       if (!(error instanceof UnidentifiedLock)) throw error;
       if (await recoverUnidentifiedLock(resolvedLockPath, error.info)) continue;
       if (Date.now() >= deadline) fail('RUN_BUSY', 'lifecycle lock取得処理が進行中');
-      await sleep(Math.min(retryIntervalMs, Math.max(1, deadline - Date.now())));
+      await sleep(nextWaitMs());
       continue;
     }
     if (!await ownerIsLive(existing.value, observer)) {
@@ -347,7 +364,7 @@ export async function acquireRuntimeLifecycleLock({
         ? `run lifecycle操作が既に進行中: ${existing.value.operation}/${existing.value.request_id}`
         : `run lifecycle lock timeout: ${existing.value.operation}/${existing.value.request_id}`);
     }
-    await sleep(Math.min(retryIntervalMs, Math.max(1, deadline - Date.now())));
+    await sleep(nextWaitMs());
   }
 }
 

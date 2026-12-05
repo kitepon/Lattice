@@ -216,8 +216,13 @@ function ownedResourceId(kind, target) {
 function ownedPathResourceId(pathValue) {
   return ownedResourceId('path', pathValue);
 }
-/** 走行中workerの完了を観測する間隔。待てないと走行中の観測が成立しない。 */
+/**
+ * 走行中workerの完了を観測する間隔。待てないと走行中の観測が成立しない。進みが無い間は
+ * 初期値から上限まで倍々に伸ばし（長寿命workerへの毎秒50×N回のobserve往復を避ける）、
+ * 進み・escalationがあれば初期値へ戻す。上限は早期警報のescalation処理の遅れの上限でもある。
+ */
 const SCRIPTED_OBSERVE_POLL_MS = 20;
+const SCRIPTED_OBSERVE_POLL_MAX_MS = 100;
 
 class CliContractError extends Error {
   constructor(code, message, detail) {
@@ -1131,9 +1136,11 @@ async function driveScriptedManagedEpoch({
     }
     const completedReceiptIds = new Set();
     let frozen = false;
+    let pollMs = SCRIPTED_OBSERVE_POLL_MS;
     while (awaiting.size > 0) {
       const drained = await drainEscalations?.(events) ?? null;
       if (drained !== null) {
+        pollMs = SCRIPTED_OBSERVE_POLL_MS;
         events = drained;
         if (projectRuntimeState({ events }).freeze !== null) { frozen = true; break; }
       }
@@ -1237,8 +1244,10 @@ async function driveScriptedManagedEpoch({
       // controllerとのroute自体が失敗した時だけtyped errorになり、running応答中は
       // durable supervisorが観測を継続する。CLIはoutcome unknownで先に戻り得るが、
       // run resumeは同じstoreをread-only投影し、leaseを再認可しない。
-      if (!progressed) {
-        await new Promise((resolve) => { setTimeout(resolve, SCRIPTED_OBSERVE_POLL_MS); });
+      if (progressed) pollMs = SCRIPTED_OBSERVE_POLL_MS;
+      else {
+        await new Promise((resolve) => { setTimeout(resolve, pollMs); });
+        pollMs = Math.min(pollMs * 2, SCRIPTED_OBSERVE_POLL_MAX_MS);
       }
     }
     // holdが掛かったらdispatchを進めない。記録済みreceiptは失わず、対象群の再compile後に

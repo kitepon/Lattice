@@ -178,3 +178,29 @@ test('u03 L1: hard linkの無いfilesystemでは従来の排他作成へ戻っ�
   await handle.release();
   assert.deepEqual(await readdir(runDir), []);
 });
+
+test('F16: 待機は倍々に伸ばし、持ち主の確認を10ms固定で繰り返さない', async (t) => {
+  const { runDir } = await fixture(t);
+  const first = await acquire(runDir);
+  const current = identity(process.pid);
+  let observed = 0;
+  await assert.rejects(acquire(runDir, {
+    requestId: 'request-backoff', timeoutMs: 600, retryIntervalMs: 10,
+    observeProcessStartIdentity: async () => { observed += 1; return current; },
+  }), (error) => error.code === 'RUN_BUSY');
+  // 10ms固定なら約60回。倍々（10→250ms上限）なら約10回。
+  assert.ok(observed <= 25, `観測が多すぎる: ${observed}`);
+  await first.release();
+});
+
+test('F16: 自分のidentityを注入しなくても取得・解放でき、2回目は同じidentityを使う', async (t) => {
+  const { runDir } = await fixture(t);
+  const one = await acquireRuntimeLifecycleLock({ runDir, sessionNonceDigest: D('a'),
+    operation: 'hold', requestId: 'request-own-1', now: () => WHEN });
+  await one.release();
+  const two = await acquireRuntimeLifecycleLock({ runDir, sessionNonceDigest: D('a'),
+    operation: 'hold', requestId: 'request-own-2', now: () => WHEN });
+  assert.deepEqual(two.artifact.owner_process_start_identity,
+    one.artifact.owner_process_start_identity);
+  await two.release();
+});
