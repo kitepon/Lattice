@@ -134,6 +134,8 @@ manifestが参照するartifactの欠落を表す。対象を確定できない�
 
 通常のdashboard起動は小さいsupervisorが子をwaitし、実終了の観測時刻・codeまたはsignal・最後の段階を
 所有runtimeの`lifecycle/`へ保存する。POSIXはprivate directory/file、Windowsは既存storeの所有境界を使う。
+`ready`の後、1秒ごとの同期は`registry`・`store`を送らず結果の`periodic_sync`だけを送る。同じ段階は書き直さないので、
+何もしていないdaemonは記録を書き換えない。store診断の変化・失敗・終了の段階は従来どおり記録する。
 64run、各16KiB・64段階イベントまでとし、activeや生存中の監視外childは削除しない。閉じた古いrunから
 整理し、満杯なら記録を捨てて起動を続けずtyped容量エラーで止める。stderr本文やproject本文は保存せず、
 byte数と先頭64KiBまでのdigestを残す。中断された一時fileも上限内で扱い、所有writerの死亡確認後に除去する。

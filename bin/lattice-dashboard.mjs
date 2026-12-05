@@ -41,11 +41,15 @@ const reportedStoreReadFailures = new Map();
 const storeCache = createTodoStoreCache();
 const readCachedStore = (repoRoot) => storeCache.read(repoRoot);
 
+// After ready, the 1 s sync reports only its outcome: the supervisor rewrites the record
+// (fsync) on every phase change, so routine registry/store steps would write it twice a second.
+let serving = false;
+
 async function synchronize() {
-  dashboardLifecyclePhase('registry');
+  if (!serving) dashboardLifecyclePhase('registry');
   const active = await readVisibleTodoDashboardProjects({ env,
     projectHasActiveRun: async (entry) => {
-      dashboardLifecyclePhase('store');
+      if (!serving) dashboardLifecyclePhase('store');
       try {
         const store = await readCachedStore(entry.repo_root);
         const active = projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY).active_set.length > 0
@@ -125,6 +129,7 @@ const dashboard = await startTodoGanttDashboardServer({
 });
 await writeTodoDashboardDaemonRecord({ port: dashboard.port, env });
 dashboardLifecyclePhase('ready');
+serving = true;
 const timer = setInterval(() => synchronize().then((count) => {
   dashboardLifecyclePhase('periodic_sync');
   if (count === 0) { dashboardLifecyclePhase('empty_shutdown'); exit(0); }
