@@ -112,7 +112,7 @@ export function planRevisionHistoryNotes({ previousPlan, successorPlan, continui
 const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 
 /** 公開後にnoteを順に追記する。失敗したら、まだ書けていないnoteと正確な再実行commandを返す。 */
-async function appendRevisionHistoryNotes({ repoRoot, revision, notes, actor }) {
+export async function appendRevisionHistoryNotes({ repoRoot, revision, notes, actor }) {
   const planKey = revision.plan_key;
   const planVersion = revision.desired_plan.plan_version;
   const pending = [...notes];

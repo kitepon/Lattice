@@ -47,9 +47,11 @@ function result(value, pointer, withId) {
 }
 
 function newTask(task, pointer) {
-  only(task, ['task_id', 'title', 'lane', 'design_memo', 'phase_id', 'done'], pointer, ['task_id', 'title', 'design_memo']);
+  only(task, ['task_id', 'title', 'lane', 'design_memo', 'phase_id', 'done', 'reason', 'owns', 'reads'], pointer, ['task_id', 'title', 'design_memo']);
+  const names = (value) => value === undefined || typeof value === 'string' || (Array.isArray(value) && value.every((v) => typeof v === 'string'));
   if (!isTodoIdentifier(task.task_id) || !text(task.title) || !text(task.design_memo)
-    || (task.done !== undefined && !text(task.done))) fail('draft_task_invalid', pointer);
+    || (task.done !== undefined && !text(task.done)) || (task.reason !== undefined && !text(task.reason))
+    || !names(task.owns) || !names(task.reads)) fail('draft_task_invalid', pointer);
   return task;
 }
 
@@ -98,6 +100,9 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
     provides_feature_ids: [...t.provides_feature_ids] }]));
   const placeFindings = [];
   const canonicalRoot = await realpath(repoRoot);
+  const taskState = new Map((member?.tasks ?? []).map((t) => [t.task_id, t.status]));
+  const added = [];
+  const stepContext = [];
   const doneField = plan !== null && DONE_PLANS.includes(plan.schema);
   const defaultPhase = draft.phases?.[0]?.phase_id ?? 'main';
 
@@ -170,6 +175,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
           next_action: 'The plan already has this task: re-read it with lattice plan show and rebase the draft.' });
       }
       provider = { kind: 'task', task_id: task.task_id };
+      added.push({ task_id: task.task_id, title: task.title, design_memo: task.design_memo, reason: task.reason ?? null, owns: task.owns, reads: task.reads });
       const phaseId = task.phase_id ?? phase;
       const memo = doneField || task.done === undefined ? task.design_memo : `${task.design_memo}\n完了条件: ${task.done}`;
       tasks.set(task.task_id, { task_id: task.task_id, title: task.title, lane: task.lane ?? 'main',
@@ -215,22 +221,37 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
   for (const [index, step] of steps.entries()) {
     const pointer = `/steps/${index}`;
     only(step, ['before', 'task', 'existing', 'unknown', 'result', 'for', 'after', 'unlink'], pointer, ['before', 'result']);
-    const before = step.before;
-    if (!tasks.has(before)) {
+    const befores = typeof step.before === 'string' ? [step.before] : step.before;
+    if (!Array.isArray(befores) || befores.length === 0 || !befores.every((id) => typeof id === 'string')) {
+      fail('draft_step_invalid', `${pointer}/before`, { expected: 'a task id, or a list of task ids that need this result' });
+    }
+    for (const before of befores) {
+      if (tasks.has(before)) continue;
       if (introduced.has(before) && introduced.get(before) > index) {
         fail('step_out_of_order', `${pointer}/before`, { task_id: before, introduced_at_step: introduced.get(before),
           next_action: 'Write the step that adds this task first, or name a task already in the plan.' });
       }
       fail('before_unknown', `${pointer}/before`, { task_id: before, available_task_ids: [...tasks.keys()].sort() });
     }
-    touched.add(before);
-    const consumer = ensure(before, `${pointer}/before`);
-    const consumerFeature = soleFeature(consumer, step.for, `${pointer}/for`);
-    const { featureId, provider } = await place(step, pointer, tasks.get(before).phase_id);
+    // Who already feeds each downstream task (title, lane, state), so a duplicate addition is visible before it is published.
+    for (const before of befores) {
+      const feeders = new Set([...edges.filter((e) => e.to.plan_key === planKey && e.to.task_id === before && e.from.plan_key === planKey)
+        .map((e) => e.from.task_id), ...(joinAfter.get(before) ?? [])]);
+      stepContext.push({ step: index, before, already_feeding: [...feeders].sort().filter((id) => tasks.has(id)).map((id) => ({
+        task_id: id, title: tasks.get(id).title, lane: tasks.get(id).lane, state: baseIds.has(id) ? taskState.get(id) ?? null : 'new' })) });
+    }
+    befores.forEach((before) => touched.add(before));
+    const consumers = befores.map((before) => {
+      const consumer = ensure(before, `${pointer}/before`);
+      return { before, consumer, feature: soleFeature(consumer, step.for, `${pointer}/for`) };
+    });
+    const { featureId, provider } = await place(step, pointer, tasks.get(befores[0]).phase_id);
     if (provider.kind === 'task') touched.add(provider.task_id);
-    push(consumer.requires_feature_ids, featureId);
-    push(features.get(consumerFeature).requires_feature_ids, featureId);
-    if (provider.kind === 'task') addEdge(provider.task_id, before);
+    for (const { before, consumer, feature } of consumers) {
+      push(consumer.requires_feature_ids, featureId);
+      push(features.get(feature).requires_feature_ids, featureId);
+      if (provider.kind === 'task') addEdge(provider.task_id, before);
+    }
     const after = step.after ?? [];
     if (!Array.isArray(after) || (after.length > 0 && provider.kind !== 'task')) {
       fail('draft_after_invalid', `${pointer}/after`, { expected: 'a list of task ids, only on a step that adds a task' });
@@ -350,9 +371,11 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
         added: pairs([...finalEdges].filter((k) => !initialEdges.has(k))),
         removed: pairs([...initialEdges].filter((k) => !finalEdges.has(k))),
       },
+      steps: stepContext,
       unassessed_task_count: oldChain === null && plan !== null ? [...tasks.keys()].filter((id) => !touched.has(id) && baseIds.has(id) && !unreachedTaskIds.includes(id)).length : 0,
     },
     findings,
+    added,
   } };
 }
 
@@ -430,7 +453,7 @@ async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope, e
 export async function draftTemplate({ repoRoot, member, store }) {
   const projectId = store?.project_id ?? (await import('./project-cli.mjs')).identifierFromRepoRoot(repoRoot, 'project');
   const step = { before: '<downstream task id already in the plan or an earlier step>',
-    task: { task_id: '<new task id>', title: '<title>', design_memo: '<what to do>', done: '<completion condition>' },
+    task: { task_id: '<new task id>', title: '<title>', design_memo: '<what to do>', done: '<completion condition>', lane: '<lane, optional>', phase_id: '<phase, optional>', reason: '<why it is added, optional>', owns: [], reads: [] },
     result: { capability: '<what the downstream task needs from this one>', acceptance: '<how to tell it is there>' },
     after: ['<existing upstream task id to link, optional>'], unlink: [] };
   if (member === null || member === undefined) {

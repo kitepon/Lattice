@@ -7,13 +7,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fixtureArgv } from './support/todo-add-fixture.mjs';
 
 import { TODO_DESIGN_MEMO_PROMPT } from '../src/todo-contracts.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 
 function run(root, args) {
-  return spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8',
+  return spawnSync(process.execPath, fixtureArgv(CLI, args), { cwd: root, encoding: 'utf8',
     env: { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0',
       LATTICE_TODO_ACTOR_HOST: 'fixture', LATTICE_TODO_ACTOR_SESSION: 'fixture', LATTICE_TODO_ACTOR_AGENT: 'fixture' } });
 }
@@ -53,7 +54,7 @@ test('plan create refuses an omitted or blank memo at its pointer and records no
   assert.equal(success(root, ['status', '--json']).active_plans.length, 0);
 });
 
-test('a written NO_PLAN is recorded; plan revise and todo add refuse a missing memo the same way', async (context) => {
+test('a written NO_PLAN is recorded; plan revise and a draft task refuse a missing memo the same way', async (context) => {
   const root = await repo(context);
   await writeFile(path.join(root, 'plan.json'), JSON.stringify(plan([['A', 'NO_PLAN'], ['B', '## memo']])));
   success(root, ['plan', 'create', '--input', 'plan.json']);
@@ -63,14 +64,18 @@ test('a written NO_PLAN is recorded; plan revise and todo add refuse a missing m
   const revised = refusal(root, ['plan', 'revise', '--input', 'rev.json']);
   assert.deepEqual([revised.code, revised.detail.pointer], ['DESIGN_MEMO_REQUIRED', '/tasks/2/design_memo']);
 
-  for (const extra of [[], ['--design-memo', ' ']]) {
-    const added = refusal(root, ['todo', 'add', '--plan', 'dev', '--task', 'D', '--title', 'D', '--phase', 'p', ...extra]);
-    assert.deepEqual([added.code, added.detail.pointer], ['DESIGN_MEMO_REQUIRED', '--design-memo']);
-    assert.equal(added.detail.prompt, TODO_DESIGN_MEMO_PROMPT);
-    assert.match(added.detail.next_action, /todo add --plan dev --task D .*--design-memo/u);
+  // a draft task needs a written memo too: missing or blank is refused at the field, nothing is recorded
+  for (const [memo, reason] of [[undefined, 'draft_keys_invalid'], [' ', 'draft_task_invalid']]) {
+    await writeFile(path.join(root, 'draft.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dev', steps: [{ before: 'B',
+      task: { task_id: 'D', title: 'D', phase_id: 'p', ...(memo === undefined ? {} : { design_memo: memo }) },
+      result: { capability: 'd', acceptance: 'd seen' } }] }));
+    const added = refusal(root, ['plan', 'backchain', '--draft', 'draft.json']);
+    assert.deepEqual([added.message, added.detail.pointer], [reason, '/steps/0/task']);
   }
   assert.deepEqual(memos(root), { A: 'NO_PLAN', B: '## memo' });
 
-  success(root, ['todo', 'add', '--plan', 'dev', '--task', 'D', '--title', 'D', '--phase', 'p', '--design-memo', 'NO_PLAN']);
-  assert.equal(memos(root).D, 'NO_PLAN');
+  await writeFile(path.join(root, 'draft.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dev', steps: [{ before: 'B',
+    task: { task_id: 'D', title: 'D', phase_id: 'p', design_memo: 'NO_PLAN' }, result: { capability: 'd', acceptance: 'd seen' } }] }));
+  success(root, ['plan', 'backchain', '--draft', 'draft.json']);
+  assert.match(memos(root).D, /^NO_PLAN/u);
 });

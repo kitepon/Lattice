@@ -7,11 +7,12 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fixtureArgv } from './support/todo-add-fixture.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 
 function run(root, args) {
-  return spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8',
+  return spawnSync(process.execPath, fixtureArgv(CLI, args), { cwd: root, encoding: 'utf8',
     env: { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0',
       LATTICE_TODO_ACTOR_HOST: 'fixture', LATTICE_TODO_ACTOR_SESSION: 'fixture', LATTICE_TODO_ACTOR_AGENT: 'fixture' } });
 }
@@ -166,8 +167,10 @@ test('g5: more than 8 declared tasks compile; the record keeps every verdict and
 test('g4: a todo add keeps the record of unchanged tasks; only the new undeclared task is refused', async (context) => {
   const { root } = await fixture(context);
   for (const [id, file] of [['P', 'src/a.js'], ['Q', 'src/b.js'], ['L', 'src/c.js']]) success(root, declare(id, '--owns', file));
-  success(root, ['todo', 'add', '--plan', 'dev', '--task', 'X', '--title', 'X', '--phase', 'p', '--design-memo', 'NO_PLAN',
-    '--reason', 'new work']);
+  // the addition goes through a draft (todo add is retired); the published revision carries the record like plan revise does
+  await writeFile(path.join(root, 'x-draft.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dev', steps: [{ before: 'L',
+    task: { task_id: 'X', title: 'X', phase_id: 'p', design_memo: 'NO_PLAN', reason: 'new work' }, result: { capability: 'x', acceptance: 'x seen' } }] }));
+  success(root, ['plan', 'backchain', '--draft', 'x-draft.json']);
   assert.equal(success(root, start('P')).advisory.coverage, 'verified');
   const refused = refusal(root, start('X'));
   assert.deepEqual([refused.message, refused.detail.task_id], ['enforced_witness_undeclared', 'X']);

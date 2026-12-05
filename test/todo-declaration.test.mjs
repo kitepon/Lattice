@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fixtureArgv } from './support/todo-add-fixture.mjs';
 
 import { parseDeclarationList } from '../src/todo-declaration.mjs';
 import { todoSelfDigest } from '../src/todo-contracts.mjs';
@@ -15,7 +16,7 @@ import { explainTodoWitnessSet } from '../src/todo-independence-contracts.mjs';
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 
 function run(root, args) {
-  return spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8',
+  return spawnSync(process.execPath, fixtureArgv(CLI, args), { cwd: root, encoding: 'utf8',
     env: { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0',
       LATTICE_TODO_ACTOR_HOST: 'fixture', LATTICE_TODO_ACTOR_SESSION: 'fixture', LATTICE_TODO_ACTOR_AGENT: 'fixture' } });
 }
@@ -51,6 +52,14 @@ async function fixture(context, { commit = true } = {}) {
   }));
   success(root, ['plan', 'create', '--input', 'plan.json']);
   return root;
+}
+// `todo add` is retired: a task is added by a draft step (before = a task that needs its result); the declaration comes back in `declarations`.
+async function add(root, taskId, { memo = 'NO_PLAN', owns, reads, title = taskId } = {}) {
+  const task = { task_id: taskId, title, phase_id: 'p', design_memo: memo, ...(owns === undefined ? {} : { owns }), ...(reads === undefined ? {} : { reads }) };
+  await writeFile(path.join(root, `draft-${taskId}.json`), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dev',
+    steps: [{ before: 'Q', task, result: { capability: `${taskId} result`, acceptance: `${taskId} seen` } }] }));
+  const out = success(root, ['plan', 'backchain', '--draft', `draft-${taskId}.json`]);
+  return { task_id: taskId, declaration: out.declarations[taskId], result: out };
 }
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
 const declare = (taskId, ...flags) => ['todo', 'independence', 'witness', 'declare', '--plan', 'dev', '--task', taskId, ...flags];
@@ -131,16 +140,15 @@ test('a new name says so in its own text: the nearest name only when there is on
   assert.equal(none.text, 'src/new.js#Fresh: not in the code, recorded as a new function');
 });
 
-test('todo add whose declaration was not written carries the same next_action as witness declare (ADR 0204 §7.4)', async (context) => {
+test('an added task whose declaration was not written carries the same next_action as witness declare (ADR 0204 §7.4)', async (context) => {
   const root = await fixture(context);
-  const added = success(root, ['todo', 'add', '--plan', 'dev', '--task', 'S', '--title', 'S', '--phase', 'p', '--design-memo', 'NO_PLAN',
-    '--owns', 'src/a.js#']);
+  const added = await add(root, 'S', { owns: 'src/a.js#' });
   assert.equal(added.task_id, 'S');
   assert.equal(added.declaration.written, false);
   assert.match(added.declaration.next_action, /^dev\/S's functions were not recorded: src\/a\.js# \(expected_path_hash_symbol; write path#function/u);
   assert.equal(added.declaration.next_action, success(root, declare('Q', '--owns', 'src/a.js#')).next_action.replace('dev/Q', 'dev/S'));
   // a written declaration has none
-  const fine = success(root, ['todo', 'add', '--plan', 'dev', '--task', 'T', '--title', 'T', '--phase', 'p', '--design-memo', 'NO_PLAN', '--owns', 'src/a.js#alpha']);
+  const fine = await add(root, 'T', { owns: 'src/a.js#alpha' });
   assert.equal(fine.declaration.next_action, undefined);
 });
 
@@ -208,8 +216,7 @@ test('a whole code file is accepted as today and the result says how many functi
 
 test('whole_files candidates are the functions the title and design memo name in that file; an add keeps the file', async (context) => {
   const root = await fixture(context);
-  const added = success(root, ['todo', 'add', '--plan', 'dev', '--task', 'S', '--title', 'S', '--phase', 'p',
-    '--design-memo', 'Change `beta` so it returns more.', '--owns', 'src/a.js']);
+  const added = await add(root, 'S', { memo: 'Change `beta` so it returns more.', owns: 'src/a.js' });
   assert.equal(added.declaration.written, true);
   const [entry] = added.declaration.whole_files;
   assert.deepEqual(entry.candidates, ['beta']);
@@ -242,16 +249,14 @@ test('functions on a Store root with no commit cannot be checked: the row is wri
   assert.equal(success(root, declare('P', '--owns', 'src/a.js')).declaration.written, true);
 });
 
-test('todo add --owns/--reads: the task is added first; the declaration comes back in the result', async (context) => {
+test('a draft task with owns/reads: the task is added first; the declaration comes back in the result', async (context) => {
   const root = await fixture(context);
-  const added = success(root, ['todo', 'add', '--plan', 'dev', '--task', 'S', '--title', 'S', '--phase', 'p', '--design-memo', 'NO_PLAN',
-    '--owns', 'src/a.js#beta', '--reads', 'src/b.js#alpha']);
-  assert.equal(added.schema, 'lattice.todo_task_add_result.v2');
+  const added = await add(root, 'S', { owns: 'src/a.js#beta', reads: 'src/b.js#alpha' });
+  assert.equal(added.result.schema, 'lattice.plan_backchain_result.v1');
   assert.equal(added.declaration.written, true);
   assert.equal((await readSet(root)).manual_witness.S.concern_anchors[0].symbols[0], 'beta');
   // A wrong name does not undo the add.
-  const second = success(root, ['todo', 'add', '--plan', 'dev', '--task', 'T', '--title', 'T', '--phase', 'p', '--design-memo', 'NO_PLAN',
-    '--owns', 'src/a.js#betta']);
+  const second = await add(root, 'T', { owns: 'src/a.js#betta' });
   assert.equal(second.task_id, 'T');
   assert.equal(second.declaration.written, true);
   assert.ok(second.declaration.new_names[0].nearest.includes('beta'));
@@ -259,12 +264,11 @@ test('todo add --owns/--reads: the task is added first; the declaration comes ba
   assert.equal(shown.task.task_id, 'T');
 });
 
-test('todo add without seeds proposes the graph names its title and memo mention, and records nothing', async (context) => {
+test('an added task without seeds proposes the graph names its title and memo mention, and records nothing', async (context) => {
   const root = await fixture(context);
   // The proposal needs an existing index; the first declaration builds it.
   success(root, declare('P', '--owns', 'src/a.js#alpha'));
-  const added = success(root, ['todo', 'add', '--plan', 'dev', '--task', 'S', '--title', 'S', '--phase', 'p',
-    '--design-memo', 'Change `beta` so it returns more.']);
+  const added = await add(root, 'S', { memo: 'Change `beta` so it returns more.' });
   assert.equal(added.declaration.written, false);
   assert.deepEqual(added.declaration.proposed.proposed.map(({ name }) => name), ['beta']);
   assert.equal((await readSet(root)).manual_witness.S, undefined);

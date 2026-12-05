@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fixtureArgv } from './support/todo-add-fixture.mjs';
 
 import { readTodoStore } from '../src/todo-store.mjs';
 
@@ -12,7 +13,7 @@ import { readTodoStore } from '../src/todo-store.mjs';
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 
 function run(root, args, agent = 'fixture') {
-  return spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8',
+  return spawnSync(process.execPath, fixtureArgv(CLI, args), { cwd: root, encoding: 'utf8',
     env: { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0',
       LATTICE_RUNTIME_ERROR_REPORTING: '0', LATTICE_TODO_ACTOR_HOST: 'fixture',
       LATTICE_TODO_ACTOR_SESSION: 'fixture', LATTICE_TODO_ACTOR_AGENT: agent } });
@@ -47,42 +48,71 @@ async function fixture(context) {
 const readWork = async (root) => (await readTodoStore({ repoRoot: root }))
   .members.find(({ plan }) => plan.plan_key === 'work');
 
-test('todo add adds one task with edges and carries every other task state', async (context) => {
+async function draft(root, name, steps, agent) {
+  await writeFile(path.join(root, name), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'work', steps }));
+  return agent;
+}
+const result = (name) => ({ capability: name + 'の結果', acceptance: name + 'を確認できる' });
+
+test('todo add is retired: a typed refusal that points at the template and the draft, and nothing is written', async (context) => {
+  const root = await fixture(context);
+  const version = (await readWork(root)).plan.plan_version;
+  // the real CLI, not the fixture route (fixtureArgv maps todo add to the fixture script)
+  const out = spawnSync(process.execPath, [CLI, 'todo', 'add', '--plan', 'work', '--task', 'd', '--title', 'D'], { cwd: root, encoding: 'utf8',
+    env: { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0' } });
+  assert.notEqual(out.status, 0);
+  const refused = JSON.parse(out.stderr.trim().split('\n').at(-1));
+  assert.equal(refused.message, 'todo_add_retired');
+  assert.match(refused.detail.next_action, /plan backchain --template --plan work --json/u);
+  assert.match(refused.detail.next_action, /--draft/u);
+  assert.equal((await readWork(root)).plan.plan_version, version);
+});
+
+test('a draft adds one task with every todo add field and carries every other task state', async (context) => {
   const root = await fixture(context);
   success(root, ['todo', 'start', '--plan', 'work', '--task', 'a']);
   success(root, ['todo', 'done', '--plan', 'work', '--task', 'a', '--message', 'done']);
   success(root, ['todo', 'start', '--plan', 'work', '--task', 'b']);
-  const result = success(root, ['todo', 'add', '--plan', 'work', '--task', 'd', '--title', 'D',
-    '--phase', 'p1', '--design-memo', 'memo d', '--done-condition', 'd ok',
-    '--after', 'a,b', '--before', 'c', '--reason', 'found in review']);
-  assert.equal(result.schema, 'lattice.todo_task_add_result.v2');
-  assert.deepEqual([result.task_id, result.after, result.before], ['d', ['a', 'b'], ['c']]);
-  assert.deepEqual(result.rebound_task_ids, ['b']);
+  await draft(root, 'd.json', [{ before: ['c'], task: { task_id: 'd', title: 'D', phase_id: 'p1', design_memo: 'memo d',
+    done: 'd ok', reason: 'found in review' }, result: result('d'), after: ['a', 'b'] }]);
+  const preview = success(root, ['plan', 'backchain', '--draft', 'd.json', '--dry-run']);
+  assert.deepEqual(preview.draft.steps.map(({ before, already_feeding: feeders }) => [before, feeders]), [['c', []]]);
+  const published = success(root, ['plan', 'backchain', '--draft', 'd.json']);
+  assert.deepEqual(published.rebound_task_ids, ['b']);
   const member = await readWork(root);
-  assert.equal(result.plan_version, member.plan.plan_version);
+  assert.equal(published.plan_version, member.plan.plan_version);
   const status = Object.fromEntries(member.tasks.map(({ task_id: id, status: s }) => [id, s]));
   assert.deepEqual(status, { a: 'done', b: 'in-progress', c: 'pending', d: 'pending' });
   const shown = success(root, ['plan', 'show', 'work', '--json']);
   const d = shown.tasks.find(({ task_id: id }) => id === 'd');
-  assert.deepEqual([d.design_memo, d.done_condition, d.phase_id], ['memo d', 'd ok', 'p1']);
-  assert.equal(shown.tasks.find(({ task_id: id }) => id === 'a').design_memo, 'memo a');
+  assert.deepEqual([d.done_condition, d.phase_id], ['d ok', 'p1']);
+  assert.match(d.design_memo, /^memo d/u);
+  assert.match(shown.tasks.find(({ task_id: id }) => id === 'a').design_memo, /^memo a/u);
   assert.deepEqual(shown.hard_dependencies.map(({ from, to }) => `${from.task_id}>${to.task_id}`).sort(),
     ['a>b', 'a>d', 'b>d', 'd>c']);
-  assert.match(JSON.stringify(success(root, ['todo', 'note', 'list', '--plan', 'work', '--json'])),
-    /todo add d: found in review/u);
+  assert.match(JSON.stringify(success(root, ['todo', 'note', 'list', '--plan', 'work', '--json'])), /todo add d: found in review/u);
 });
 
-// perf-rebind (2026-11-14): every carried in-progress task is rebound after one todo add, by its own start actor.
-test('todo add rebinds several in-progress tasks of different seats in one pass', async (context) => {
+test('a second draft step names who already feeds the same downstream task, so a duplicate add is visible', async (context) => {
+  const root = await fixture(context);
+  await draft(root, 'one.json', [{ before: 'c', task: { task_id: 'publish', title: 'Publish', phase_id: 'p1', design_memo: 'publish it', lane: 'bot-x' }, result: result('publish') }]);
+  success(root, ['plan', 'backchain', '--draft', 'one.json']);
+  await draft(root, 'two.json', [{ before: 'c', task: { task_id: 'publish-again', title: 'Publish again', phase_id: 'p1', design_memo: 'publish it' }, result: result('publish') }]);
+  const preview = success(root, ['plan', 'backchain', '--draft', 'two.json', '--dry-run']);
+  assert.deepEqual(preview.draft.steps[0].already_feeding, [{ task_id: 'publish', title: 'Publish', lane: 'bot-x', state: 'pending' }]);
+});
+
+// perf-rebind (2026-11-14): every carried in-progress task is rebound after one addition, by its own start actor.
+test('a draft addition rebinds several in-progress tasks of different seats in one pass', async (context) => {
   const root = await fixture(context);
   success(root, ['todo', 'start', '--plan', 'work', '--task', 'a'], 'seat-1');
-  success(root, ['todo', 'add', '--plan', 'work', '--task', 'e', '--title', 'E', '--phase', 'p1',
-    '--design-memo', 'NO_PLAN'], 'seat-2');
+  await draft(root, 'e.json', [{ before: 'b', task: { task_id: 'e', title: 'E', phase_id: 'p1', design_memo: 'NO_PLAN' }, result: result('e') }]);
+  success(root, ['plan', 'backchain', '--draft', 'e.json'], 'seat-2');
   success(root, ['todo', 'start', '--plan', 'work', '--task', 'c'], 'seat-2');
   success(root, ['todo', 'start', '--plan', 'work', '--task', 'e'], 'seat-3');
-  const result = success(root, ['todo', 'add', '--plan', 'work', '--task', 'd', '--title', 'D',
-    '--phase', 'p1', '--design-memo', 'NO_PLAN'], 'seat-4');
-  assert.deepEqual([...result.rebound_task_ids].sort(), ['a', 'c', 'e']);
+  await draft(root, 'd.json', [{ before: 'b', task: { task_id: 'd', title: 'D', phase_id: 'p1', design_memo: 'NO_PLAN' }, result: result('d') }]);
+  const added = success(root, ['plan', 'backchain', '--draft', 'd.json'], 'seat-4');
+  assert.deepEqual([...added.rebound_task_ids].sort(), ['a', 'c', 'e']);
   const member = await readWork(root);
   const status = Object.fromEntries(member.tasks.map(({ task_id: id, status: s }) => [id, s]));
   assert.deepEqual(status, { a: 'in-progress', b: 'pending', c: 'in-progress', d: 'pending', e: 'in-progress' });
@@ -92,15 +122,13 @@ test('todo add rebinds several in-progress tasks of different seats in one pass'
     ['e', 'seat-3', member.plan.plan_version]]);
 });
 
-test('todo add refuses an existing id or an unknown edge end before writing', async (context) => {
+test('a draft refuses an existing id or an unknown task before writing', async (context) => {
   const root = await fixture(context);
   const version = (await readWork(root)).plan.plan_version;
-  const exists = refusal(root, ['todo', 'add', '--plan', 'work', '--task', 'b', '--title', 'B2', '--phase', 'p1',
-    '--design-memo', 'NO_PLAN']);
-  assert.equal(exists.message, 'todo_add_task_exists');
-  const unknown = refusal(root, ['todo', 'add', '--plan', 'work', '--task', 'e', '--title', 'E',
-    '--phase', 'p1', '--design-memo', 'NO_PLAN', '--after', 'zz']);
-  assert.equal(unknown.message, 'dependency_task_not_found');
+  await draft(root, 'x.json', [{ before: 'c', task: { task_id: 'b', title: 'B2', phase_id: 'p1', design_memo: 'NO_PLAN' }, result: result('b') }]);
+  assert.equal(refusal(root, ['plan', 'backchain', '--draft', 'x.json']).message, 'step_task_exists');
+  await draft(root, 'y.json', [{ before: 'c', task: { task_id: 'e', title: 'E', phase_id: 'p1', design_memo: 'NO_PLAN' }, result: result('e'), after: ['zz'] }]);
+  assert.equal(refusal(root, ['plan', 'backchain', '--draft', 'y.json']).message, 'task_unknown');
   assert.equal((await readWork(root)).plan.plan_version, version);
 });
 

@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fixtureArgv } from './support/todo-add-fixture.mjs';
 
 import { readTodoStore } from '../src/todo-store.mjs';
 import { planSplitHold } from '../src/todo-split-start.mjs';
@@ -14,7 +15,7 @@ import { planSplitHold } from '../src/todo-split-start.mjs';
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 const ENV = { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0',
   LATTICE_TODO_ACTOR_HOST: 'fixture', LATTICE_TODO_ACTOR_SESSION: 'fixture', LATTICE_TODO_ACTOR_AGENT: 'fixture' };
-const run = (root, args) => spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8', env: ENV });
+const run = (root, args) => spawnSync(process.execPath, fixtureArgv(CLI, args), { cwd: root, encoding: 'utf8', env: ENV });
 function success(root, args) {
   const result = run(root, args);
   assert.equal(result.status, 0, `${args.join(' ')}\n${result.stderr}\n${result.stdout}`);

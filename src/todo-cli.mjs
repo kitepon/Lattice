@@ -204,7 +204,7 @@ import {
   readTodoNoteEvents,
   readTodoPlanNotesForStatus,
 } from './todo-note-store.mjs';
-import { dependencyNoteBody, todoAddNoteBody } from './todo-revision-note.mjs';
+import { dependencyNoteBody } from './todo-revision-note.mjs';
 import { buildDeclarationRow, declaredPaths, proposeFromText, resolveDeclaredRanges } from './todo-declaration.mjs';
 import { anchorsOf, claimsOf, judgeTask, neededAnchors, rangeIndex, relationView } from './todo-judgment.mjs';
 import { readTodoRelationSummary, readTodoTaskRelations, transactTodoRelations } from './todo-relation-store.mjs';
@@ -354,10 +354,6 @@ const TODO_FLAG_SPECS = Object.freeze({
   unblock: Object.freeze({ known: ['plan', 'task'], required: ['plan', 'task'] }),
   reopen: Object.freeze({ known: ['plan', 'task', 'reason', 'override-reason'], required: ['plan', 'task', 'reason'] }),
   'dependency connect': DEPENDENCY_FLAG_SPEC,
-  add: Object.freeze({
-    known: ['plan', 'task', 'title', 'phase', 'lane', 'done-condition', 'design-memo', 'after', 'before', 'reason', 'owns', 'reads'],
-    required: ['plan', 'task', 'title'],
-  }),
   'dependency disconnect': DEPENDENCY_FLAG_SPEC,
   'predecessor add': PREDECESSOR_FLAG_SPEC,
   'predecessor remove': PREDECESSOR_FLAG_SPEC,
@@ -1803,77 +1799,11 @@ async function dependencyRevision({
 }
 
 /**
- * a39: 1件のtaskを、planを書き直さずに足す。dependency connectと同じ軽量改訂の道で、
- * 現行planから作ったdesiredへtaskと辺(after→新task、新task→before)を足して適用する。
- */
-async function addTask({ repoRoot, env, planKey, flags }) {
-  const { applyPlanRevision, desiredFromPlan } = await import('./plan-revise.mjs');
-  const store = await readTodoStore({ repoRoot });
-  const member = store.members.find(({ plan }) => plan.plan_key === planKey);
-  if (member === undefined) {
-    throw new TodoStoreError('STORE_INCONSISTENT', 'plan_not_active', undefined, { plan_key: planKey });
-  }
-  const taskId = flags.task;
-  const known = new Set(member.plan.tasks.map(({ task_id: id }) => id));
-  if (known.has(taskId)) {
-    throw new TodoStoreError('INPUT_INVALID', 'todo_add_task_exists', undefined, {
-      plan_key: planKey, task_id: taskId, pointer: '--task',
-      next_action: `${planKey}/${taskId} already exists: pick an unused --task id (see \`lattice plan show ${planKey} --json\`), or change the task with \`lattice plan revise --input <file>\`.`,
-    });
-  }
-  // The same design-memo rule as plan create, named by the flag: a missing memo is not recorded as NO_PLAN.
-  const memo = explainTodoDesignMemo(flags['design-memo']);
-  if (!memo.valid) {
-    throw new TodoStoreError('DESIGN_MEMO_REQUIRED', 'todo_add_design_memo_required', undefined, {
-      plan_key: planKey, task_id: taskId, pointer: '--design-memo', violation_kind: memo.reason,
-      expected: memo.expected, actual: memo.actual, prompt: TODO_DESIGN_MEMO_PROMPT,
-      next_action: `lattice todo add --plan ${planKey} --task ${taskId} --title <text> --design-memo <Markdown, or NO_PLAN>`,
-    });
-  }
-  const ids = (value) => (typeof value === 'string' ? value.split(',').map((id) => id.trim()).filter(Boolean) : []);
-  const after = ids(flags.after);
-  const before = ids(flags.before);
-  for (const id of [...after, ...before]) {
-    if (!known.has(id)) {
-      throw new TodoStoreError('DEPENDENCY_INVALID', 'dependency_task_not_found', undefined, {
-        ref: dependencyRef(store, planKey, id),
-      });
-    }
-  }
-  const task = { task_id: taskId, title: flags.title };
-  for (const [flag, field] of [['phase', 'phase_id'], ['lane', 'lane'],
-    ['done-condition', 'done_condition'], ['design-memo', 'design_memo']]) {
-    if (typeof flags[flag] === 'string') task[field] = flags[flag];
-  }
-  const desired = desiredFromPlan(member.plan, { env });
-  const ref = (id) => dependencyRef(store, planKey, id);
-  desired.tasks = [...desired.tasks, task];
-  desired.hard_dependencies = [...desired.hard_dependencies,
-    ...after.map((id) => ({ from: ref(id), to: ref(taskId) })),
-    ...before.map((id) => ({ from: ref(taskId), to: ref(id) }))];
-  const reason = typeof flags.reason === 'string' ? flags.reason : null;
-  const applied = await applyPlanRevision({
-    repoRoot, env, input: { schema: 'lattice.plan_revise_input.v1', desired },
-    notes: [{ task_id: taskId, body: todoAddNoteBody(taskId, reason) }],
-  });
-  const declaration = await declareOnAdd({ repoRoot, planKey, taskId, flags });
-  const result = {
-    schema: 'lattice.todo_task_add_result.v2', project_id: store.project_id, plan_key: planKey,
-    task_id: taskId, after, before, reason, actor: desired.actor, declaration,
-    plan_version: applied.plan_version, revision_digest: applied.revision?.revision_digest ?? null,
-    rebound_task_ids: applied.rebound_task_ids, ...(applied.advice === undefined ? {} : { advice: applied.advice }),
-    result_digest: '',
-  };
-  result.result_digest = todoSelfDigest(result, 'result_digest');
-  return result;
-}
-
-/**
  * ADR 0204: the functions the new task changes, written once now. The task is already added; nothing here can refuse the add,
  * so a failure comes back as `declaration` (`written: false`) and the same flags are given again to `witness declare`.
  * Without seeds the title and design memo are searched for names that exist in the code graph; those are proposed, never recorded.
  */
-async function declareOnAdd({ repoRoot, planKey, taskId, flags }) {
+export async function declareOnAdd({ repoRoot, planKey, taskId, flags }) {
   const seeded = (value) => typeof value === 'string' || Array.isArray(value);
   if (!seeded(flags.owns) && !seeded(flags.reads)) {
     const proposed = await proposeFromText({ root: repoRoot, observable: headResolves(repoRoot), title: flags.title, memo: flags['design-memo'] });
@@ -5972,10 +5902,16 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
         })) });
     }
   } else if (argv[0] === 'add') {
-    const flags = matchFlagCommand(argv, ['add'], TODO_FLAG_SPECS.add);
-    if (flags !== null && isTodoIdentifier(flags.plan) && isTodoIdentifier(flags.task)) {
-      action = (repoRoot) => addTask({ repoRoot, env, planKey: flags.plan, flags });
-    }
+    // Owner decision C (2026-12-05): a task is added only through `plan backchain --draft`, which names the downstream task that
+    // needs its result and returns the draft findings. Every field `todo add` took has a place in a draft step.
+    const named = argv.indexOf('--plan') >= 0 ? argv[argv.indexOf('--plan') + 1] : undefined;
+    const planKey = isTodoIdentifier(named) ? named : '<key>';
+    action = () => {
+      throw new TodoStoreError('INPUT_INVALID', 'todo_add_retired', undefined, {
+        pointer: 'todo add', plan_key: planKey === '<key>' ? null : planKey,
+        next_action: `lattice plan backchain --template --plan ${planKey} --json (fill steps[]: before = the task that needs the result, task = {task_id, title, lane, phase_id, design_memo, done, reason, owns, reads}, after = upstream tasks), then lattice plan backchain --draft <file> --dry-run --json and without --dry-run to publish`,
+      });
+    };
   } else if (argv[0] === 'retire') {
     // 恒久除去（2026-08-29オーナー裁定）。planの形は変えず、状態遷移として工程を閉じる。
     const flags = matchFlagCommand(argv, ['retire'], TODO_FLAG_SPECS.retire);
