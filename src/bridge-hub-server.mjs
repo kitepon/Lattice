@@ -35,7 +35,7 @@ import {
   applyBridgeHubRegistration, BRIDGE_HUB_HEARTBEAT_INTERVAL_MS, BRIDGE_HUB_HEARTBEAT_TTL_MS, BridgeHubProtocolError,
   projectBridgeHubRegistry, validateBridgeHubRegistryEntry,
 } from './bridge-hub-protocol.mjs';
-import { escapeHtml, renderBridgeHubLanding } from './bridge-hub-landing.mjs';
+import { renderBridgeHubLanding, renderBridgeHubNotice } from './bridge-hub-landing.mjs';
 import { terminalPublicLabel } from './terminal-identity.mjs';
 
 const LOOPBACK = '127.0.0.1';
@@ -178,11 +178,22 @@ function respondError(response, status, code, detail = null) {
 // landing is the public product face; the room-2474 "stay identical to
 // dashboardHtml" constraint is superseded by that ADR).
 
-function hubProjectStatusHtml(code, projectId, requestPath, message) {
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8">`
-    + `<title>${escapeHtml(code)} — Lattice hub</title></head>`
-    + `<body><h1>${escapeHtml(message)}</h1><p>project_id: ${escapeHtml(projectId)}</p>`
-    + `<code>${escapeHtml(requestPath)}</code></body></html>`;
+function respondHubHtml(response, status, html) {
+  response.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff' });
+  response.end(html);
+}
+
+// A browser gets the branded page with a way back (docs/00_product-contract.md); every other
+// client keeps the JSON error.
+function respondRouteNotFound(incoming, response, requestUrl) {
+  if (!String(incoming.headers.accept ?? '').toLowerCase().includes('text/html')) {
+    respondError(response, 404, 'BRIDGE_HUB_ROUTE_NOT_FOUND');
+    return;
+  }
+  respondHubHtml(response, 404, renderBridgeHubNotice({ status: 404, code: 'BRIDGE_HUB_ROUTE_NOT_FOUND',
+    title: 'ページが見つかりません', message: '指定されたページは、この公開工程表にはありません。',
+    requestPath: requestUrl.split('?', 1)[0] }));
 }
 
 function respondProjectStatus(incoming, response, status, code, projectId, requestPath, message) {
@@ -192,10 +203,9 @@ function respondProjectStatus(incoming, response, status, code, projectId, reque
     response.end(`${JSON.stringify({ schema: HUB_HTTP_ERROR_SCHEMA, code, project_id: projectId, message })}\n`);
     return;
   }
-  const html = hubProjectStatusHtml(code, projectId, requestPath, message);
-  response.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff' });
-  response.end(html);
+  respondHubHtml(response, status, renderBridgeHubNotice({ status, code,
+    title: status === 404 ? 'プロジェクトが見つかりません' : 'プロジェクトは現在オフラインです',
+    message: `${message}（プロジェクトID: ${projectId}）`, requestPath }));
 }
 
 // Registration and expiry share the read -> apply -> write critical section
@@ -661,7 +671,7 @@ export async function startBridgeHubServer({
     }
     const match = PROJECT_ROUTE.exec(rawPath);
     if (match !== null) { await handleProjectProxy(incoming, response, requestUrl, match[1], host); return; }
-    respondError(response, 404, 'BRIDGE_HUB_ROUTE_NOT_FOUND');
+    respondRouteNotFound(incoming, response, requestUrl);
   };
 
   const server = createServer((incoming, response) => {

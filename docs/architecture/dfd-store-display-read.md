@@ -47,6 +47,8 @@ next_action:'lattice plan create --template --json'}` instead of `artifact_missi
 | `display read` | exit 0, the existing 4th state: `state:'unavailable'` (or `last_verified` when a valid attributable checkpoint remains), `inconsistency:{code:'STORE_UNINITIALIZED', detail:{reason:'store_uninitialized', ref:'.lattice/todo', next_action}}` | unchanged: `inconsistency` `STORE_INCONSISTENT/artifact_missing` |
 | `display source` | exit 0, the source of an empty project: `project_id:null, manifest_digest:null, members:[], diagnostics:[{plan_key:null, field:'manifest', code:'STORE_UNINITIALIZED', reason:'store_uninitialized'}]` | unchanged: exit 1 `STORE_INCONSISTENT/artifact_missing` |
 
+The local gantt page for this state (`emptyStateHtml`, `src/todo-gantt-display.mjs`) says that no plan exists yet and shows the Store's `next_action` as the first step, instead of the code/reason as a fault; the code/reason stay on the page in small print. With no project id registered, `startTodoGanttDisplayLive` names the route after the repository directory (`unregisteredProjectId`), and uses `unregistered-project` only when the directory name cannot be a project id.
+
 Why source answers instead of refusing: read keeps "a state, never a refusal", so the
 probe reports the same observation the same way it reports any unreadable field
 (null plus one diagnostic). The token is stable while nothing exists and changes when

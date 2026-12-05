@@ -487,6 +487,9 @@ project登録簿も同じ形で掃除する。activity登録のたびに`repo_ro
 公開viewerの未知GETで`Accept`が`text/html`を含む場合は、HTTP 404のままLatticeのブランド、
 `noindex, nofollow`、`/projects/`と`https://kitepon.dev/`への戻り先を持つHTMLを返す。
 HTMLを要求しないclientには、従来の`lattice.todo_gantt_http_error.v1` JSON 404を維持する。
+公開hubも同じで、未知のrouteと未登録・オフラインのprojectへの`Accept: text/html`のGETは、HTTPのstatus
+（404／503）のままhubのブランドと`/projects/`・`https://kitepon.dev/`への戻り先を持つHTMLを返し、HTMLを要求しない
+client（bridge・監視）には従来の`lattice.bridge_hub_http_error.v1` JSONを維持する。
 content negotiationは表示面だけの加算であり、未知URLを200へ丸めず、他methodや他errorの契約を
 暗黙に変更しない。
 `todo gantt`と`todo gantt status`は`STATIC_GANTT_RETIRED`で拒否する。project別HTMLとsidecarを
