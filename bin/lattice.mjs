@@ -293,7 +293,8 @@ if (help !== null) {
 }
 
 await pendingObservation;
-if (chartCreated !== null && (process.exitCode ?? 0) !== 0) {
+// A dry-run that made the chart only to preview a new-plan draft leaves nothing behind either.
+if (chartCreated !== null && ((process.exitCode ?? 0) !== 0 || args.includes('--dry-run'))) {
   // shortcut: an exception that escapes the dispatch skips this removal; every branch above returns a typed exit.
   const { rm } = await import('node:fs/promises');
   process.chdir(process.env.LATTICE_CHARTS_ROOT);

@@ -207,3 +207,27 @@ test('K7: a checkout interrupted after it wrote index and work tree is finished;
 function writeFileSync(target, text) {
   execFileSync(process.execPath, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(target)}, ${JSON.stringify(text)})`]);
 }
+
+test('plan backchain with a new-plan draft creates the missing chart like plan create; a revision draft or a dry-run leaves none', async (context) => {
+  const { base, root, ok, refused, run } = await workspace(context);
+  const delta = { LATTICE_PROJECT_ID: 'delta' };
+  const task = (id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-a', design_memo: id + ' memo' });
+  const draft = { schema: 'lattice.plan_draft.v1', plan_key: 'dp', phases: [{ phase_id: 'p', title: 'p' }],
+    goal: { purpose: 'p', outcome: 'the goal result', acceptance: 'seen' },
+    final: { task: task('goal'), result: { capability: 'goal', acceptance: 'goal seen' } }, steps: [] };
+  await writeFile(path.join(base, 'draft.json'), JSON.stringify(draft));
+  // a revision draft (no final) needs a plan: the chart is not made, as before
+  await writeFile(path.join(base, 'revision.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dp', steps: [] }));
+  assert.equal(refused(['plan', 'backchain', '--draft', 'revision.json'], delta).code, 'CHART_NOT_FOUND');
+  assert.equal(await exists(path.join(root, 'delta')), false);
+  // a dry-run previews on a chart it removes again
+  assert.equal(JSON.parse(run(['plan', 'backchain', '--draft', 'draft.json', '--dry-run'], delta).stdout).valid, true);
+  assert.equal(await exists(path.join(root, 'delta')), false);
+  // the real call makes the chart and the goal-declared plan; the creator is recorded
+  assert.equal(ok(['plan', 'backchain', '--draft', 'draft.json'], delta).plan_key, 'dp');
+  assert.deepEqual(ok(['charts', 'list', '--json']).charts.map(({ project_id: id, created_by: by }) => [id, by]), [['delta', 'bot-a']]);
+  assert.equal(ok(['plan', 'show', 'dp', '--json'], delta).goal.outcome, 'the goal result');
+  // the structured-input route (--input) does the same
+  const eps = { LATTICE_PROJECT_ID: 'eps' };
+  assert.equal(ok(['plan', 'backchain', '--input', 'draft.json'], eps).plan_key, 'dp');
+});
