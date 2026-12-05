@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.121.0 — 2026-12-05
+
+Usability fixes from the comprehensive audit phase 1, with the Owner's rulings on the findings that change the product. [PR #302](https://github.com/kitepon/Lattice/pull/302) · [PR #303](https://github.com/kitepon/Lattice/pull/303) · [PR #304](https://github.com/kitepon/Lattice/pull/304) · [PR #305](https://github.com/kitepon/Lattice/pull/305) · [PR #306](https://github.com/kitepon/Lattice/pull/306) · [PR #307](https://github.com/kitepon/Lattice/pull/307)
+
+- README.ja.md has Install and Quick start sections that run `lattice setup`, states the supported Node range, and says the `--template` output needs each design memo before it can be created. README.md setup text is in English.
+- When a command starts the dashboard, it says so in one line on stderr (what started, its URL, how to stop it); `todo dashboard ensure --json` carries it in `activity.notice`. New `lattice todo dashboard stop` stops the dashboard and its supervisor; the next chart write starts it again.
+- The local viewer calls the chart 「工程表」 and no longer shows kitepon.dev text; the public hub keeps its wording by marking the requests it forwards (`x-lattice-surface: public-hub`). Update the hub before the terminals that publish to it.
+- The chart viewer can be shown in English with `?lang=en`; the hub's English page links to it. The selected task is kept in the URL (`#task=<plan>/<task>`) and restored on reload.
+- Hub: unknown addresses and projects return a branded page with links for browsers (JSON for API clients); phone-width toolbar wraps; touch targets are at least 44 px; contrast fixes; text at 200% keeps the chart usable. A project with no plan shows a first-step message, and an unregistered project is named after its folder.
+- On Windows without WSL, the hook setup result gives the reason and where hooks work (WSL2, macOS, Linux).
+- An audit finding always names whom to report to: the chart creator, else the agent that made the plan.
+- `lattice status` no longer suggests `--parallel-frontier` to start ready work.
+- `plan backchain --draft` can place a step before a task that a light edit added to a bound plan.
+
 ## 0.120.0 — 2026-12-05
 
 A task that another chart waits on now writes the result into the waiting task at the moment it changes, so a waiting task never stays blocked because the target chart cannot be read, and its lane is told. [PR #298](https://github.com/kitepon/Lattice/pull/298) · [PR #299](https://github.com/kitepon/Lattice/pull/299) · [PR #300](https://github.com/kitepon/Lattice/pull/300) · [connection push](docs/architecture/dfd-connect.md) · [notices](docs/architecture/dfd-done-notice.md)
