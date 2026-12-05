@@ -69,7 +69,8 @@ Nobody hand-refactored that file. The product cut it so the work could paralleli
 
 Every newly authored ToDo carries an initial Markdown design memo. Empty text and a file reference are
 not accepted; an agent with no plan must explicitly write `NO_PLAN`. Lattice asks:
-“あなたがこのToDoに対して、何も考えていないならば、設計メモに `NO_PLAN` と書いてください”.
+“あなたがこのToDoに対して、何も考えていないならば、設計メモに `NO_PLAN` と書いてください” (in Japanese;
+it means: if you have no plan for this ToDo, write `NO_PLAN` in the design memo).
 A normal `lattice todo show` and every successful `lattice todo start` return that memo automatically.
 
 After work begins, an agent can append decisions, rejected approaches, findings, cautions, and open
@@ -169,19 +170,22 @@ because its V8 WASM JIT can crash while compiling tree-sitter grammars.
 The structure sensor ships inside the package — there is nothing
 else to install, and Lattice never falls back to a sensor on your `PATH`.
 
-`lattice setup`は既存のClaude・Codex・Grok・Cursor設定を検出し、LatticeのMCP登録、
-対応する製品hookの準備、設定読戻し、実MCPの初期化とtool一覧確認を一回で行う。
-AIの設定がまだ無い初回は`lattice setup --host claude --json`のように対象を指定する。
-全AIを明示する時は`--host all`を使う。再実行とnpm更新後も同じ入口である。
+`lattice setup` detects your existing Claude, Codex, Grok and Cursor configuration and, in one run,
+registers the Lattice MCP, prepares the product hook for each host that supports one, reads the
+configuration back, initializes the real MCP and checks its tool list.
+On a first run, when no AI is configured yet, name the target: `lattice setup --host claude --json`.
+Use `--host all` to name every AI. Run the same command again after each npm update.
 
-結果はOS・AI・機能別に返す。Windows nativeの製品hookとGrokの製品hookは`unsupported`、
-利用者が無効化したMCPは`disabled`として保持する。対応MCPの登録・確認は続行し、
-`ready`と`partial`（未対応・利用者の無効化だけで、失敗は無い）はexit 0、`failed`だけexit 1である。
-設定形式と機能表は[導入契約](https://github.com/kitepon/Lattice/blob/main/docs/01_integration-package.md#製品所有のai導入入口)を参照。
+The result is reported per OS, AI and feature. The product hook on native Windows and the product
+hook for Grok are `unsupported`; an MCP the user has disabled is kept as `disabled`. Registering and
+checking the supported MCPs continues either way. `ready` and `partial` (only unsupported or
+user-disabled items, no failure) exit 0; only `failed` exits 1.
+For the configuration formats and the feature table, see the
+[integration contract](https://github.com/kitepon/Lattice/blob/main/docs/01_integration-package.md#製品所有のai導入入口).
 
 ## Quick start
 
-Ask a configured AI host **「Latticeで工程作って」** to plan from an outcome. The
+Ask a configured AI host **「Latticeで工程作って」** (the Japanese trigger phrase; "build a plan with Lattice") to plan from an outcome. The
 Lattice prompt hook points the agent to `lattice plan backchain`: the agent starts
 with the final acceptance conditions, works backward through required capabilities,
 and defines what each ToDo needs and provides. The result carries the overall purpose
@@ -335,8 +339,9 @@ lattice status --json
 lattice bridge status --json
 ```
 
-AI登録の診断は`lattice setup status --json`。`--host <AI>`で対象を限定でき、
-設定を変更せず現在の登録とMCP接続を確認する。既存の製品hook単独操作も維持する。
+To diagnose the AI registration, run `lattice setup status --json`. `--host <AI>` limits it to one
+target; it changes no configuration and only checks the current registration and MCP connection.
+The standalone product-hook commands remain available.
 
 ## Release
 

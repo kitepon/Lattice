@@ -126,6 +126,76 @@ integration testで一気通貫に検証済みです。切断の重さは`lattic
 （計画時は`todo seam-profile`）が数えられる事実だけで投影し、機械変換の可否は「確実の門」が
 typed理由つきで分類します——宣言を直せば通るのか、操作AIへ渡すべきなのかまで返します。
 
+## 導入
+
+```bash
+npm install -g @quolu/lattice
+lattice setup --json
+```
+
+Node.js 22.13以上が必要で、対応する範囲は`>=22.13 <24.2 || >=24.22 <25 || >=26.10`です。
+Node 24.2〜24.21と26.0〜26.9には[upstreamのcppgc Realm寿命の不具合](https://github.com/nodejs/node/pull/65778)があり、
+worker終了時にheapが壊れることがあります。この2系統では24.22.0以上または26.10.0以上を使ってください。
+Node 22 LTSは引き続き対応します。Node 25.xは、V8のWASM JITがtree-sitter grammarのcompile中に
+クラッシュすることがあるため、対応から外しています。
+
+構造sensorはpackageに同梱されています。ほかに入れるものはなく、Latticeは`PATH`上のsensorへfallbackしません。
+
+`lattice setup`は、既存のClaude・Codex・Grok・Cursorの設定を検出し、LatticeのMCP登録、
+対応する製品hookの準備、設定の読み戻し、実MCPの初期化とtool一覧の確認を一回で行います。
+AIの設定がまだ無い初回は`lattice setup --host claude --json`のように対象を指定してください。
+全AIを明示する時は`--host all`を使います。再実行とnpm更新後も同じ入口です。
+
+結果はOS・AI・機能別に返ります。Windows nativeの製品hookとGrokの製品hookは`unsupported`、
+利用者が無効化したMCPは`disabled`として保持します。対応MCPの登録・確認は続行し、
+`ready`と`partial`（未対応・利用者の無効化だけで、失敗は無い）はexit 0、`failed`だけexit 1です。
+設定形式と機能表は[導入契約](https://github.com/kitepon/Lattice/blob/main/docs/01_integration-package.md#製品所有のai導入入口)を参照してください。
+
+## クイックスタート
+
+どのrepoでも、Latticeの導入状態はdirectoryの有無を推測せず、最初に次のtyped discoveryで判定します。
+
+```bash
+lattice status --json
+```
+
+`state`は`uninitialized | ready | active_run | invalid`のいずれかです。`uninitialized`は
+正常な未初期化状態で、`next_action`が正規の初期authoring入口を返します。新規planはPhase監査と
+ToDo schedulingを分離し、全ToDoに設計メモを持つ`lattice.plan_create_input.v5`の
+repo内JSONを用意し、次で作成します。既存のv1〜v4は互換契約として維持され、`--schema-version`で取得できます。
+
+```bash
+lattice plan create --schema-version 5 --json   # v5のJSON Schemaを取る（作成はしない）
+lattice plan create --template --json           # 作者が書くkeyだけの最小のv5入力（設計メモは空なので、そのままでは作成できない）
+```
+
+`--template`の出力は雛形です。各ToDoの設計メモを書かずに`plan create --input`へ渡すと、
+`DESIGN_MEMO_REQUIRED`で拒否されます。先に全ToDoの設計メモを書いてから作成してください。
+
+```bash
+lattice plan create --template --json > plan.json   # 設計メモを書いて書き換えてから作成する。project_id・plan_versionは機械が決める
+lattice plan create --input plan.json
+```
+
+`invalid`をMarkdown fallbackへ丸めず、`next_action`に従ってstoreを診断してください。
+discoveryと初期transactionの不変条件は
+[ADR 0058](https://github.com/kitepon/Lattice/blob/main/docs/adr/0058-project-discovery-and-initial-authoring.md)が正です。
+
+AIへ「Latticeで工程作って」と頼むと、製品hookが機能逆算の入口を示します。AIは最終成果と
+受入条件から必要な機能を逆向きにたどり、各ToDoが必要とする機能と作る機能を定義します。
+全体目的、後続の利用、未知の理由と次の問いも担当者へ渡します。同じ入口で既存storeへの
+新plan追加と、開発中にゴールが変わったplanの後継版作成まで行えます。
+
+```bash
+lattice plan backchain --schema --json
+lattice plan backchain --input .lattice/backchain.json --dry-run --json
+lattice plan backchain --input .lattice/backchain.json --json
+```
+
+`backchain.json`はrepo内の`lattice.plan_create_input.v4`を`authoring_ref`で参照します。
+機能の意味を判断するのは操作AIで、Latticeは宣言した機能・工程・依存の接続を検査します。
+旧planは従来どおり読めます。
+
 ## 所有境界
 
 本repoはplan／ToDo／run store、Lattice sensor、schema、migration、release、diagnosticsを
@@ -148,10 +218,13 @@ npm packageが単独導入と更新の正規入口です。更新後はtyped dis
 
 ```bash
 npm install -g @quolu/lattice@latest
+lattice setup --json
 lattice --version
 lattice status --json
 lattice bridge status --json
 ```
+
+AI登録の診断は`lattice setup status --json`です。`--host <AI>`で対象を限定でき、設定を変更せず現在の登録とMCP接続を確認します。既存の製品hook単独操作も維持します。
 
 ## Release
 
@@ -216,49 +289,8 @@ codex-sidecar diagnostics --project . --preset auditor --json
 未初期化projectで`sensor sync`した場合は`LATTICE_SENSOR_NOT_INITIALIZED`と正規`next_action`を返します。
 その他のsensor失敗もexit code、signal、bounded stderrをtyped detailへ残し、原因を隠しません。
 
-Node.js 22.13以上、ただし25.xを除きます（`engines: >=22.13 <25 || >=26`。Node 25.xはV8 turboshaft
-WASM JITの不具合で同梱sensorが壊れるため、bannerを出して起動を止めます）。境界観測は配布物に同梱したLattice sensorだけを使い、PATH上の
+Node 25.xはV8 turboshaft WASM JITの不具合で同梱sensorが壊れるため、bannerを出して起動を止めます（対応範囲は[導入](#導入)を参照）。境界観測は配布物に同梱したLattice sensorだけを使い、PATH上の
 廃止済みruntimeや旧cache/dataへfallbackしません。Latticeはproject単位で生成stateの所有境界を守ります。
-
-どのrepoでも、Latticeの導入状態はdirectoryの有無を推測せず、最初に次のtyped discoveryで判定します。
-
-```bash
-lattice status --json
-```
-
-`state`は`uninitialized | ready | active_run | invalid`のいずれかです。`uninitialized`は
-正常な未初期化状態で、`next_action`が正規の初期authoring入口を返します。新規planはPhase監査と
-ToDo schedulingを分離し、全ToDoに設計メモを持つ`lattice.plan_create_input.v5`の
-repo内JSONを用意し、次で作成します。既存のv1〜v4は互換契約として維持され、`--schema-version`で取得できます。
-
-AIへ「Latticeで工程作って」と頼むと、製品hookが機能逆算の入口を示します。AIは最終成果と
-受入条件から必要な機能を逆向きにたどり、各ToDoが必要とする機能と作る機能を定義します。
-全体目的、後続の利用、未知の理由と次の問いも担当者へ渡します。同じ入口で既存storeへの
-新plan追加と、開発中にゴールが変わったplanの後継版作成まで行えます。
-
-```bash
-lattice plan backchain --schema --json
-lattice plan backchain --input .lattice/backchain.json --dry-run --json
-lattice plan backchain --input .lattice/backchain.json --json
-```
-
-`backchain.json`はrepo内の`lattice.plan_create_input.v4`を`authoring_ref`で参照します。
-機能の意味を判断するのは操作AIで、Latticeは宣言した機能・工程・依存の接続を検査します。
-旧planは従来どおり読めます。
-
-```bash
-lattice plan create --schema-version 5 --json   # v5のJSON Schemaを取る（作成はしない）
-lattice plan create --template --json           # 作者が書くkeyだけの最小のv5入力（そのまま作成できる）
-```
-
-```bash
-lattice plan create --template --json > plan.json   # 書き換えてから作成する。project_id・plan_versionは機械が決める
-lattice plan create --input plan.json
-```
-
-`invalid`をMarkdown fallbackへ丸めず、`next_action`に従ってstoreを診断してください。
-discoveryと初期transactionの不変条件は
-[ADR 0058](https://github.com/kitepon/Lattice/blob/main/docs/adr/0058-project-discovery-and-initial-authoring.md)が正です。
 
 ## 実行runを端から端まで動かす
 
