@@ -99,7 +99,7 @@ export async function projectAuditNotices({ repoRoot, store }) {
   const findings = await auditFindings({ repoRoot, store });
   if (findings.length === 0) return [];
   const meta = await readTodoChartMeta({ repoRoot }).catch(() => null);
-  const owner = typeof meta?.created_by === 'string' && meta.created_by !== '' ? meta.created_by : null;
+  const recorded = typeof meta?.created_by === 'string' && meta.created_by !== '' ? meta.created_by : null;
   const members = new Map(store.members.map((member) => [member.plan.plan_key, member]));
   const seen = new Set();
   const notices = [];
@@ -107,6 +107,9 @@ export async function projectAuditNotices({ repoRoot, store }) {
     const member = members.get(finding.plan_key);
     const task = member.plan.tasks.find(({ task_id: id }) => id === finding.task_id);
     if (typeof task.lane !== 'string' || task.lane === '') continue;
+    // Never a finding addressed to nobody: with no chart creator recorded, the agent that made the plan is who to report to.
+    const planner = member.journal.events[0]?.actor?.agent;
+    const owner = recorded ?? (typeof planner === 'string' && planner !== '' ? planner : null);
     const related = [...finding.related].sort(byText);
     const noticeId = digestTodoArtifact([AUDIT_KIND, finding.plan_key, finding.task_id, finding.finding, related]);
     if (seen.has(noticeId)) continue;
@@ -119,7 +122,7 @@ export async function projectAuditNotices({ repoRoot, store }) {
       coordination_mode: member.coordination?.mode ?? null, triggers: [],
       finding: finding.finding, why, proposed_change: proposed, related_task_ids: related, chart_owner: owner,
       waiting: [], waiting_digest: todoNoticeWaitingDigest([]),
-      summary: `${finding.plan_key}/${finding.task_id} 「${task.title}」: ${why}. Proposed: ${proposed}. Report this to the chart owner ${owner ?? '(see lattice charts list --json, charts[].created_by)'}.`,
+      summary: `${finding.plan_key}/${finding.task_id} 「${task.title}」: ${why}. Proposed: ${proposed}. Report this to ${recorded !== null ? `the chart owner ${recorded}` : owner !== null ? `${owner} (no chart owner is recorded; this agent made plan ${finding.plan_key})` : 'whoever made this chart (no creator is recorded: lattice chart set --created-by <id> records one)'}.`,
       next_action: NEXT[finding.finding](finding.plan_key, finding.task_id),
     });
   }

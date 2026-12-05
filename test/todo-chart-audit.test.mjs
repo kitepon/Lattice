@@ -8,13 +8,13 @@ import test from 'node:test';
 // i2: open-tree audit findings are notices for the flagged task's lane (docs/architecture/dfd-finding-handoff.md).
 const BIN = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 
-async function chart(context) {
+async function chart(context, extraEnv = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'lattice-audit-'));
   context.after(() => rm(root, { recursive: true, force: true }));
   execFileSync('git', ['init', '--quiet'], { cwd: root });
   const run = (args) => {
     const out = spawnSync(process.execPath, [BIN, ...args], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26,
-      env: { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0', LATTICE_SEAT_ID: 'bot-chart-owner' } });
+      env: { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0', LATTICE_SEAT_ID: 'bot-chart-owner', ...extraEnv } });
     return { status: out.status, out: out.stdout.trim() ? JSON.parse(out.stdout) : null, err: out.stderr };
   };
   const write = (name, value) => writeFile(path.join(root, name), JSON.stringify(value));
@@ -84,4 +84,17 @@ test('closed trees are never audited, and startable notices gain kind startable'
   const last = run(['todo', 'done', '--plan', 'done', '--task', 'y', '--message', 'ok']);
   assert.deepEqual(last.out.notices, []); // the tree is closed: its end is no finding
   assert.equal(run(['todo', 'notice', 'list']).out.notices.length, 0);
+});
+
+test('F5: a chart with no recorded creator still names who to report to (the agent that made the plan), never nobody', async (context) => {
+  const { run, write } = await chart(context, { LATTICE_SEAT_ID: '', LATTICE_TODO_ACTOR_AGENT: 'bot-maker', LATTICE_TODO_ACTOR_HOST: 'h', LATTICE_TODO_ACTOR_SESSION: 's' });
+  await write('plan.json', { schema: 'lattice.plan_create_input.v5', plan_key: 'first', phases: [{ phase_id: 'p', title: 'p' }],
+    tasks: [task('a', 'bot-a')], hard_dependencies: [] });
+  const created = run(['plan', 'create', '--input', 'plan.json']);
+  assert.equal(created.status, 0, created.err);
+  const [note] = audit(created.out.notices);
+  assert.equal(note.finding, 'goal_not_declared');
+  assert.equal(note.chart_owner, 'bot-maker');
+  assert.match(note.summary, /Report this to bot-maker \(no chart owner is recorded; this agent made plan first\)\.$/u);
+  assert.equal(note.lane, 'bot-a');
 });
