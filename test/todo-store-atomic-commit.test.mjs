@@ -302,6 +302,8 @@ test('primary errorとcleanup失敗が併発しても両方をtyped detailへ保
           .find((name) => name.startsWith('lattice-todo-rollback-'));
         assert.notEqual(entry, undefined);
         transactionDir = path.join(commonDir, entry);
+        // The transaction dir is empty unless host-local store files were saved: pin an entry so removing it fails.
+        await writeFile(path.join(transactionDir, 'pin'), 'x');
         await chmod(transactionDir, 0o500);
         throw new TypeError('fixture primary failure');
       },
@@ -361,4 +363,62 @@ test('todo helpはatomic suffixとdirty store拒否を公開する', () => {
   assert.equal(shown.status, 0, shown.stderr);
   assert.match(shown.stdout, /末尾へ--commit-store/u);
   assert.match(shown.stdout, /store自身がdirtyなら拒否/u);
+});
+
+async function snapshot(root) {
+  const base = path.join(root, '.lattice/todo');
+  const entries = [];
+  const walk = async (directory) => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name);
+      const relative = path.relative(base, absolute);
+      if (entry.isDirectory()) { entries.push(['dir', relative]); await walk(absolute); } else entries.push(['file', relative, (await readFile(absolute)).toString('base64')]);
+    }
+  };
+  await walk(base);
+  return entries.sort((left, right) => (left[1] < right[1] ? -1 : 1));
+}
+
+// F4 (perf phase 2): the rollback no longer copies the whole store; it must still return every byte, host-local file and empty directory.
+test('rollback returns tracked, host-local and empty-directory state exactly after the action changed all of them', async (t) => {
+  const root = await workspace(t);
+  const store = path.join(root, '.lattice/todo');
+  await mkdir(path.join(store, 'notices'), { recursive: true });
+  await writeFile(path.join(store, 'notices', 'local.json'), '{"host":"local"}\n');
+  await mkdir(path.join(store, '.cross-plan-recovery'), { recursive: true });
+  await writeFile(path.join(store, '.cross-plan-recovery', 'r.json'), 'recovery\n');
+  await mkdir(path.join(store, 'plans', 'empty-directory'), { recursive: true });
+  const before = await snapshot(root);
+  const statusBefore = storeStatus(root);
+  const tracked = git(root, ['ls-files', '-z', '--', '.lattice/todo']).stdout.split('\0').filter(Boolean);
+  assert.ok(tracked.length >= 2);
+  const failure = await commitTodoStoreMutation({
+    repoRoot: root, argv: ['start', '--plan', 'main', '--task', 'T1'], env: cliEnv(),
+    action: async () => {
+      await writeFile(path.join(root, tracked[0]), 'changed\n');
+      await rm(path.join(root, tracked[1]));
+      await writeFile(path.join(store, 'new-untracked.json'), 'new\n');
+      await writeFile(path.join(store, 'notices', 'local.json'), 'changed local\n');
+      await rm(path.join(store, '.cross-plan-recovery'), { recursive: true });
+      await rm(path.join(store, 'plans', 'empty-directory'), { recursive: true });
+      throw new TypeError('fixture failure after store changes');
+    },
+  }).catch((error) => error);
+  assert.equal(failure.message, 'fixture failure after store changes');
+  assert.deepEqual(await snapshot(root), before);
+  assert.equal(storeStatus(root), statusBefore);
+  assert.deepEqual((await readdir(path.join(root, '.git'))).filter((name) => name.startsWith('lattice-todo-')), []);
+});
+
+test('the commit holds only the store change: a path staged outside the store is not carried and stays staged', async (t) => {
+  const root = await workspace(t);
+  await writeFile(path.join(root, 'staged.txt'), 'stage-changed\n');
+  git(root, ['add', 'staged.txt']);
+  const result = await commitTodoStoreMutation({
+    repoRoot: root, argv: ['start', '--plan', 'main', '--task', 'T1'], env: cliEnv(),
+    action: async () => runCli(root, ['todo', 'start', '--plan', 'main', '--task', 'T1']),
+  });
+  assert.ok(result.commit.paths.every((ref) => ref.startsWith('.lattice/todo')));
+  assert.equal(git(root, ['show', '--name-only', '--format=', 'HEAD']).stdout.includes('staged.txt'), false);
+  assert.match(git(root, ['diff', '--cached', '--name-only']).stdout, /staged\.txt/u);
 });

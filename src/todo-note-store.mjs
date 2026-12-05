@@ -323,6 +323,104 @@ export async function appendTodoNote(options = {}) {
   });
 }
 
+/**
+ * F5 (perf phase 2): several notes of one plan in one lock, one chain read per scope and one write per chain. The events
+ * and the bytes on disk are the ones that `appendTodoNote` called once per note would leave (same order, sequence,
+ * digest chain and segment rollover); `supersedes` is always null. Every event is built and validated before the first
+ * write, so an invalid note changes nothing. A failure while writing sets `error.durable_indices` (indices into
+ * `notes` that are on disk). The crash states match the single append's: a segment is sealed only after the bytes it
+ * seals are the active file, and the new active file is written right after the seal.
+ * `notes`: `[{taskId|null, actor, recordedAt, body}]`. Returns the events in input order.
+ */
+export async function appendTodoNotes(options = {}) {
+  if (!exactRecord(options, ['repoRoot', 'projectId', 'planKey', 'planVersion', 'notes'])
+    || ![options.projectId, options.planKey, options.planVersion].every(isTodoIdentifier)
+    || !Array.isArray(options.notes)
+    || !options.notes.every((note) => exactRecord(note, ['taskId', 'actor', 'recordedAt', 'body'])
+      && (note.taskId === null || isTodoIdentifier(note.taskId)))) {
+    throw new TypeError('todo note batch options invalid');
+  }
+  if (options.notes.length === 0) return [];
+  const repoRoot = path.resolve(options.repoRoot);
+  return withNoteLock(repoRoot, async (assertHeld) => {
+    const chains = new Map();
+    const events = [];
+    for (const note of options.notes) {
+      const planScoped = note.taskId === null;
+      const scope = planScoped ? 'plan' : 'task';
+      if (!chains.has(scope)) {
+        const chain = await readTodoNoteEvents({ repoRoot, planKey: options.planKey, scope });
+        chains.set(scope, { chain, last: chain.events.at(-1) ?? null, entries: [] });
+      }
+      const state = chains.get(scope);
+      const event = {
+        schema: planScoped ? TODO_NOTE_EVENT_V2_SCHEMA : TODO_NOTE_EVENT_SCHEMA,
+        ...(planScoped ? { scope: 'plan' } : {}),
+        project_id: options.projectId,
+        plan_key: options.planKey,
+        task_id: note.taskId,
+        plan_version: options.planVersion,
+        sequence: (state.last?.sequence ?? 0) + 1,
+        previous_digest: state.last?.event_digest ?? null,
+        actor: note.actor,
+        recorded_at: note.recordedAt,
+        body: note.body,
+        supersedes: null,
+        event_digest: '',
+      };
+      event.event_digest = todoSelfDigest(event, 'event_digest');
+      if (!validateTodoNoteEvent(event)) throw new TypeError('todo note event input invalid');
+      state.last = event;
+      state.entries.push({ index: events.length, bytes: canonicalLine(event) });
+      events.push(event);
+    }
+    const durable = new Set();
+    try {
+      for (const [scope, state] of chains) {
+        const paths = chainRefs(repoRoot, options.planKey, scope);
+        await ensureNoteDirectory(path.dirname(paths.active));
+        let active = state.chain.active_bytes;
+        let previousSegment = state.chain.previous_segment_digest;
+        let unwritten = []; // appended to `active` in memory only
+        for (const { index, bytes } of state.entries) {
+          // A holder that lost its lock while suspended must not overwrite the new owner's chain.
+          await assertHeld();
+          if (active.length > 0 && active.length + bytes.length > TODO_LIMITS.journalSegmentBytes) {
+            if (unwritten.length > 0) {
+              await atomicWrite(paths.active, active);
+              for (const done of unwritten) durable.add(done);
+              unwritten = [];
+            }
+            const activeEvents = parseCanonicalSegment(active, paths.active);
+            const segmentDigest = sha256(active);
+            const name = `${String(activeEvents[0].sequence).padStart(12, '0')}`
+              + `-${String(activeEvents.at(-1).sequence).padStart(12, '0')}`
+              + `-${previousSegment}-${segmentDigest}.jsonl`;
+            await ensureNoteDirectory(paths.sealed);
+            await atomicWrite(path.join(paths.sealed, name), active);
+            await atomicWrite(paths.active, bytes);
+            previousSegment = segmentDigest;
+            active = bytes;
+            durable.add(index);
+          } else {
+            active = Buffer.concat([active, bytes]);
+            unwritten.push(index);
+          }
+        }
+        if (unwritten.length > 0) {
+          await assertHeld();
+          await atomicWrite(paths.active, active);
+          for (const done of unwritten) durable.add(done);
+        }
+      }
+    } catch (error) {
+      error.durable_indices = [...durable].sort((left, right) => left - right);
+      throw error;
+    }
+    return events;
+  });
+}
+
 /** v1(task note)とv2(plan note)を、明示`scope`を持つ1つの形へ正規化する。 */
 function noteProjectionEntry(event, supersededBy) {
   return {
@@ -422,14 +520,14 @@ function lineageFromMigrations(migrations, head) {
  * 既存task_migrationを合成し、現行taskへ渡すbounded contextとremoved taskのarchived束を作る。
  * note listはこの全履歴を使えるが、通常詳細/startはcontextを自動同梱する。
  */
-export function projectTodoNoteContext(options = {}) {
-  if (!exactRecord(options, [
-    'projectId', 'planKey', 'currentPlanVersion', 'currentTaskId',
-    'currentTaskIds', 'events', 'planEvents', 'migrations',
-  ]) || ![options.projectId, options.planKey, options.currentPlanVersion, options.currentTaskId]
-    .every(isTodoIdentifier) || !Array.isArray(options.currentTaskIds)
-    || !options.currentTaskIds.every(isTodoIdentifier)
-    || !options.currentTaskIds.includes(options.currentTaskId)
+/**
+ * F11 (perf phase 2): what every task's projection of one plan shares, validated and derived once: the supersede map,
+ * the sequences, each task note's destination in the head plan (one lineage walk per note, not one per task and note),
+ * the archived list and the plan notes. `finishNoteContext` then only picks one task's slice.
+ */
+function prepareNoteProjection(options) {
+  if (![options.projectId, options.planKey, options.currentPlanVersion].every(isTodoIdentifier)
+    || !Array.isArray(options.currentTaskIds) || !options.currentTaskIds.every(isTodoIdentifier)
     || !Array.isArray(options.events) || !options.events.every(validateTodoNoteEvent)
     || !Array.isArray(options.planEvents) || !options.planEvents.every(validateTodoNoteEvent)) {
     throw new TypeError('todo note projection options invalid');
@@ -445,52 +543,62 @@ export function projectTodoNoteContext(options = {}) {
     }
     if (event.supersedes !== null) supersededBy.set(event.supersedes, event.event_digest);
   }
-
-  const taskCurrent = [];
-  const archived = [];
   const sequenceOf = (events) => new Map(events.map((event) => [event.event_digest, event.sequence]));
-  const taskSequence = sequenceOf(options.events);
-  const planSequence = sequenceOf(options.planEvents);
+  const byTarget = new Map();
+  const archived = [];
   for (const event of options.events) {
     const entry = noteProjectionEntry(event, supersededBy.get(event.event_digest));
     const target = lineage.resolve(event.plan_version, event.task_id);
     if (target === null || !currentTaskIds.has(target)) archived.push(entry);
-    else if (target === options.currentTaskId) taskCurrent.push(entry);
+    else if (byTarget.has(target)) byTarget.get(target).push(entry);
+    else byTarget.set(target, [entry]);
   }
+  const planSequence = sequenceOf(options.planEvents);
   // plan noteは特定のtaskに属さないので、task migrationで宛先を失うことがない。全taskの
   // contextへ載せる——工程レベルの義務は「次に着手する誰か」へ届くべきもので、誰が着手するかは
   // 書いた時点で分からない。
   const planCurrent = options.planEvents
     .map((event) => noteProjectionEntry(event, supersededBy.get(event.event_digest)));
+  planCurrent.sort((left, right) => planSequence.get(right.event_digest) - planSequence.get(left.event_digest));
+  archived.reverse();
+  // The task ids a plan note is offered to (null: every task), parsed once per note.
+  const offeredTo = new Map(planCurrent.map((entry) => {
+    const ids = revisionRecordTaskIds(entry.body);
+    return [entry, ids === null || ids === undefined ? null : new Set(ids)];
+  }));
+  return { options, taskSequence: sequenceOf(options.events), byTarget, archived, planCurrent, offeredTo, bytes: new Map() };
+}
+
+function finishNoteContext(shared, taskId) {
+  const { options, taskSequence, planCurrent, offeredTo, bytes } = shared;
+  const taskCurrent = [...(shared.byTarget.get(taskId) ?? [])];
   taskCurrent.sort((left, right) => taskSequence.get(right.event_digest)
     - taskSequence.get(left.event_digest));
-  planCurrent.sort((left, right) => planSequence.get(right.event_digest)
-    - planSequence.get(left.event_digest));
   // 2本のsequenceは独立なので、混ぜた全順序は時刻にもsequenceにも作れない（時刻は
   // future_clock_skewがある以上信用できない）。決定的な規則で並べる: plan単位の申し送りは
   // task固有のものより文脈が広いので先に読ませる。
   const current = [...planCurrent, ...taskCurrent];
-  archived.reverse();
   // n3: Lattice's own revision records about other tasks would fill the cap and push out every
   // human handoff (546 on bellteam-dev-added); they stay in history and note list.
   const offered = current.filter((entry) => entry.scope !== 'plan'
-    || (revisionRecordTaskIds(entry.body)?.includes(options.currentTaskId) ?? true));
+    || (offeredTo.get(entry)?.has(taskId) ?? true));
 
   const notes = [];
   let usedBytes = 0;
   for (const entry of offered) {
     // 件数もvalidatorと同じ上限で切る。byteに収まる短いnoteが溜まると、自分の出力が自分の検証で落ちる。
     if (notes.length >= TODO_LIMITS.noteContextEntries) break;
-    const bytes = Buffer.byteLength(entry.body, 'utf8');
-    if (usedBytes + bytes > TODO_LIMITS.noteContextBytes) continue;
+    let size = bytes.get(entry);
+    if (size === undefined) { size = Buffer.byteLength(entry.body, 'utf8'); bytes.set(entry, size); }
+    if (usedBytes + size > TODO_LIMITS.noteContextBytes) continue;
     notes.push(entry);
-    usedBytes += bytes;
+    usedBytes += size;
   }
   const context = {
     schema: TODO_NOTE_CONTEXT_SCHEMA,
     project_id: options.projectId,
     plan_key: options.planKey,
-    task_id: options.currentTaskId,
+    task_id: taskId,
     notes,
     // headはchainごとに言う。合成すると「どちらのheadか」と連結順を定義する必要が生まれ、
     // 順序が決まっていなければ同じ状態から違うdigestが出る。
@@ -506,7 +614,24 @@ export function projectTodoNoteContext(options = {}) {
   if (!validateTodoNoteContext(context)) {
     fail('NOTE_PROJECTION_INVALID', 'note_context_invalid');
   }
-  return { context, archived, history: current };
+  return { context, archived: shared.archived, history: current };
+}
+
+export function projectTodoNoteContext(options = {}) {
+  if (!exactRecord(options, [
+    'projectId', 'planKey', 'currentPlanVersion', 'currentTaskId',
+    'currentTaskIds', 'events', 'planEvents', 'migrations',
+  ]) || !isTodoIdentifier(options.currentTaskId) || !Array.isArray(options.currentTaskIds)
+    || !options.currentTaskIds.includes(options.currentTaskId)) {
+    throw new TypeError('todo note projection options invalid');
+  }
+  return finishNoteContext(prepareNoteProjection(options), options.currentTaskId);
+}
+
+/** F11: every task of a plan from one preparation (`readTodoNoteContextsForPlan`): the cost is notes + tasks, not their product. */
+function projectTodoNoteContextsForTasks(options, taskIds) {
+  const shared = prepareNoteProjection(options);
+  return taskIds.map((taskId) => finishNoteContext(shared, taskId));
 }
 
 async function readCanonicalJson(ref, { missing = false } = {}) {
@@ -761,16 +886,15 @@ export async function readTodoNoteContextsForPlan(options = {}) {
   const migrations = await readNoteLineage(repoRoot, options.planKey, member.plan.plan_version,
     new Set(chain.events.map(({ plan_version: version }) => version)));
   const currentTaskIds = member.plan.tasks.map(({ task_id: taskId }) => taskId);
-  const projected = member.plan.tasks.map((task) => projectTodoNoteContext({
+  const projected = projectTodoNoteContextsForTasks({
     projectId: member.plan.project_id,
     planKey: options.planKey,
     currentPlanVersion: member.plan.plan_version,
-    currentTaskId: task.task_id,
     currentTaskIds,
     events: chain.events,
     planEvents: planChain.events,
     migrations,
-  }));
+  }, currentTaskIds);
   return {
     contexts: projected.map(({ context }) => context),
     archived: projected[0]?.archived ?? [],

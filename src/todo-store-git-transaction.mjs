@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import {
-  cp, mkdir, mkdtemp, open, readFile, rename, rm, writeFile,
+  copyFile, cp, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -36,13 +36,13 @@ function fail(code, message, detail = {}) {
   throw new TodoStoreGitTransactionError(code, message, detail);
 }
 
-async function git(repoRoot, args, { env = process.env, allowExitCodes = [0] } = {}) {
+async function git(repoRoot, args, { env = process.env, allowExitCodes = [0], maxBuffer = 16 * 1024 * 1024 } = {}) {
   try {
     const result = await execFileAsync('git', args, {
       cwd: repoRoot,
       env,
       encoding: 'buffer',
-      maxBuffer: 16 * 1024 * 1024,
+      maxBuffer,
     });
     return { stdout: result.stdout, stderr: result.stderr, exitCode: 0 };
   } catch (error) {
@@ -181,11 +181,52 @@ async function prepareSharedIndex({ repoRoot, commitSha, env }) {
   }
 }
 
-async function restoreStore({ repoRoot, backupStore, env }) {
+/**
+ * F4 (perf phase 2): the entry check proves the store equals HEAD, so a rollback does not need a copy of the whole store.
+ * Only what git does not hold is saved: every directory (git keeps none) and every file the index does not track
+ * (notices, locks, recovery, ignored projections). Tracked files come back from HEAD (`.lattice/.gitattributes` has
+ * `* -text`, so the bytes are the blobs' bytes).
+ */
+async function saveStoreLocal({ repoRoot, backupStore, privateIndex, env }) {
+  const tracked = new Set(fields((await git(repoRoot, ['ls-files', '-z', '--', STORE_REF],
+    { env, maxBuffer: 1024 * 1024 * 1024 })).stdout));
+  const dirs = [STORE_REF];
+  const files = [];
+  const walk = async (relative) => {
+    for (const entry of await readdir(path.join(repoRoot, relative), { withFileTypes: true })) {
+      const child = `${relative}/${entry.name}`;
+      if (entry.isDirectory()) { dirs.push(child); await walk(child); } else if (!tracked.has(child)) files.push(child);
+    }
+  };
+  await walk(STORE_REF);
+  for (const file of files) {
+    const target = path.join(backupStore, file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await cp(path.join(repoRoot, file), target, { force: false, errorOnExist: true, verbatimSymlinks: true });
+  }
+  return { backupStore, privateIndex, dirs, files };
+}
+
+async function restoreStore({ repoRoot, saved, headBefore, env }) {
   const storeRoot = path.join(repoRoot, STORE_REF);
   await rm(storeRoot, { recursive: true, force: true });
-  await mkdir(path.dirname(storeRoot), { recursive: true });
-  await cp(backupStore, storeRoot, { recursive: true, force: false, errorOnExist: true });
+  for (const dir of saved.dirs) await mkdir(path.join(repoRoot, dir), { recursive: true });
+  // A private index feeds checkout-index: the shared index (and its lock, which a foreign process may hold) is not touched.
+  const privateEnv = { ...env, GIT_INDEX_FILE: saved.privateIndex };
+  try {
+    await git(repoRoot, ['read-tree', headBefore], { env: privateEnv });
+    const paths = fields((await git(repoRoot, ['ls-tree', '-r', '-z', '--name-only', headBefore, '--', STORE_REF],
+      { env, maxBuffer: 1024 * 1024 * 1024 })).stdout);
+    for (let start = 0; start < paths.length; start += 500) {
+      await git(repoRoot, ['checkout-index', '--force', '--', ...paths.slice(start, start + 500)], { env: privateEnv });
+    }
+  } finally {
+    await rm(saved.privateIndex, { force: true });
+  }
+  for (const file of saved.files) {
+    await cp(path.join(saved.backupStore, file), path.join(repoRoot, file),
+      { force: false, errorOnExist: true, verbatimSymlinks: true });
+  }
   const dirty = await storeStatus(repoRoot, env);
   if (dirty.length > 0) {
     fail('STORE_COMMIT_ROLLBACK_FAILED', 'todo_store_rollback_not_clean', { paths: dirty });
@@ -226,7 +267,17 @@ async function buildDetachedCommit({ repoRoot, commonDir, headBefore, message, e
       GIT_WORK_TREE: repoRoot,
       GIT_INDEX_FILE: indexPath,
     };
-    await git(repoRoot, ['read-tree', headBefore], { env: isolatedEnv });
+    // F4: start from the shared index so unchanged store files keep their stat data and `add -A` hashes only what changed
+    // (`read-tree -m <tree>` keeps the index's stat for entries whose content matches, and drops every other entry,
+    // so nothing staged outside HEAD is carried into the commit).
+    try {
+      await copyFile(await actualIndexPath(repoRoot, env), indexPath);
+      await git(repoRoot, ['read-tree', '-m', headBefore], { env: isolatedEnv });
+    } catch {
+      // shortcut: an index git cannot read from this admin dir (split index) falls back to the full re-hash, upgrade if that index layout is common.
+      await rm(indexPath, { force: true });
+      await git(repoRoot, ['read-tree', headBefore], { env: isolatedEnv });
+    }
     await git(repoRoot, ['add', '-A', '--', ...STORE_PATHS], { env: isolatedEnv });
     const changed = fields((await git(repoRoot,
       ['diff', '--cached', '--name-only', '-z', '--', ...STORE_PATHS], { env: isolatedEnv })).stdout);
@@ -323,6 +374,8 @@ export async function commitTodoStoreMutation({
   let refUpdated = false;
   let commitSha = null;
   let backupReady = false;
+  let headBefore = null;
+  let saved = null;
   let preparedIndex = null;
   let primaryFailure = null;
   try {
@@ -333,10 +386,10 @@ export async function commitTodoStoreMutation({
       if (dirty.length > 0) {
         fail('STORE_COMMIT_DIRTY', 'todo_store_dirty_at_atomic_entry', { paths: dirty });
       }
-      const storeRoot = path.join(repoRoot, STORE_REF);
-      await cp(storeRoot, backupStore, { recursive: true, force: false, errorOnExist: true });
+      headBefore = await head(repoRoot, gitEnv);
+      saved = await saveStoreLocal({ repoRoot, backupStore, env: gitEnv,
+        privateIndex: path.join(commonDir, `lattice-todo-restore-${nonce.replaceAll('-', '').slice(0, 16)}.index`) });
       backupReady = true;
-      const headBefore = await head(repoRoot, gitEnv);
       const target = await headTarget(repoRoot, gitEnv);
       const operationResult = await action(repoRoot);
       const built = await buildDetachedCommit({
@@ -374,7 +427,7 @@ export async function commitTodoStoreMutation({
     } catch (error) {
       if (!refUpdated) {
         try {
-          if (backupReady) await restoreStore({ repoRoot, backupStore, env: gitEnv });
+          if (backupReady) await restoreStore({ repoRoot, saved, headBefore, env: gitEnv });
         } catch (rollbackError) {
           if (rollbackError instanceof TodoStoreGitTransactionError) throw rollbackError;
           fail('STORE_COMMIT_ROLLBACK_FAILED', 'todo_store_rollback_failed', {
