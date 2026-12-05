@@ -1077,15 +1077,7 @@ async function activateManagedSupervisorController({ repoRoot, runDir, runId, ad
       if (disposed) return;
       disposed = true;
       controllerTransport.close();
-      if (child?.pid) {
-        try { process.kill(-child.pid, 'SIGTERM'); } catch { /* already exited */ }
-        const deadline = Date.now() + 2_000;
-        while (Date.now() < deadline) {
-          try { process.kill(child.pid, 0); } catch { break; }
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-        try { process.kill(child.pid, 0); process.kill(-child.pid, 'SIGKILL'); } catch { /* reaped */ }
-      }
+      await terminateControllerGroup(child?.pid);
       await rm(controllerSocketPath, { force: true }).catch(() => {});
     };
     const registerWithManagedSupervisor = async (managedSupervisor) => {
@@ -1128,10 +1120,24 @@ async function activateManagedSupervisorController({ repoRoot, runDir, runId, ad
       disposeController,
     };
   } catch (error) {
-    if (child?.pid) { try { process.kill(child.pid, 'SIGTERM'); } catch { /* already exited */ } }
+    // 失敗の応答はCLIの5秒待ちの内側で返す（握手が既に使い切っている）。群の停止は応答の後に回す。
+    const failedChildPid = child?.pid;
+    setTimeout(() => { void terminateControllerGroup(failedChildPid); }, 300);
     await rm(controllerSocketPath, { force: true }).catch(() => {});
     throw error;
   }
+}
+
+/** 自分がdetachedで起こしたcontrollerの群へSIGTERM→上限付きの待ち→SIGKILL。握手失敗の後始末にも使う。 */
+async function terminateControllerGroup(pid, graceMs = 2_000) {
+  if (!pid) return;
+  try { process.kill(-pid, 'SIGTERM'); } catch { /* already exited */ }
+  const deadline = Date.now() + graceMs;
+  while (Date.now() < deadline) {
+    try { process.kill(pid, 0); } catch { return; }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  try { process.kill(pid, 0); process.kill(-pid, 'SIGKILL'); } catch { /* reaped */ }
 }
 
 /** CLI→durable supervisorのUnix socket client。nonceはrequest内だけ、stdoutへ返さない。 */
