@@ -70,7 +70,7 @@ function chipTitle(html) {
 
 test('gate_readyのPhaseがあればヘッダに監査前が出る', () => {
   const html = render(readFixture([{ planKey: 'main', phases: [phase('terminal-audit', 'gate_ready')] }]));
-  assert.equal(chipText(html), '監査前 1件: main/terminal-audit (gate_ready)');
+  assert.equal(chipText(html), '監査前 1件: main/terminal-audit（監査待ち）');
 });
 
 test('判断の着いたPhaseしか無ければ札は出ない', () => {
@@ -88,9 +88,9 @@ test('監査前が複数あれば本文は件数と先頭1件まで、全件はt
     { planKey: 'zeta', phases: [phase('terminal-audit', 'reviewing')] },
     { planKey: 'alpha', phases: [phase('p2', 'rejected'), phase('p1', 'gate_ready')] },
   ]));
-  assert.equal(chipText(html), '監査前 3件: alpha/p1 (gate_ready)');
+  assert.equal(chipText(html), '監査前 3件: alpha/p1（監査待ち）');
   assert.equal(chipTitle(html),
-    '監査前 3件: alpha/p1 (gate_ready) · alpha/p2 (rejected) · zeta/terminal-audit (reviewing)');
+    '監査前 3件: alpha/p1（監査待ち） · alpha/p2（差し戻し） · zeta/terminal-audit（監査中）');
 });
 
 test('監査前が多くても札の本文長はplan名1件分で頭打ちになる', () => {
@@ -99,7 +99,7 @@ test('監査前が多くても札の本文長はplan名1件分で頭打ちにな
     phases: [phase('terminal-audit', 'gate_ready')],
   }));
   const text = chipText(render(readFixture(many)));
-  assert.equal(text, '監査前 20件: plan-00/terminal-audit (gate_ready)');
+  assert.equal(text, '監査前 20件: plan-00/terminal-audit（監査待ち）');
   // 1件だけの時との差は件数の桁だけ。plan数に比例して伸びない。
   const one = chipText(render(readFixture(many.slice(0, 1))));
   assert.ok(text.length - one.length <= 1, `${text.length} vs ${one.length}`);
@@ -153,7 +153,7 @@ async function auditedWorkspace(context) {
 test('実storeで全taskがdoneになると、ganttヘッダが監査前を名指しする', async (context) => {
   const root = await auditedWorkspace(context);
   const { rendered } = await renderTodoGanttForProject({ repoRoot: root, scope: 'live' });
-  assert.equal(chipText(rendered.html), '監査前 1件: audited/terminal-audit (gate_ready)');
+  assert.equal(chipText(rendered.html), '監査前 1件: audited/terminal-audit（監査待ち）');
 });
 
 test('実storeで監査の判断が着けば札は消える', async (context) => {

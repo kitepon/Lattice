@@ -23,6 +23,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { renderTodoGanttForProject } from '../src/todo-cli.mjs';
+import { PHASE_STATUS_LABEL } from '../src/todo-gantt-html-shared.mjs';
 import { projectTodoStatus } from '../src/todo-status.mjs';
 import {
    buildTodoPlan, createTodoStoreWriter, initializeTodoStore, readTodoStoreStable,
@@ -73,6 +74,8 @@ async function workspace(context) {
   return root;
 }
 
+const STATUS_BY_LABEL = new Map(Object.entries(PHASE_STATUS_LABEL).map(([code, label]) => [label, code]));
+
 /** 両面の答えを、比較できる同じ表記(`plan_key/phase_id (status)`)へ落とす。 */
 async function bothSurfaces(root) {
   const store = await readTodoStoreStable({ repoRoot: root });
@@ -87,7 +90,9 @@ async function bothSurfaces(root) {
   return {
     fromStatus: status.audit_pending.map((entry) => (
       `${entry.plan_key}/${entry.phase_id} (${entry.phase_status})`)),
-    fromGantt: title === null ? [] : title.replace(/^監査前 \d+件: /u, '').split(' · '),
+    // 図は状態を利用者の言葉で出す(F12)。比較のためstatusのcodeへ戻す。
+    fromGantt: title === null ? [] : title.replace(/^監査前 \d+件: /u, '').split(' · ')
+      .map((entry) => entry.replace(/（(.+)）$/u, (all, word) => ` (${STATUS_BY_LABEL.get(word)})`)),
     chipPresent: start !== -1,
     statusCount: status.audit_pending.length,
     title,

@@ -31,12 +31,13 @@ test('F2: EN landingのproject linkは?lang=enで言語を運び、JAは運ば�
   assert.ok(renderBridgeHubLanding({ projects: PROJECTS, lang: 'ja' }).includes('href="/projects/lattice/"'));
 });
 
-test('カードは主見出し=プロジェクト・従=ホスト名の入替後構造を持つ', () => {
+test('カードの見出しはプロジェクトで、端末名（配信元）は出さない（F12）', () => {
   for (const lang of BRIDGE_HUB_LANDING_LANGUAGES) {
     const html = renderBridgeHubLanding({ projects: PROJECTS, lang });
     assert.ok(html.includes('<strong>lattice</strong>'));
-    assert.ok(/class="host">[^<]*build-win</u.test(html));
-    assert.ok(!html.includes('<strong>build-win</strong>'));
+    for (const hidden of ['build-win', 'terminal-0a1b2c3d4e5f', 'class="host"', '配信元', 'served by']) {
+      assert.ok(!html.includes(hidden), `${lang}: ${hidden}`);
+    }
   }
 });
 

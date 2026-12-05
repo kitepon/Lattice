@@ -168,7 +168,7 @@ function renderNode(node, maps) {
   const taskNumber = maps.taskNumbers.get(key);
   const visibleReference = `工程 ${node.ref.task_id}`;
   const spokenReference = `工程${node.ref.task_id}`;
-  const readyLabel = node.visibility.next_ready ? '。ready frontierの同時dispatch候補' : '';
+  const readyLabel = node.visibility.next_ready ? '。今すぐ着手できる工程' : '';
   const independenceLabel = independence === null ? '' : `。並列可否は${independence.label}`;
   const identity = `正規ID ${node.ref.plan_key}/${node.ref.task_id}`;
   const ariaLabel = `${spokenReference}。${status.label}。${laneLabel}。${node.title}。${identity}${readyLabel}${independenceLabel}`;

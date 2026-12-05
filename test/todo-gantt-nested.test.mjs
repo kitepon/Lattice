@@ -154,7 +154,8 @@ test('parentless layout and SVG remain byte-identical to the pre-hierarchy rende
   assert.equal(digest(JSON.stringify(layout)), '1441709bdec782246de2bdc9ddaca92d7c459578f6d9567bb0f1b7df1e3c6dc3');
   const svg = renderTodoGanttSvg(layout);
   assert.match(svg, /工程 A<\/text>/u);
-  assert.equal(digest(svg), 'c45c653e20dfea5bd965e290317cfb6679736987634cd9fbe8dd9dbe215ecc55');
+  // F12 changed only the ready card's aria wording (ready frontierの同時dispatch候補 -> 今すぐ着手できる工程).
+  assert.equal(digest(svg), '2c538016f8857a9231e0bfe398e393d1698e55976cc69d19e16ffd275cf91ce3');
 });
 
 test('hierarchical SVG and HTML expose recursive panels without network dependencies', () => {
@@ -174,6 +175,6 @@ test('hierarchical SVG and HTML expose recursive panels without network dependen
   const html = renderTodoGanttHtml({ readModel: input.read, layout }).html;
   assert.match(html, /data-nested-toggle-for=/u);
   assert.match(html, /nested-task-panel/u);
-  assert.match(html, /<strong>同時dispatch推奨:<\/strong> 2工程/u);
+  assert.match(html, /<strong>同時着手の推奨:<\/strong> 2工程/u);
   assert.doesNotMatch(html, /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/u);
 });

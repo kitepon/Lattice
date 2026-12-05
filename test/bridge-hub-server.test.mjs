@@ -82,7 +82,8 @@ test('2台の疑似端末を登録すると/projects/が合成一覧をJSON/HTML
   const html = await htmlResponse.text();
   assert.match(html, /kikoeru/u);
   // ADR 0197: 公開名は端末idから導いたlabel。端末が自己申告した名前は一覧へ出さない。
-  assert.ok(html.includes(terminalPublicLabel('yuzu-win')));
+  // F12: HTMLのカードは端末名そのものを出さない。labelはJSONのdisplay_nameにだけ残る。
+  assert.ok(!html.includes(terminalPublicLabel('yuzu-win')));
   assert.doesNotMatch(html, /yuzu-pc/u);
   assert.deepEqual(json.map((entry) => entry.display_name).sort(),
     [terminalPublicLabel('kikoeru-mac'), terminalPublicLabel('yuzu-win')].sort());
@@ -99,13 +100,15 @@ test('/projects/一覧はブランド正典のlanding（製品ヒーロー・カ
     port: portOf(terminal), project_ids: ['kikoeru'] });
 
   const html = await (await fetch(`http://127.0.0.1:${hub.port}/projects/`)).text();
-  // ADR 0164: 公開landingはルートブランド正典に従う。製品コピー・カードの主従
-  // （主=project_id・従=端末の公開名）・GitHub誘導・矢印グリフ不在・noindex不在を固定する。
+  // ADR 0164: 公開landingはルートブランド正典に従う。製品コピー・カードの見出し=project_id
+  // （F12で従の端末名は外した）・GitHub誘導・矢印グリフ不在・noindex不在を固定する。
   assert.match(html, /公開 \/ 特許出願済み/u);
   assert.match(html, /schedulability compiler/u);
   assert.match(html, /github\.com\/kitepon\/Lattice/u);
   assert.match(html, /<strong>kikoeru<\/strong>/u);
-  assert.ok(html.includes(`class="host">配信元: ${terminalPublicLabel('kikoeru-mac')}<`));
+  // F12: 端末の内部labelは訪問者に意味が無いのでカードに出さない（公開JSONのdisplay_nameには残る）。
+  assert.doesNotMatch(html, /配信元|class="host"/u);
+  assert.ok(!html.includes(terminalPublicLabel('kikoeru-mac')));
   assert.doesNotMatch(html, /kikoeru-host/u);
   assert.doesNotMatch(html, /[→↗↘⇒➔➜]/u);
   assert.doesNotMatch(html, /noindex/u);
@@ -365,7 +368,8 @@ test('端末の公開名はhub運用者のterminal_display_namesが決め、自�
     assert.deepEqual(json.map((entry) => [entry.project_id, entry.display_name]),
       [['proj-a', 'build-mac'], ['proj-b', unnamed]], route);
     const html = await (await fetch(`http://127.0.0.1:${hub.port}${route}`)).text();
-    assert.ok(html.includes('build-mac') && html.includes(unnamed), route);
+    // F12: HTMLのカードは端末名を出さない。運用者の名前も導出labelもJSONにだけ出る。
+    assert.ok(!html.includes('build-mac') && !html.includes(unnamed), route);
     for (const leaked of ['Owners-MacBook', 'OWNER-PC', 'term-named', 'term-unnamed']) {
       assert.ok(!html.includes(leaked) && !JSON.stringify(json).includes(leaked), `${route} ${leaked}`);
     }

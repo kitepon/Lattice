@@ -162,6 +162,16 @@ export function renderRelationList(relations, sectionByKey, lookup, emptyText, f
 /** Phase states that are over: nothing is dispatched or judged under them again. */
 export const SETTLED_PHASE_STATUS = Object.freeze(['accepted', 'closed_unaudited']);
 
+/** What a Phase state means, in the reader's words (F12). The JSON keeps the status codes. */
+export const PHASE_STATUS_LABEL = Object.freeze({
+  locked: '前のPhase待ち', active: '進行中', gate_ready: '監査待ち', reviewing: '監査中',
+  accepted: '受理済み', rejected: '差し戻し', closed_unaudited: '監査せずに終了',
+});
+export const phaseStatusLabel = (status) => PHASE_STATUS_LABEL[status] ?? status;
+
+// gate_policy is an author-chosen identifier; only the ones Lattice itself gives a meaning get words.
+const GATE_POLICY_LABEL = Object.freeze({ heavy: '重監査', standard: '標準', light: '軽監査', 'terminal-audit': '終端監査' });
+
 function phaseGuidance(planKey, phase) {
   if (phase.status === 'gate_ready') return {
     reason: '全ToDoは完了していますが、終端監査がまだ受理されていません。',
@@ -199,7 +209,7 @@ export function renderPhaseProgress(readModel) {
       const guidance = phaseGuidance(member.plan.plan_key, state);
       const guidanceMarkup = guidance === null ? ''
         : `<p><strong>状態の意味:</strong> ${escapeHtmlText(guidance.reason)}</p><p><strong>次の一歩:</strong> <code>${escapeHtmlText(guidance.next)}</code></p>`;
-      const row = `<li class="phase-progress status-${escapeHtmlAttribute(state.status)}"><header><strong>${escapeHtmlText(phase.title ?? phase.phase_id)}</strong><span>${escapeHtmlText(state.status)}</span></header><p><code>${escapeHtmlText(`${member.plan.plan_key}/${phase.phase_id}`)}</code> — policy <code>${escapeHtmlText(phase.gate_policy)}</code> — ToDo ${done}/${tasks.length}</p>${guidanceMarkup}<progress max="${tasks.length}" value="${done}">${done}/${tasks.length}</progress></li>`;
+      const row = `<li class="phase-progress status-${escapeHtmlAttribute(state.status)}"><header><strong>${escapeHtmlText(phase.title ?? phase.phase_id)}</strong><span>${escapeHtmlText(phaseStatusLabel(state.status))}</span></header><p><code>${escapeHtmlText(`${member.plan.plan_key}/${phase.phase_id}`)}</code> — 監査: <span>${escapeHtmlText(GATE_POLICY_LABEL[phase.gate_policy] ?? phase.gate_policy)}</span> — ToDo ${done}/${tasks.length}</p>${guidanceMarkup}<progress max="${tasks.length}" value="${done}">${done}/${tasks.length}</progress></li>`;
       // A settled Phase is history. It stays reachable, but it does not push the
       // live ones off the first screen.
       (SETTLED_PHASE_STATUS.includes(state.status) ? settledRows : rows).push(row);
@@ -210,7 +220,7 @@ export function renderPhaseProgress(readModel) {
   ));
   const guidance = decoupled
     ? 'ToDo完了とPhase受理は別です。Phaseは重監査の順序を表し、通常ToDoの開始順はToDo依存だけで決まります。'
-    : 'ToDo完了とPhase受理は別です。<code>gate_ready</code>では後続Phaseはまだ解放されません。';
+    : 'ToDo完了とPhase受理は別です。監査待ちの間は、後続Phaseはまだ解放されません。';
   if (rows.length === 0 && settledRows.length === 0) return '';
   const liveList = rows.length === 0
     ? '<p class="readiness-note">進行中のPhaseはありません。</p>'
@@ -223,6 +233,24 @@ export function renderPhaseProgress(readModel) {
 export const SEVERABILITY_LABEL = Object.freeze({
   code_seam: 'コードの分割で並列化しうる',
   serial: '共有状態のため直列必須',
+});
+
+/** Short words for each seam-proposal guidance code; the sentence under it gives the detail (F12). */
+export const SEAM_GUIDANCE_LABEL = Object.freeze({
+  seam_proposal_unrecorded: '分割案はまだ作られていません',
+  seam_proposal_superseded: '計画か並列可否の記録が変わり、分割案が古くなりました',
+  seam_proposal_stale: 'コードが変わり、分割案が古くなりました',
+  seam_proposal_binding_overlap: '担当の宣言が重なっています',
+  seam_proposal_binding_outside_resource: '宣言が資源の外を指しています',
+  seam_proposal_binding_symbol_unresolved: '宣言したシンボルが見つかりません',
+  seam_proposal_binding_resource_unresolved: '宣言した資源が見つかりません',
+  seam_proposal_binding_ambiguous: 'どの工程がどちら側を持つか決まりません',
+  seam_proposal_binding_missing: '担当の宣言がありません',
+  seam_proposal_verified: '分割案は最新です',
+});
+const seamGuidanceLabel = (code) => SEAM_GUIDANCE_LABEL[code] ?? code;
+const SEAM_VERDICT_LABEL = Object.freeze({
+  seam_candidate: '分割して並列にできる候補', intentional_serial: '意図して直列', unknown_requires_evidence: '判断には証拠が足りない',
 });
 
 export function renderSeamComponent(component) {
@@ -242,7 +270,7 @@ export function renderSeamComponent(component) {
   const proposed = component.proposed_surfaces.length === 0 ? '' : `<section class="seam-surfaces"><h4>提案する所有境界</h4><ul>${component.proposed_surfaces.map((surface) => `<li><strong>${escapeHtmlText(surface.target)}</strong><span><code>${escapeHtmlText(surface.kind)}</code> / <code>${escapeHtmlText(surface.role)}</code> / owner ${surface.owner_task_ids.map((taskId) => `<code>${escapeHtmlText(taskId)}</code>`).join(', ') || '—'}</span></li>`).join('')}</ul></section>`;
   const affectedTests = component.affected_tests.length === 0 ? ''
     : `<p class="seam-tests"><strong>影響test:</strong> ${component.affected_tests.map((testRef) => `<code>${escapeHtmlText(testRef)}</code>`).join(', ')}</p>`;
-  return `<article class="seam-component verdict-${escapeHtmlAttribute(component.verdict)}"><header><span>Seam判定</span><code>${escapeHtmlText(component.verdict)}</code></header><ul class="seam-conflicts">${conflicts}</ul>${unknowns}${reasons}${proposed}${affectedTests}</article>`;
+  return `<article class="seam-component verdict-${escapeHtmlAttribute(component.verdict)}"><header><span>Seam判定</span><strong>${escapeHtmlText(SEAM_VERDICT_LABEL[component.verdict] ?? component.verdict)}</strong></header><ul class="seam-conflicts">${conflicts}</ul>${unknowns}${reasons}${proposed}${affectedTests}</article>`;
 }
 
 export function renderSeamPlan(plan, { compact = false } = {}) {
@@ -250,7 +278,7 @@ export function renderSeamPlan(plan, { compact = false } = {}) {
   const count = plan.component_count === null ? '—' : String(plan.component_count);
   const nextAction = plan.guidance.next_action === 'none' ? ''
     : `<p class="seam-next-action"><strong>次の一歩:</strong> <code>${escapeHtmlText(plan.guidance.next_action)}</code></p>`;
-  return `<section class="seam-plan${compact ? ' seam-plan-compact' : ''}" data-seam-plan="${escapeHtmlAttribute(plan.plan_key)}"><header><code>${escapeHtmlText(plan.plan_key)}</code><span class="seam-coverage coverage-${escapeHtmlAttribute(plan.coverage)}">${escapeHtmlText(plan.guidance.code)}</span><span class="seam-component-count">component ${escapeHtmlText(count)}件</span></header><p class="seam-guidance">${escapeHtmlText(plan.guidance.message)}</p>${nextAction}${components}</section>`;
+  return `<section class="seam-plan${compact ? ' seam-plan-compact' : ''}" data-seam-plan="${escapeHtmlAttribute(plan.plan_key)}"><header><code>${escapeHtmlText(plan.plan_key)}</code><span class="seam-coverage coverage-${escapeHtmlAttribute(plan.coverage)}">${escapeHtmlText(seamGuidanceLabel(plan.guidance.code))}</span><span class="seam-component-count">衝突のまとまり ${escapeHtmlText(count)}件</span></header><p class="seam-guidance">${escapeHtmlText(plan.guidance.message)}</p>${nextAction}${components}</section>`;
 }
 
 /**
@@ -268,7 +296,7 @@ export function renderSeamProposalOverview(layout) {
   }
   const decisions = withComponents.map((plan) => renderSeamPlan(plan)).join('');
   const emptyGroups = [...emptyByGuidance.entries()].sort(([left], [right]) => compareText(left, right))
-    .map(([code, grouped]) => `<details class="seam-empty-group"><summary><code>${escapeHtmlText(code)}</code><span>${grouped.length} plan</span></summary>${grouped.map((plan) => renderSeamPlan(plan, { compact: true })).join('')}</details>`)
+    .map(([code, grouped]) => `<details class="seam-empty-group" data-guidance-code="${escapeHtmlAttribute(code)}"><summary><strong>${escapeHtmlText(seamGuidanceLabel(code))}</strong><span>計画 ${grouped.length}件</span></summary>${grouped.map((plan) => renderSeamPlan(plan, { compact: true })).join('')}</details>`)
     .join('');
   return `<section class="seam-overview"><h2>Seam提案</h2>${decisions}${emptyGroups}</section>`;
 }

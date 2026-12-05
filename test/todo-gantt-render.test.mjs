@@ -695,7 +695,7 @@ test('right pane exposes overview/detail/current task index states while retaini
   assert.doesNotMatch(output.html, /Keep the document flow|<h2>Acceptance<\/h2>|class="markdown-checkbox"/u);
   assert.match(output.html, /\.next-ready-node \.node-surface\{stroke:var\(--accent\);stroke-width:2;stroke-dasharray:4 3\}/u);
   assert.match(output.html, /data-task-id="T0000" data-task-number="0000" data-task-number-normalized="0"/u);
-  assert.match(output.html, /aria-label="工程T0000。未着手。lane-0、調査。Task 0。正規ID main\/T0000。ready frontierの同時dispatch候補"/u);
+  assert.match(output.html, /aria-label="工程T0000。未着手。lane-0、調査。Task 0。正規ID main\/T0000。今すぐ着手できる工程"/u);
   assert.match(output.html, /class="node-meta"[^>]*>未着手 · 工程 T0000<\/text>/u);
   assert.match(output.html, /<tspan[^>]*class="node-title-line">Task 0<\/tspan>/u);
   assert.match(output.html, /\.dependency-edge \.edge-arrow\{fill:var\(--text-secondary\);opacity:\.7\}/u);
@@ -716,9 +716,9 @@ test('right pane exposes overview/detail/current task index states while retaini
   assert.match(output.html, /class="diagram-legend"[^>]*aria-label="工程図の凡例"/u);
   assert.match(output.html, /class="status-symbol status-in-progress"[^>]*>▶<\/span> 作業中/u);
   assert.match(output.html, /☐ 未着手/u);
-  assert.match(output.html, /破線枠: ready frontier/u);
+  assert.match(output.html, /破線枠: 今すぐ着手できる工程/u);
   // 独立性の記録が無いplanでは、従来どおりADR 0063の既定をそのまま述べる。
-  assert.match(output.html, /ready frontierは全件同時dispatchが既定/u);
+  assert.match(output.html, /今すぐ着手できる工程は、全部同時に始めるのが既定です/u);
   // 図の凡例は記録がある時だけ独立性の記号を説明する。
   assert.doesNotMatch(output.html, /∥ 独立検証済|⛓ 要直列|\? 未検査/u);
   // 一方で各ToDoの詳細は黙らない。記録が無い状態こそ「未検査」と言う対象である。

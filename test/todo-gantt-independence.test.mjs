@@ -164,10 +164,10 @@ test('進行中との競合もconflictとしてカードへ出る', () => {
     'unknown');
 });
 
-test('右ペインは記録がある時だけ全件同時dispatchの断定をやめる', () => {
+test('右ペインは記録がある時だけ全件同時着手の断定をやめる', () => {
   const plain = renderTodoGanttHtml(htmlInput(layoutTodoGantt(readModel(['A', 'B']), { scope: 'all' })));
   // 記録が無いplanでは従来どおりADR 0063の既定を述べる。
-  assert.match(plain.html, /ready frontierは全件同時dispatchが既定/u);
+  assert.match(plain.html, /今すぐ着手できる工程は、全部同時に始めるのが既定です/u);
 
   const marked = renderTodoGanttHtml(htmlInput(layoutWith(['A', 'B', 'C'], {
     parallel_groups: [{ task_ids: ['A'] }],
@@ -178,7 +178,7 @@ test('右ペインは記録がある時だけ全件同時dispatchの断定をや
     conflicts_with_active: [],
     unknown: [],
   })));
-  assert.doesNotMatch(marked.html, /ready frontierは全件同時dispatchが既定/u);
+  assert.doesNotMatch(marked.html, /今すぐ着手できる工程は、全部同時に始めるのが既定です/u);
   assert.match(marked.html, /検証済み並列 1工程/u);
   assert.match(marked.html, /要直列 1組/u);
   // 切断可能性を言葉で示し、相手の資源も出す。
@@ -221,12 +221,12 @@ test('seam提案はexact資源・ToDo組・verdict・typed unknownを先頭で�
     'hash identityはhuman-facing layoutへ持ち込まない');
   assert.match(output.html, /src\/todo-gantt-html\.mjs/u);
   assert.match(output.html, /<code>A<\/code><span aria-hidden="true"> ↔ <\/span><code>B<\/code>/u);
-  assert.match(output.html, /unknown_requires_evidence/u);
+  assert.match(output.html, /<strong>判断には証拠が足りない<\/strong>/u);
   assert.match(output.html, /semantic_owner_binding_missing/u);
   assert.match(output.html, /ToDo <code>B<\/code>/u);
   assert.doesNotMatch(output.html, /own-path-deadbeef/u);
   assert.ok(output.html.indexOf('src/todo-gantt-html.mjs')
-    < output.html.indexOf('seam_proposal_unrecorded'));
+    < output.html.indexOf('<strong>分割案はまだ作られていません</strong>'));
 });
 
 test('component 0件と未生成はguidance正本のcode・message・next_actionで区別する', () => {
