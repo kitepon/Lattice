@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.119.0 — 2026-12-05
+
+Tasks join the goal chain when they are added, and the open part of every chart is audited on each write. [PR #293](https://github.com/kitepon/Lattice/pull/293) · [PR #294](https://github.com/kitepon/Lattice/pull/294) · [plan draft contract](docs/architecture/dfd-plan-draft.md) · [audit notices](docs/architecture/dfd-finding-handoff.md)
+
+- `todo add` is retired and returns `INPUT_INVALID/todo_add_retired` with the draft route as `next_action`. Add tasks with `lattice plan backchain --template --plan <key> --json` and `--draft <file>`. A draft step keeps every former `todo add` field (lane, phase, design memo, done condition, reason, owns/reads, after, several before tasks), and its result lists the tasks already feeding each before task so a duplicate addition is visible.
+- Every chart write audits the open trees only (trees with an unfinished task; closed trees stay in history). Findings `unused_output`, `duplicate_result` and `goal_not_declared` become notices of kind `audit_finding`, addressed only to the flagged task's lane, returned in the write result's `notices`, listed by `todo notice list` and acknowledged with `todo notice ack`. The summary asks the task owner to report to the chart owner. Startable notices now carry `kind: "startable"`. Findings are advisory and never block a write; nothing is deleted by the machine. Measured overhead on a synthetic chart of 4,600 tasks: 0-185 ms per write.
+- Host change: the BellTeam notice relay must deliver `audit_finding` notices to the lane, not only to waiting Bots, and seats must add tasks through the draft.
+
 ## 0.118.1 — 2026-12-03
 
 - The public hub removes terminal registrations at startup and during a 30-second sweep once 120 seconds have passed since the last heartbeat. A returning terminal restores its route through its next heartbeat. [PR #290](https://github.com/kitepon/Lattice/pull/290)
