@@ -392,7 +392,7 @@ export async function runProjectStatus({ cwd, stdout, stderr = process.stderr, c
       const activity = await ensureDashboardActivity({
         repoRoot: state.repoRoot, projectId: state.store.project_id,
         displayName: identity.displayName,
-        sessionId: isTodoIdentifier(actorSession) ? actorSession : `status-${process.pid}`, env,
+        sessionId: isTodoIdentifier(actorSession) ? actorSession : `status-${process.pid}`, env, stderr,
       });
       if (activity !== undefined) {
         await reportDelivery({ projectId: state.store.project_id, env, stderr });

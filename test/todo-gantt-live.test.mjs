@@ -163,7 +163,7 @@ test('live ganttはloopback限定でHTMLを配信しhead変更をSSE通知する
   assert.match(html, /name="description" content="Latticeで管理しているプロジェクトの依存工程と進捗を確認できます。"/u);
   assert.doesNotMatch(html, /noindex/u); // ADR 0164 Decision 5: noindexはサイト全体で撤去
   assert.match(html, /class="lattice-live-brand"/u);
-  assert.match(html, /href="https:\/\/kitepon\.dev\/"/u);
+  assert.doesNotMatch(html, /kitepon\.dev/u); // F7: the loopback viewer is the user's own chart
   assert.match(html, /href="\/projects\/">一覧へ戻る/u);
 
   const root = await fetch(`http://${live.host}:${live.port}/`, { redirect: 'manual' });
@@ -227,8 +227,8 @@ test('dashboardはactive project一覧とproject別工程表を同じdisplay nam
     assert.match(html, /AIShell/u);
     assert.match(html, /Lattice/u);
     assert.match(html, /\/projects\/aishell\//u);
-    assert.match(html, /公開中の工程表/u);
-    assert.match(html, /https:\/\/kitepon\.dev\//u);
+    assert.match(html, /<h1>工程表<\/h1>/u);
+    assert.doesNotMatch(html, /公開|kitepon\.dev/u); // F7
     assert.match(html, /https:\/\/github\.com\/kitepon\/Lattice/u);
     assert.doesNotMatch(html, /noindex/u); // ADR 0164 Decision 5: noindexはサイト全体で撤去
   }
@@ -331,8 +331,8 @@ test('dashboardはブラウザの未知GETだけを戻り先つきHTML 404にす
     const html = await response.text();
     assert.match(html, /<title>ページが見つかりません — Lattice<\/title>/u);
     assert.doesNotMatch(html, /noindex/u); // ADR 0164 Decision 5: noindexはサイト全体で撤去
-    assert.match(html, /href="\/projects\/">公開工程表の一覧へ/u);
-    assert.match(html, /href="https:\/\/kitepon\.dev\/">kitepon\.devへ/u);
+    assert.match(html, /href="\/projects\/">工程表の一覧へ/u);
+    assert.doesNotMatch(html, /公開|kitepon\.dev/u); // F7
   }
 });
 
@@ -408,4 +408,80 @@ test('project unregisterは他projectを残したまま対象SSE viewerを終了
   ]);
   assert.equal(closed.done, true);
   assert.equal((await fetch(new URL('/projects/keep-me/', dashboard.url))).status, 200);
+});
+
+
+test('F7: loopbackのviewerは「工程表」と呼び、公開とkitepon.devの文言はhubの中継にだけ出す', async (context) => {
+  const html = ganttHtml();
+  const dashboard = await startTodoGanttDashboardServer({ registry: createTodoGanttProjectRegistry([
+    { projectId: 'project-1', displayName: 'Project', render: async () => ({ html, head_digest: 'a' }), readHead: async () => 'a' },
+  ]), port: 0 });
+  context.after(() => dashboard.close());
+  const page = (path, headers = {}) => fetch(new URL(path, dashboard.url), { headers: { accept: 'text/html', ...headers } })
+    .then((response) => response.text());
+  const local = await page('/projects/project-1/');
+  assert.match(local, /<span class="lattice-live-brand-note">工程表<\/span>/u);
+  assert.doesNotMatch(local, /公開|kitepon\.dev/u);
+  for (const path of ['/projects/', '/projects/unknown/', '/unknown']) assert.doesNotMatch(await page(path), /公開|kitepon\.dev/u, path);
+  const hub = { 'x-lattice-surface': 'public-hub' };
+  const relayed = await page('/projects/project-1/', hub);
+  assert.match(relayed, /<a href="https:\/\/kitepon\.dev\/">kitepon\.dev<\/a>/u);
+  assert.match(relayed, /<span class="lattice-live-brand-note">公開工程表<\/span>/u);
+  const missing = await page('/projects/unknown/', hub);
+  assert.match(missing, /公開を終了したかURLが変わった可能性があります/u);
+  assert.match(missing, /href="\/projects\/">公開工程表の一覧へ/u);
+});
+
+test('F2: ?lang=enのviewerは英語で、戻り先が言語を保つ', async (context) => {
+  const html = ganttHtml();
+  const dashboard = await startTodoGanttDashboardServer({ registry: createTodoGanttProjectRegistry([
+    { projectId: 'project-1', displayName: 'Project', render: async () => ({ html, head_digest: 'a' }), readHead: async () => 'a' },
+  ]), port: 0, redirectSingleProject: true });
+  context.after(() => dashboard.close());
+  const english = await (await fetch(new URL('/projects/project-1/?lang=en', dashboard.url))).text();
+  assert.match(english, /^<!doctype html><html lang="en">/u);
+  for (const phrase of ['Select a task', 'Overview', 'All tasks', 'Not started · Task t1', 'Actual size', 'Back to list', 'Progress: connecting']) {
+    assert.ok(english.includes(phrase), phrase);
+  }
+  assert.match(english, /<a class="lattice-live-back" href="\/projects\/\?lang=en">/u);
+  // Only the author's own text (the title 工程1) and the zoom glyph stay Japanese.
+  const visible = english.replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gu, '')
+    .replace(/<[^>]*\s(?:aria-label|title|content)="([^"]*)"[^>]*>/gu, ' $1 ').replace(/<[^>]*>/gu, ' ');
+  assert.deepEqual([...new Set(visible.match(/\S*[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]\S*/gu).map((word) => word.replace(/[.,:]$/u, '')))].sort(), ['工程1', '＋'].sort());
+  const japanese = await (await fetch(new URL('/projects/project-1/', dashboard.url))).text();
+  assert.match(japanese, /<html lang="ja">/u);
+  // F2 ruling: English only by arriving with ?lang=en (the hub's /en/ links); the viewer adds no language switch.
+  assert.doesNotMatch(`${japanese}${english}`, /lattice-live-lang|hreflang/u);
+  for (const list of ['/projects/', '/projects/?lang=en']) {
+    assert.doesNotMatch(await (await fetch(new URL(list, dashboard.url))).text(), /hreflang|class="lang"/u, list);
+  }
+  assert.match(await (await fetch(new URL('/projects/?lang=en', dashboard.url))).text(), /href="\/projects\/project-1\/\?lang=en"/u);
+  const root = await fetch(new URL('/?lang=en', dashboard.url), { redirect: 'manual' });
+  assert.equal(root.headers.get('location'), '/projects/project-1/?lang=en');
+});
+
+test('F14: 選んだ工程はURLの#task=に残り、再読込で同じ工程が開く', () => {
+  const html = ganttHtml();
+  const controller = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)].at(-1)[1];
+  const run = (hash) => {
+    const detail = { dataset: { detailKey: JSON.stringify(['project-1', 'main', 't1']) }, hidden: true, scrollIntoView() {} };
+    const listeners = new Map();
+    const root = { dataset: {}, addEventListener: (name, callback) => listeners.set(name, callback),
+      querySelector: () => null, querySelectorAll: (selector) => (selector === '[data-detail-key]' ? [detail] : []) };
+    const urls = [];
+    const location = { hash, pathname: '/projects/project-1/', search: '?lang=en' };
+    runInNewContext(controller, { document: { querySelector: (selector) => (selector === '[data-gantt-root]' ? root : null) },
+      window: { matchMedia: () => ({ matches: false }) }, location, JSON, Number, Math, String, Date,
+      history: { state: null, replaceState: (state, title, url) => urls.push(url) } });
+    return { detail, urls, root, listeners };
+  };
+  const restored = run('#task=main%2Ft1');
+  assert.equal(restored.detail.hidden, false, 'the linked task is open after a reload');
+  assert.equal(restored.root.dataset.viewState, 'details');
+  assert.deepEqual(restored.urls, ['#task=main%2Ft1']);
+  restored.listeners.get('keydown')({ key: 'Escape', preventDefault() {}, target: { closest: () => null } });
+  assert.equal(restored.urls.at(-1), '/projects/project-1/?lang=en', 'leaving the task takes it out of the URL');
+  const fresh = run('');
+  assert.equal(fresh.detail.hidden, true);
+  assert.deepEqual(fresh.urls, []);
 });

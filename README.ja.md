@@ -401,6 +401,7 @@ lattice plan show <plan_key> --json            # planのtask・依存・phase・
 `/projects/<project_id>/`というproject固有URLを返します。別projectからそれぞれ起動すれば、独立port・独立SSE経路で同時表示できます。
 session開始時のtyped discoveryで使う`lattice status --json`と、actor環境変数を持つ通常のTODO操作は
 active projectを自動登録し、一つのloopback dashboard daemonを再利用します。
+常駐のdashboard（supervisorとdaemon）は`lattice todo dashboard stop --json`で止まり、次の工程表書込みで再び起動します。
 `/projects/`の一覧からproject固有の工程図を開け、各projectのSSE更新は互いに分離されます。
 dashboardはmanifestのfile identityが変わらない間のstable store readを再利用します。
 巨大工程図のrender中にhealth応答が遅れても、生存中dashboardを新daemonで置き換えず

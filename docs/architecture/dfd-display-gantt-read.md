@@ -49,6 +49,20 @@ renders keep their strict reads; only the two serving paths above change.
 | Real server faults | renderer bug, I/O fault outside the Store result, a thrown (untyped) Store read | Still 500 with the existing `lattice.todo_gantt_http_error.v1`. A thrown read is memoized under the observed source token like a probe failure: an unchanged token with a persisting fault does not re-run a full read every poll; the ~30 s revalidation still applies. |
 
 
+### Served surface and language (F7, F2, F14)
+
+Owner rulings 2026-12-05 (comprehensive audit F7/F2/F14). One rendered page; `todo-gantt-live.mjs` decides per request
+who is reading and in which language. Nothing here reads or writes the Store.
+
+| Step | Input → output | Failure / automatic exit |
+|---|---|---|
+| Surface | request header `x-lattice-surface` → `hub` only when it is `public-hub`; `bridge-hub-server.mjs` sets it on every request it relays (a browser's own value is overwritten) | Absent or other value = the user's own viewer. A wrong value only changes wording; it protects nothing, so it is not checked further. |
+| Language | query `lang` → `english` only when it is `en` | Default Japanese. The EN hub landing links `/projects/<id>/?lang=en`; `/en/projects/<id>/…` 301s to `/projects/<id>/…?lang=en` (other query kept); `/` with one project redirects keeping `?lang=en`. |
+| Header | `brandHeader({english, hub})` (no language switch: English is reached only through `?lang=en`) → local: `Lattice` + 工程表/Chart, back `/projects/` (`?lang=en`); hub: kitepon.dev link + 公開工程表/Public chart, back `/projects/` or `/en/` | Local never carries 公開 or kitepon.dev (F7). |
+| List and 404 | `dashboardHtml(projects, english)`, `notFoundHtml(code, path, surface)` | The list page is loopback-only (the hub serves its own landing). 404 keeps its status; kitepon.dev only when `hub`. |
+| English | page → `englishGanttHtml` (`todo-gantt-english.mjs`): each text node and attribute value replaced by a whole-value phrase or pattern; `<html lang>` → `en`; live-status strings in the controller script | The embedded JSON data and styles are untouched; an author's text stays unless it is exactly a viewer phrase. A phrase without an entry stays Japanese (recorded shortcut). |
+| Selected task (F14) | controller `select` → `history.replaceState(…'#task=<plan>/<task>')`; overview/Escape removes it; on load `#task=` selects the matching detail | Live reloads (`location.reload()`) and shared links keep the hash, so the same task opens again. An unknown task id leaves the overview. |
+
 ### Render notices (u03 D-gantt)
 
 Reading is not writing, so nothing is protected by refusing a drawing. Each former refusal now

@@ -262,7 +262,7 @@ test('/en/と/en/projects/はEN landingを配信し、/enは/en/へ301する', a
   assert.equal(bare.headers.get('location'), '/en/');
 });
 
-test('/en/projects/<id>/*は言語prefixを剥いで301する（query維持）', async (context) => {
+test('/en/projects/<id>/*は言語prefixを剥ぎlang=enを付けて301する（query維持、F2）', async (context) => {
   const hub = await startBridgeHubServer({
     registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']),
   });
@@ -270,7 +270,20 @@ test('/en/projects/<id>/*は言語prefixを剥いで301する（query維持）',
   const response = await fetch(`http://127.0.0.1:${hub.port}/en/projects/proj-a/widget?x=1`,
     { redirect: 'manual' });
   assert.equal(response.status, 301);
-  assert.equal(response.headers.get('location'), '/projects/proj-a/widget?x=1');
+  assert.equal(response.headers.get('location'), '/projects/proj-a/widget?x=1&lang=en');
+});
+
+test('F7: hubが中継する要求はx-lattice-surface: public-hubを名乗り、利用者の値で上書きされない', async (context) => {
+  let seen = null;
+  const terminal = await terminalServer((request, response) => { seen = request.headers['x-lattice-surface']; response.end('ok'); });
+  context.after(() => close(terminal));
+  const hub = await startBridgeHubServer({
+    registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']),
+  });
+  context.after(() => hub.close());
+  await registerTerminal(hub, { project_ids: ['proj-a'], port: portOf(terminal) });
+  await (await fetch(`http://127.0.0.1:${hub.port}/projects/proj-a/?lang=en`, { headers: { 'x-lattice-surface': 'local' } })).text();
+  assert.equal(seen, 'public-hub');
 });
 
 test('4つのlanding pathすべてでAccept: application/jsonが公開配列を返す', async (context) => {

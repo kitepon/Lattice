@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { runTodoCli } from '../src/todo-cli.mjs';
-import { removeManagedDaemonFixture } from './helpers/managed-daemon-fixture.mjs';
+import { daemonPidsUnder, removeManagedDaemonFixture } from './helpers/managed-daemon-fixture.mjs';
 import {
   writeTodoDashboardDaemonDescriptor,
   adoptTodoDashboardActivity,
@@ -882,6 +882,48 @@ test('store書き込みのtodo commandが明示serveなしでproject登録とdae
   const registry = await readActiveTodoDashboardProjects({ env });
   assert.equal(registry.length, 1);
   assert.equal(registry[0].project_id, 'lattice');
+});
+
+test('F6: dashboardを起動した書込みはその旨を1行で伝え、dashboard stopがsupervisorとdaemonを止める', async (context) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'lattice-dashboard-stop-'));
+  const runtime = path.join(root, 'runtime');
+  const env = { ...process.env, LATTICE_DASHBOARD_RUNTIME_DIR: runtime,
+    LATTICE_CONFIG_DIR: path.join(root, 'bridge-config'),
+    LATTICE_DASHBOARD_PORT: '0', LATTICE_DASHBOARD_AUTOSTART: '1', LATTICE_TODO_ACTOR_HOST: 'codex',
+    LATTICE_TODO_ACTOR_SESSION: 'session-stop', LATTICE_TODO_ACTOR_AGENT: 'root' };
+  context.after(() => removeManagedDaemonFixture(root));
+  const run = async (argv) => {
+    let stdout = '';
+    let stderr = '';
+    const code = await runTodoCli({ argv, cwd: process.cwd(), env,
+      stdout: { write: (value) => { stdout += value; } },
+      stderr: { write: (value) => { stderr += value; } } });
+    return { code, stdout, stderr: stderr.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
+  };
+  const started = await run(['start', '--plan', 'no-such-plan', '--task', 'no-such-task']);
+  const notices = started.stderr.filter((line) => line.schema === 'lattice.dashboard_started.v1');
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].stop, 'lattice todo dashboard stop --json');
+  assert.match(notices[0].message, /lattice todo dashboard stop --json/u);
+  const descriptor = JSON.parse(await readFile(path.join(runtime, 'daemon.json'), 'utf8'));
+  assert.equal(notices[0].pid, descriptor.pid);
+  // A write that finds the dashboard already running says nothing.
+  const again = await run(['start', '--plan', 'no-such-plan', '--task', 'no-such-task']);
+  assert.equal(again.stderr.some((line) => line.schema === 'lattice.dashboard_started.v1'), false);
+
+  const stopped = await run(['dashboard', 'stop', '--json']);
+  assert.equal(stopped.code, 0, JSON.stringify(stopped.stderr));
+  const result = JSON.parse(stopped.stdout);
+  assert.equal(result.schema, 'lattice.todo_dashboard_stop_result.v1');
+  assert.equal(result.stopped, true);
+  assert.deepEqual(result.daemon_pids, [descriptor.pid]);
+  assert.deepEqual(result.supervisor_pids_running, []);
+  await assert.rejects(stat(path.join(runtime, 'daemon.json')), (error) => error.code === 'ENOENT');
+  assert.deepEqual(daemonPidsUnder(runtime), [], 'supervisorもdaemonも残らない');
+
+  const idle = JSON.parse((await run(['dashboard', 'stop', '--json'])).stdout);
+  assert.equal(idle.stopped, false);
+  assert.equal(idle.message, 'No Lattice dashboard was running.');
 });
 
 test('読み取りのtodo commandはproject登録もdaemon起動もしない', async (context) => {

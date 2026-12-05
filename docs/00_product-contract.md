@@ -11,6 +11,9 @@
 工程操作から公開工程表への配信結果は[bridge配信契約](bridge-setup.md)が所有する。
 工程結果のstdoutは維持し、`lattice status --json`とToDo保存操作はstderrへ
 `lattice.dashboard_delivery.v1`を返す。公開未設定、配信失敗、hub経由の実配信を区別する。
+コマンドが常駐のdashboard（supervisorとdaemon）を起動した時だけ、stderrへ1行の
+`lattice.dashboard_started.v1`（起動したもの・URL・止め方）を返し、`todo dashboard ensure`はそれを
+`activity.notice`にも載せる。止める入口は`lattice todo dashboard stop --json`で、次の工程表書込みで再び起動する。
 設定済みbridgeの常駐復旧は同じ入口で実施し、配信故障を工程保存の拒否理由にはしない。
 
 初回vertical sliceでは次のversioned JSONを所有する。
@@ -112,7 +115,9 @@ bootstrap source作成直後、初期環境commitより前に`lattice sensor ini
 AIへの製品登録は`lattice setup [--host claude|codex|grok|cursor|all] --json`が所有する。
 MCP登録、対応製品hookの準備、設定読戻し、MCP初期化と公開toolの確認を一回で完了する。
 初回・再実行・更新は同じ入口を使い、診断は`lattice setup status --json`とする。
-Windows hookとGrok hookの未対応は機能単位で返し、対応MCPを継続する。
+Windows hookとGrok hookの未対応は機能単位で返し、対応MCPを継続する。Windows nativeのhook結果は、
+未対応の理由（POSIX専用、`reason: posix_only`）と使える場所（WSL2・macOS・Linux、`supported_platforms`）を
+`message`と欄の両方で述べる。
 全体partialを成功へ丸めず、利用者設定と他登録を保持する。機能表・結果・保存契約は
 [導入契約](01_integration-package.md#製品所有のai導入入口)を正本とする。
 工場の工程案内`lattice-gantt` hookは製品sensor hookと分離したまま維持する。
@@ -484,8 +489,14 @@ project登録簿も同じ形で掃除する。activity登録のたびに`repo_ro
 持たないだけの生きたrepoは消さない）、実在するが不要になった登録は`todo dashboard remove
 <project_id> --json`だけが明示的に外す。removeは対象repoの解決・store読取・daemon起動を経由せず
 対象projectの外から叩け、該当が無い時は`PROJECT_NOT_REGISTERED`で拒否して暗黙成功にしない。
-公開viewerの未知GETで`Accept`が`text/html`を含む場合は、HTTP 404のままLatticeのブランド、
-`noindex, nofollow`、`/projects/`と`https://kitepon.dev/`への戻り先を持つHTMLを返す。
+loopbackのviewer（`todo gantt serve`と常駐dashboard）は利用者自身の工程表であり、「工程表」と呼ぶ。
+「公開」の語、kitepon.devの文言とリンクは出さない。公開hub（lattice.kitepon.dev）が中継した要求
+（hubが`x-lattice-surface: public-hub`を付ける）にだけ、「公開工程表」とkitepon.devへの導線を出す。
+viewerは既定で日本語、`?lang=en`で英語を返す。hubの英語ページ（`/en/`）のproject linkは`?lang=en`を運び、
+`/en/projects/<id>/…`は`?lang=en`を付けて`/projects/<id>/…`へ移す。選んだ工程はURLの`#task=<plan>/<task>`に残り、
+再読込とlinkで同じ工程が開く。
+viewerの未知GETで`Accept`が`text/html`を含む場合は、HTTP 404のままLatticeのブランドと
+`/projects/`への戻り先を持つHTMLを返す（hubが中継した要求では`https://kitepon.dev/`への戻り先も持つ）。
 HTMLを要求しないclientには、従来の`lattice.todo_gantt_http_error.v1` JSON 404を維持する。
 公開hubも同じで、未知のrouteと未登録・オフラインのprojectへの`Accept: text/html`のGETは、HTTPのstatus
 （404／503）のままhubのブランドと`/projects/`・`https://kitepon.dev/`への戻り先を持つHTMLを返し、HTMLを要求しない
@@ -525,8 +536,8 @@ Peertable（MIT・npm `peertable`）はLatticeの外部消費者である。公�
   evidenceの代替・自動生成・採点には使わない。`run intake accept`、`run close`、`run landing`まで束縛し、
   accept後もcanonical統合とremote既定branchへのlandingが確認できるまで完走へ丸めない。
 - **監査状態と公開観測**: `todo status`の`audit_pending`、`todo phase status`、`lattice status`の
-  `next_action.reason`、常設dashboardと`todo gantt serve`の公開工程表。全task doneが`gate_ready`であって
-  完走でないこと（ADR 0147・0159）が、消費者側の解散判断の早さを機械的に抑える。公開工程表は監査状態、
+  `next_action.reason`、常設dashboardと`todo gantt serve`の工程表（hub経由では公開工程表）。全task doneが`gate_ready`であって
+  完走でないこと（ADR 0147・0159）が、消費者側の解散判断の早さを機械的に抑える。工程表は監査状態、
   親子工程、runの進行を人とAIが同じ画面で観測する面であり、判断そのものは行わない。
 
 唯一の書込例外は`.lattice/project.json`の任意`external_pane {title,url,probe_url}`である。Peertableは
