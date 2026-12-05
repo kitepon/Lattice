@@ -208,6 +208,29 @@ test('未登録project_idへの404', async (context) => {
     { headers: { accept: 'text/html' } });
   assert.equal(htmlResponse.status, 404);
   assert.match(htmlResponse.headers.get('content-type'), /text\/html/u);
+  const page = await htmlResponse.text();
+  assert.match(page, /href="\/projects\/"/u);
+  assert.match(page, /href="https:\/\/kitepon\.dev\/"/u);
+});
+
+test('未知のrouteは、ブラウザにはHTMLの404、API clientには従来のJSONを返す', async (context) => {
+  const hub = await startBridgeHubServer({
+    registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']),
+  });
+  context.after(() => hub.close());
+  const url = `http://127.0.0.1:${hub.port}/nonexistent-page?x=1`;
+  const json = await fetch(url);
+  assert.equal(json.status, 404);
+  assert.equal((await json.json()).code, 'BRIDGE_HUB_ROUTE_NOT_FOUND');
+  const html = await fetch(url, { headers: { accept: 'text/html,application/xhtml+xml' } });
+  assert.equal(html.status, 404);
+  assert.match(html.headers.get('content-type'), /text\/html/u);
+  const page = await html.text();
+  assert.match(page, /<html lang="ja">/u);
+  assert.match(page, /BRIDGE_HUB_ROUTE_NOT_FOUND/u);
+  assert.match(page, /href="\/projects\/"/u);
+  assert.match(page, /href="https:\/\/kitepon\.dev\/"/u);
+  assert.ok(!page.includes('x=1'), 'the query string is not echoed');
 });
 
 test('rootは/projects/と同一のJA landingを200で配信する（301は廃止・ADR 0164）', async (context) => {

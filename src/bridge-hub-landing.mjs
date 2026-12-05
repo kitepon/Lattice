@@ -90,11 +90,11 @@ export function escapeHtml(value) {
 // Brand-canon tokens (RootSitePromotion docs/color-system.md, 2026-07-27).
 // Paper/White carry the page; Ink carries text; Orange is confined to
 // eyebrow/labels/pills/CTA; Cobalt to the diagram and hover borders.
-const LANDING_STYLE = `:root{color-scheme:light;--paper:#f8f5ef;--white:#fffef9;--ink:#111b35;--ink-soft:rgba(17,27,53,.62);--line:rgba(17,27,53,.14);--orange:#ef8d32;--orange-strong:#c65300;--orange-deep:#a84400;--orange-soft:#fbe5d2;--cobalt:#2149aa}
+const LANDING_STYLE = `:root{color-scheme:light;--paper:#f8f5ef;--white:#fffef9;--ink:#111b35;--ink-soft:rgba(17,27,53,.62);--line:rgba(17,27,53,.14);--orange:#ef8d32;--orange-strong:#c65300;--orange-deep:#a84400;--orange-ink:#8a3900;--orange-soft:#fbe5d2;--cobalt:#2149aa}
 *{box-sizing:border-box}
 body{min-height:100vh;margin:0;color:var(--ink);background:var(--paper);font:16px/1.8 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
 .shell{max-width:960px;margin:0 auto;padding:28px 22px 48px}
-.brand{display:flex;align-items:center;gap:9px;padding-bottom:22px;border-bottom:1px solid var(--line);font-size:.88rem}
+.brand{display:flex;flex-wrap:wrap;align-items:center;gap:9px;padding-bottom:22px;border-bottom:1px solid var(--line);font-size:.88rem}
 .brand a{color:var(--ink);font-weight:800;text-decoration:none}
 .brand a:hover{color:var(--orange-strong)}
 .brand .sep{color:var(--ink-soft)}
@@ -117,16 +117,16 @@ h2{margin:0 0 18px;font-size:1.28rem;letter-spacing:-.01em}
 .plans a{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 20px;padding:16px 20px;border:1px solid var(--line);border-radius:12px;color:inherit;background:var(--white);text-decoration:none}
 .plans a:hover{border-color:var(--cobalt);transform:translateY(-1px)}
 .plans a:focus-visible{outline:2px solid var(--cobalt);outline-offset:2px}
-.plans strong{font-size:1.04rem}
-.plans .host{grid-column:1;font-size:.76rem;color:var(--ink-soft)}
+.plans strong{font-size:1.04rem;overflow-wrap:anywhere}
+.plans .host{grid-column:1;font-size:.76rem;color:var(--ink-soft);overflow-wrap:anywhere}
 .plans .pill{grid-column:2;grid-row:1/span 2;justify-self:end;padding:3px 10px;border-radius:999px;font-size:.72rem;font-weight:800;letter-spacing:.06em}
-.pill.online{color:var(--orange-strong);background:var(--orange-soft)}
+.pill.online{color:var(--orange-deep);background:var(--orange-soft)}
 .pill.offline{color:var(--ink-soft);background:rgba(17,27,53,.07)}
 .empty{padding:18px 20px;border:1px dashed var(--line);border-radius:12px;color:var(--ink-soft)}
 .cta{display:flex;flex-wrap:wrap;gap:12px;padding:36px 0 44px}
-.cta a{display:inline-block;padding:12px 22px;border-radius:999px;font-weight:800;font-size:.94rem;text-decoration:none}
-.cta .primary{color:var(--white);background:var(--orange-strong)}
-.cta .primary:hover{background:var(--orange-deep)}
+.cta a{display:inline-block;max-width:100%;padding:12px 22px;border-radius:999px;font-weight:800;font-size:.94rem;text-decoration:none}
+.cta .primary{color:var(--white);background:var(--orange-deep)}
+.cta .primary:hover{background:var(--orange-ink)}
 .cta .secondary{color:var(--ink);border:1px solid var(--line);background:var(--white)}
 .cta .secondary:hover{border-color:var(--orange-strong);color:var(--orange-strong)}
 .cta a:focus-visible{outline:2px solid var(--cobalt);outline-offset:2px}
@@ -134,7 +134,15 @@ h2{margin:0 0 18px;font-size:1.28rem;letter-spacing:-.01em}
 .footer a{color:var(--ink);font-weight:700;text-decoration:none}
 .footer a:hover{color:var(--orange-strong)}
 .footer nav{display:flex;gap:18px}
+.notice{padding:64px 0 72px}
+.notice .eyebrow{margin:0 0 10px;color:var(--orange-deep);overflow-wrap:anywhere}
+.notice h1{font-size:clamp(1.6rem,5vw,2.4rem);line-height:1.3}
+.notice p{max-width:620px;margin:0;color:var(--ink-soft)}
+.notice code{display:block;margin-top:22px;padding:12px 14px;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:8px;background:var(--white);color:var(--ink-soft);font-size:.78rem}
+.notice .cta{padding:28px 0 0}
 @media(max-width:720px){.cards{grid-template-columns:1fr}}
+/* 指で押す幅（phone・tablet・粗いポインタ）では、リンクを44px四方まで広げる（WCAG 2.5.5）。 */
+@media(max-width:900px),(pointer:coarse){.brand a,.footer a{display:inline-flex;align-items:center;min-height:44px;min-width:44px}}
 @media(max-width:560px){.shell{padding:20px 16px 36px}.hero{padding:44px 0 30px}.how{padding:22px 18px 26px}.plans a{padding:14px 16px}.footer{display:block}.footer nav{margin-top:10px}}`;
 
 // Collide -> split -> parallel, in brand geometry: Cobalt trajectories,
@@ -220,4 +228,28 @@ export function renderBridgeHubLanding({ projects, lang, displayNames = {} }) {
     + `<footer class="footer"><span>${escapeHtml(copy.footerNote)}</span>`
     + `<nav aria-label="${escapeHtml(copy.footerNavLabel)}"><a href="${escapeHtml(copy.rootHref)}">kitepon.dev</a><a href="${GITHUB_URL}">GitHub</a></nav>`
     + `</footer></div></body></html>`;
+}
+
+/**
+ * Render a branded HTML page for a hub address that has no page (unknown route, unknown or
+ * offline project), so a browser lands on a way back instead of raw JSON or bare text.
+ * API clients keep the JSON error; the server picks by `Accept`.
+ *
+ * @param {object} input
+ * @param {number} input.status HTTP status the page is served with.
+ * @param {string} input.code Hub error code, shown as the eyebrow.
+ * @param {string} input.title One-line plain statement of what happened.
+ * @param {string} input.message What the reader can do next.
+ * @param {string} input.requestPath The path the browser asked for.
+ */
+export function renderBridgeHubNotice({ status, code, title, message, requestPath }) {
+  const copy = LANDING_COPY.ja;
+  return `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`
+    + `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f8f5ef"><meta name="robots" content="noindex, nofollow">`
+    + `<title>${escapeHtml(title)} — Lattice</title><style>${LANDING_STYLE}</style></head><body><div class="shell">`
+    + `<header class="brand"><a href="${escapeHtml(copy.rootHref)}">kitepon.dev</a><span class="sep" aria-hidden="true">/</span><strong>Lattice</strong></header>`
+    + `<main class="notice"><p class="eyebrow">${escapeHtml(status)} · ${escapeHtml(code)}</p><h1>${escapeHtml(title)}</h1>`
+    + `<p>${escapeHtml(message)}</p><code>${escapeHtml(requestPath)}</code>`
+    + `<nav class="cta" aria-label="戻り先"><a class="primary" href="/projects/">公開工程表の一覧へ</a>`
+    + `<a class="secondary" href="${escapeHtml(copy.rootHref)}">${escapeHtml(copy.ctaRoot)}</a></nav></main></div></body></html>`;
 }

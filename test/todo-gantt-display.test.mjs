@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { createTodoGanttDisplayReader, displayHeadDigest, GANTT_DISPLAY_OMITTED_OVERLAYS,
-  projectUnverifiedStore } from '../src/todo-gantt-display.mjs';
+  projectUnverifiedStore, unregisteredProjectId } from '../src/todo-gantt-display.mjs';
 import { startTodoGanttLiveServer } from '../src/todo-gantt-live.mjs';
 import { digestTodoArtifact } from '../src/todo-contracts.mjs';
 import { createTodoGanttDisplayServing, renderTodoGanttForProject, startTodoGanttDisplayLive } from '../src/todo-cli.mjs';
@@ -170,6 +170,27 @@ test('unavailable: 200の空状態でcode/reasonだけを名指しし、gantt本
   assert.match(html, /EventSource/u); // the page still reloads itself when the store reads again
 });
 
+test('unavailable + STORE_UNINITIALIZED: エラーコードでなく最初の一歩を日本語で示す', async (context) => {
+  const root = await workspace(context);
+  const uninitialized = { code: 'STORE_UNINITIALIZED',
+    detail: { reason: 'store_uninitialized', next_action: 'lattice plan create --template --json' } };
+  const live = await serve(context, serving(root, typed('unavailable', { source: null, inconsistency: uninitialized })));
+  const response = await fetch(live.url);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /まだ工程表がありません/u);
+  assert.match(html, /lattice plan create --template --json/u); // the Store's own next_action
+  assert.match(html, /data-display-state="unavailable"/u);
+  assert.match(html, /EventSource/u);
+});
+
+test('unregisteredProjectId: ディレクトリ名を有効なidにし、使えなければ固定idへ戻す', () => {
+  assert.equal(unregisteredProjectId('/work/my repo'), 'my-repo');
+  assert.equal(unregisteredProjectId('/work/.hidden'), 'hidden');
+  assert.equal(unregisteredProjectId('/work/日本語'), 'unregistered-project');
+  assert.equal(unregisteredProjectId('/'), 'unregistered-project');
+});
+
 test('strictな成功へ戻ると head token が変わりSSEが再読込を促す。型付き不整合でstreamは閉じない', async (context) => {
   const root = await workspace(context);
   const store = await readTodoStoreStable({ repoRoot: root });
@@ -331,6 +352,7 @@ test('起動もdisplay readを使い、不整合のstoreでもlocal live gantt�
   // unavailable, nothing registered: still starts and serves the empty state
   const bare = await start(typed('unavailable', { source: null }));
   assert.deepEqual(bare.planKeys, []);
+  assert.equal(bare.live.projectId, path.basename(root), 'no registered id: the route is named after the repository directory');
   const response = await fetch(bare.live.url);
   assert.equal(response.status, 200);
   assert.match(await response.text(), /data-display-state="unavailable"/u);
