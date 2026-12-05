@@ -309,7 +309,7 @@ function isOversizeGenesisSegment(bytes) {
   } catch { return false; }
 }
 
-function parseJournalSegment(bytes, ref = null, { canonical: checkCanonical = true } = {}) {
+function parseJournalSegment(bytes, ref = null, { canonical: checkCanonical = true, kinds = null } = {}) {
   const detail = ref === null ? undefined : { ref };
   if (bytes.length === 0 || (bytes.length > TODO_LIMITS.journalSegmentBytes && !isOversizeGenesisSegment(bytes))) {
     fail('STORE_CORRUPT', bytes.length > 0 ? 'journal_segment_limit_exceeded' : 'journal_empty', detail);
@@ -325,6 +325,9 @@ function parseJournalSegment(bytes, ref = null, { canonical: checkCanonical = tr
     let event;
     try { event = JSON.parse(line); } catch { fail('STORE_CORRUPT', 'journal_json_invalid'); }
     if (known) return event;
+    // l-chain-parse: a reader that wants only some kinds (the cheap outgoing-edge reader) still parses every line as JSON
+    // and still checks the kind, but does not shape-validate an event of a known kind it will not use (about 16 us each).
+    if (kinds !== null && !checkCanonical && !kinds.has(event?.kind) && TODO_PLAN_SCOPED_EVENT_KINDS.includes(event?.kind)) return event;
     let canonical;
     if (checkCanonical) try { canonical = canonicalizeTodoArtifact(event); } catch { fail('STORE_CORRUPT', 'journal_schema_invalid'); }
     if (checkCanonical && line !== canonical) fail('STORE_CORRUPT', 'journal_non_canonical_or_duplicate_key');
@@ -335,12 +338,13 @@ function parseJournalSegment(bytes, ref = null, { canonical: checkCanonical = tr
     }
     return event;
   });
-  acceptedSegments.add(checkCanonical ? strictKey : `read:${digest}`);
+  // A segment read for some kinds only is not fully validated: it must not make a later full read skip its checks.
+  if (kinds === null) acceptedSegments.add(checkCanonical ? strictKey : `read:${digest}`);
   return events;
 }
 
 /** Sealed segments of one chain, in order, each checked for name, digest, range and link. */
-async function readSealedSegments(repoRoot, journalRef, directoryName, { canonical = true } = {}) {
+async function readSealedSegments(repoRoot, journalRef, directoryName, { canonical = true, kinds = null } = {}) {
   const sealedDirectory = path.resolve(repoRoot, path.dirname(journalRef), directoryName);
   const segments = [];
   try {
@@ -357,7 +361,7 @@ async function readSealedSegments(repoRoot, journalRef, directoryName, { canonic
       const [, startText, endText, previousDigest, segmentDigest] = name.match(
         /^(\d{12})-(\d{12})-([0-9a-f]{64})-([0-9a-f]{64})\.jsonl$/u,
       );
-      const events = parseJournalSegment(bytes, ref, { canonical });
+      const events = parseJournalSegment(bytes, ref, { canonical, kinds });
       if (sha256Bytes(bytes) !== segmentDigest) fail('STORE_CORRUPT', 'sealed_segment_digest_mismatch');
       if (events[0].sequence !== Number(startText) || events.at(-1).sequence !== Number(endText)) {
         fail('STORE_CORRUPT', 'sealed_segment_range_mismatch');
@@ -453,11 +457,11 @@ function planScopedJournalRef(journalRef) {
  * `verify: false`（通常の読み・k4）はlifecycle journalと同じく、eventごとのcanonical再確認とhash chain全検証を省く。
  * `todo verify`（`verifyHistory`）だけが`verify: true`で全部を確かめる。
  */
-async function readPlanScopedJournal(repoRoot, journalRef, { verify = true } = {}) {
+async function readPlanScopedJournal(repoRoot, journalRef, { verify = true, kinds = null } = {}) {
   const ref = planScopedJournalRef(journalRef);
   const absolute = path.resolve(repoRoot, ref);
   // s1-seal: sealed segments first, then the active file (same rules as the lifecycle journal).
-  const segments = await readSealedSegments(repoRoot, journalRef, PLAN_SCOPED_SEALED_DIRECTORY, { canonical: verify });
+  const segments = await readSealedSegments(repoRoot, journalRef, PLAN_SCOPED_SEALED_DIRECTORY, { canonical: verify, kinds });
   let bytes = null;
   try {
     const state = await lstat(absolute);
@@ -471,7 +475,7 @@ async function readPlanScopedJournal(repoRoot, journalRef, { verify = true } = {
   // A crash between sealing and the active replacement leaves an active equal to the newest sealed segment.
   const redundant = bytes === null || segments.at(-1)?.bytes.equals(bytes) === true;
   const events = [...segments.flatMap(({ events: entries }) => entries),
-    ...(redundant ? [] : parseJournalSegment(bytes, ref, { canonical: verify }))];
+    ...(redundant ? [] : parseJournalSegment(bytes, ref, { canonical: verify, kinds }))];
   if (!events.every(({ kind }) => TODO_PLAN_SCOPED_EVENT_KINDS.includes(kind))) {
     fail('STORE_CORRUPT', 'plan_scoped_journal_kind_invalid');
   }
@@ -2578,7 +2582,7 @@ async function readOutgoingConnections({ repoRoot }) {
     const files = [path.resolve(repoRoot, planScopedJournalRef(journalRef)),
       path.resolve(repoRoot, path.dirname(journalRef), PLAN_SCOPED_SEALED_DIRECTORY)];
     const events = await memoByFileIdentity(files, async () => (
-      await readPlanScopedJournal(repoRoot, journalRef, { verify: false })
+      await readPlanScopedJournal(repoRoot, journalRef, { verify: false, kinds: OUTGOING_EVENT_KINDS })
     ).events.filter(({ kind }) => OUTGOING_EVENT_KINDS.has(kind)), 'outgoing');
     members.push({ plan_scoped: { events } });
   }
