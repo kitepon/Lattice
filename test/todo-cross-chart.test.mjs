@@ -82,7 +82,7 @@ test('a task waits on another chart: not startable until that task is done, then
   assert.deepEqual(startRefusal.detail.blocking_connections.map(({ kind, ref }) => ({ kind, ref })),
     [{ kind: 'task', ref: 'alpha/a/P' }]);
   assert.equal(startRefusal.detail.blocking_tasks, undefined);
-  assert.deepEqual(ok('beta', ['todo', 'notice', 'list']).notices, []);
+  assert.deepEqual(ok('beta', ['todo', 'notice', 'list']).notices.filter(({ kind }) => kind !== 'audit_finding'), []);
   // A task on another chart is a 接続: the drawing has no edge for it and no skipped-edge notice.
   const { rendered } = await renderTodoGanttForProject({ repoRoot: path.join(root, 'beta'), env });
   assert.ok(!JSON.stringify(rendered).includes('端点を図に描けない'));
@@ -94,7 +94,7 @@ test('a task waits on another chart: not startable until that task is done, then
   assert.deepEqual(ok('beta', ['todo', 'display', 'read', '--open', '--json']).next_ready,
     ok('beta', ['todo', 'status', '--json']).next_ready);
   assert.equal(ok('beta', ['todo', 'show', '--plan', 'b', '--task', 'R', '--json']).prerequisites.ready, true);
-  const [notice] = ok('beta', ['todo', 'notice', 'list']).notices;
+  const [notice] = ok('beta', ['todo', 'notice', 'list']).notices.filter(({ kind }) => kind !== 'audit_finding');
   assert.equal(notice.task_id, 'R');
   assert.deepEqual(notice.triggers.map(({ project_id: p, plan_key: k, task_id: t, kind, event_digest: d }) => [p, k, t, kind, d]),
     [['alpha', 'a', 'P', 'done', done.event_digest]]);

@@ -170,6 +170,7 @@ import {
 import { compileSeamProposalArtifact, declaredConcernSymbols } from './seam-proposal.mjs';
 import { collectSensorEvidence } from './sensor-adapter.mjs';
 import { newTodoNotices, projectTodoNotices, waitInEffect, withTodoPriorityWaits } from './todo-notices.mjs';
+import { AUDIT_KIND, projectAuditNotices } from './todo-chart-audit.mjs';
 import {
   externalCycle, readTodoExternalChart, readTodoExternalTasks, TODO_CHARTS_ROOT_ENV, withTodoExternalTasks,
 } from './todo-external.mjs';
@@ -5000,6 +5001,14 @@ function releasesTasks(argv) {
     || (command === 'connect' && second === 'condition' && ['remove', 'resolve'].includes(argv[2]));
 }
 
+/** i2: every write that changes a plan or a task returns the notices it opened (startable and audit findings). */
+function changesChart(argv) {
+  const [command, second] = argv;
+  return releasesTasks(argv) || revisesPlan(argv)
+    || ['start', 'retract', 'reopen', 'block', 'split', 'function-split'].includes(command)
+    || (command === 'phase' && ['review', 'reject', 'reopen', 'accept', 'close-unaudited', 'baseline'].includes(second));
+}
+
 /** `declared(planKey, taskId)`: whether an enforced plan's witness set records the task's row (unreadable = none). */
 async function declaredWitnessRows(repoRoot, store) {
   const rows = new Map();
@@ -5088,9 +5097,9 @@ async function openNoticeView(repoRoot, env) {
   // Readers return raw records: waits that ended since the file's last write are dropped here.
   const waits = stored.waits.flatMap((record) => record.waits.map((wait) => ({ plan_key: record.plan_key, ...wait })))
     .filter((wait) => waitInEffect(store, wait));
-  const notices = projectTodoNotices(store, {
-    declared, waits,
-  });
+  // The audit findings of the open trees ride the same contract (dfd-finding-handoff); advisory, so a failure costs only them.
+  const audit = await projectAuditNotices({ repoRoot, store }).catch(() => []);
+  const notices = [...projectTodoNotices(store, { declared, waits }), ...audit];
   return { store, notices, waitUnreadable: stored.unreadable };
 }
 
@@ -5226,7 +5235,7 @@ async function noticePriority({ repoRoot, env, planKey, taskId, reason, cancel }
   } else if (!['pending', 'blocked'].includes(task.status)) {
     rest = { state: 'not_pending', status: task.status, since: null, reason: null, notice: null, next_action: null };
   } else {
-    const notice = view.notices.find((entry) => entry.plan_key === planKey && entry.task_id === taskId) ?? null;
+    const notice = view.notices.find((entry) => entry.kind !== AUDIT_KIND && entry.plan_key === planKey && entry.task_id === taskId) ?? null;
     const ready = notice !== null || projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY).next_ready
       .some((entry) => entry.plan_key === planKey && entry.task_id === taskId);
     if (ready) {
@@ -5980,11 +5989,11 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     if (writesTodoStore(argv)) {
       await ensureActiveProjectDashboard({ repoRoot, env, stderr });
     }
-    const before = releasesTasks(argv) ? await openNotices(repoRoot, env).catch(() => null) : null;
+    const before = changesChart(argv) ? await openNotices(repoRoot, env).catch(() => null) : null;
     const written = atomicCommit
       ? await commitTodoStoreMutation({ repoRoot, argv, action, env })
       : await action(repoRoot);
-    const noticed = releasesTasks(argv) ? await withNotices(repoRoot, written, before, env) : written;
+    const noticed = changesChart(argv) ? await withNotices(repoRoot, written, before, env) : written;
     const result = ['done', 'retire', 'reopen'].includes(argv[0]) ? await withWaiters(repoRoot, noticed, env) : noticed;
     if (result !== null) stdout.write(`${plainVerify ? verifyVerdictLine(result) : JSON.stringify(result)}\n`);
     if (!atomicCommit && revisesPlan(argv)) await carryIndependenceAfterRevision({ cwd });
@@ -6008,4 +6017,22 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     }
     return failInternally(error);
   }
+}
+
+/**
+ * bin: `plan create|revise` and a `plan backchain` publish are chart writes too. `run(stdout)` prints the result line; it comes back with the
+ * notices the write opened (a store that did not exist before opens from none). Dry-runs and reads do not call this.
+ */
+export async function runNoticedWrite({ cwd, env, stdout, run }) {
+  const repoRoot = resolveRepoRoot(cwd);
+  const before = repoRoot === null ? null : await openNotices(repoRoot, env)
+    .catch(async () => (await lstat(path.join(repoRoot, '.lattice', 'todo', 'manifest.json')).then(() => true, () => false) ? null : []));
+  let captured = '';
+  const code = await run({ write(value) { captured += value; return true; } });
+  const line = captured.trim();
+  if (code !== 0 || repoRoot === null || line === '') { stdout.write(captured); return code; }
+  let result;
+  try { result = JSON.parse(line); } catch { stdout.write(captured); return code; }
+  stdout.write(`${JSON.stringify(await withNotices(repoRoot, result, before, env))}\n`);
+  return code;
 }

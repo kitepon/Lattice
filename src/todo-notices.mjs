@@ -109,6 +109,7 @@ export function projectTodoNotices(store, { lane = null, declared = () => true, 
       .map(({ agent, since, reason }) => ({ agent, since, reason: reason ?? null }))
       .sort((left, right) => byText(left.agent, right.agent));
     notices.push({
+      kind: 'startable',
       notice_id: digestTodoArtifact([planKey, member.plan.plan_version, task.task_id,
         unique.map(({ event_digest: digest }) => digest)]),
       plan_key: planKey,

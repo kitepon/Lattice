@@ -69,7 +69,7 @@ test('same-plan connect revises the plan body, carries in-progress work and reco
   const result = success(root, ['todo', 'dependency', 'connect', ...edgeArgs('a', 'c'), '--reason', '入力待ち']);
   assert.equal(result.schema, 'lattice.todo_dependency_revision_result.v1');
   assert.deepEqual(Object.keys(result), ['schema', 'project_id', 'plan_key', 'operation', 'from', 'to',
-    'reason', 'actor', 'plan_version', 'revision_digest', 'rebound_task_ids', 'result_digest']);
+    'reason', 'actor', 'plan_version', 'revision_digest', 'rebound_task_ids', 'result_digest', 'notices']);
   assert.equal(result.operation, 'connect');
   assert.deepEqual(result.rebound_task_ids, ['c']);
   const after = await readWork(root);

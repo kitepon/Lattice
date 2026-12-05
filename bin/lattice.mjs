@@ -83,9 +83,9 @@ if (help !== null) {
   } else {
     const { projectCliFailure, runPlanCreate } = await import('../src/project-cli.mjs');
     try {
-      process.exitCode = await runPlanCreate({
-        cwd: process.cwd(), inputRef: flags.input, stdout: process.stdout,
-      });
+      process.exitCode = await noticedWrite(false, (stdout) => runPlanCreate({
+        cwd: process.cwd(), inputRef: flags.input, stdout,
+      }));
     } catch (error) {
       process.exitCode = projectCliFailure(process.stderr, error, { command: 'create', flags });
     }
@@ -174,8 +174,8 @@ if (help !== null) {
     const { runPlanRevise } = await import('../src/plan-revise.mjs');
     const { projectCliFailure } = await import('../src/project-cli.mjs');
     try {
-      process.exitCode = await runPlanRevise({ cwd: process.cwd(), inputRef: flags.input, planKey: flags.plan,
-        dryRun: flags['dry-run'] === true, stdout: process.stdout, env: process.env });
+      process.exitCode = await noticedWrite(flags['dry-run'] === true, (stdout) => runPlanRevise({ cwd: process.cwd(),
+        inputRef: flags.input, planKey: flags.plan, dryRun: flags['dry-run'] === true, stdout, env: process.env }));
       if (process.exitCode === 0 && flags['dry-run'] !== true) {
         await (await import('../src/todo-cli.mjs')).carryIndependenceAfterRevision({ cwd: process.cwd() });
       }
@@ -215,10 +215,10 @@ if (help !== null) {
       process.exitCode = flags.template === true
         ? await (await import('../src/plan-backchain.mjs')).runPlanBackchainTemplate({
           cwd: process.cwd(), planKey: flags.plan ?? null, stdout: process.stdout })
-        : await runPlanBackchain({
+        : await noticedWrite(flags['dry-run'] === true, (stdout) => runPlanBackchain({
           cwd: process.cwd(), inputRef: flags.input ?? null, draftRef: flags.draft ?? null,
-          dryRun: flags['dry-run'] === true, stdout: process.stdout, env: process.env,
-        });
+          dryRun: flags['dry-run'] === true, stdout, env: process.env,
+        }));
       // A published draft/chain revision is a new plan version like `plan revise`: the independence record is carried onto it.
       if (process.exitCode === 0 && flags['dry-run'] !== true && flags.template !== true) {
         await (await import('../src/todo-cli.mjs')).carryIndependenceAfterRevision({ cwd: process.cwd() });
@@ -346,6 +346,13 @@ function withImpliedJson(argv) {
     || (command === 'plan' && (sub === 'revise' || sub === 'backchain')
       && input > 1 && typeof argv[input + 1] === 'string' && !argv[input + 1].startsWith('-'));
   return implied ? [...argv, '--json'] : argv;
+}
+
+// i2: a chart write made outside `todo ...` returns the notices it opened like every other write (dfd-finding-handoff).
+async function noticedWrite(read, run) {
+  if (read) return run(process.stdout);
+  const { runNoticedWrite } = await import('../src/todo-cli.mjs');
+  return runNoticedWrite({ cwd: process.cwd(), env: process.env, stdout: process.stdout, run });
 }
 
 function workingDirectory() {

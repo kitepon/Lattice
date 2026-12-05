@@ -8,7 +8,7 @@ export const HANDOFF_SCHEMA = 'lattice.finding_handoff.v1';
 const HANDOFF_REASONS = new Set(['unused_output', 'duplicate_result', 'planned_provider_has_observation', 'completed_result_matches_planned']);
 
 /** Prerequisite lists inside one plan: hard edges, joins (before waits for each after) and phase accepts. */
-function prerequisites(plan) {
+export function prerequisites(plan) {
   const into = new Map(plan.tasks.map(({ task_id: id }) => [id, new Set()]));
   const wait = (to, from) => { if (into.has(to) && into.has(from)) into.get(to).add(from); };
   const mine = (ref) => ref?.plan_key === plan.plan_key;
@@ -20,7 +20,7 @@ function prerequisites(plan) {
   return into;
 }
 
-function served(into, goals) {
+export function served(into, goals) {
   const seen = new Set();
   const stack = goals.filter((id) => into.has(id));
   while (stack.length > 0) {

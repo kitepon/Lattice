@@ -18,3 +18,23 @@ approval and waits for no answer; the author decides whether and how to tell.
 
 Boundaries kept: no message, DM or approval request is made by Lattice; the draft and ordinary edit contracts are as in
 [dfd-plan-draft](dfd-plan-draft.md) and [dfd-plan-revise](dfd-plan-revise.md); cross-plan edges are outside the span.
+
+
+## Open-tree audit as notices (i2, Owner 2026-12-05, Snow White's contract)
+
+Purpose: the cleanup of dead ends no longer depends on someone editing the right span. On every write that changes a plan or a task, Plan audits
+only the open trees (the same open/closed split as `display read --open`: a tree of `projectTodoTrees` with `finished < total`; closed
+trees stay in history and are never audited) and turns each finding into one notice for the flagged task's lane. Advisory only: it never blocks a
+write, readiness or completion, the machine deletes nothing, Lattice sends no message. One delivery route: the existing notice contract
+([dfd-done-notice](dfd-done-notice.md)): returned in `notices` of the write, listed by `todo notice list`, acknowledged by `todo notice ack`;
+BellTeam's relay forwards it like a startable notice.
+
+| Owner / step | Input / read | Output / decision | Failure / recovery |
+|---|---|---|---|
+| Plan: `projectAuditNotices({repoRoot, store})` (`todo-chart-audit.mjs`; reads each open plan's backchain binding file) | Store view, `projectTodoTrees` (open trees), per plan with an open task: `readPlanBackchainBinding`, in-plan hard edges, joins, phase accepts, cross-plan edges, task states and lanes, `readTodoChartMeta().created_by` | Findings over unfinished tasks of open trees: `unused_output` (a plan bound to a goal: the task is not reached from the goal results' provider tasks through the plan's own edges, joins and phase accepts; a light edit does not rewrite the chain, so the plan's edges are the truth), `duplicate_result` (in-plan predecessors of one task whose chain results have the identical capability and acceptance; each lists the others in `related_task_ids`), `goal_not_declared` (a plan with no recorded goal: the task is the end of an open tree: nothing in the plan, no join and no cross-plan edge waits for it). A task with no lane has no recipient and gets no notice. | An unreadable binding reads as no goal for that plan; nothing is refused. |
+| Plan: the notice | One finding | `lattice.todo_notice` shape of the startable notice plus `kind: "audit_finding"`, `finding`, `why`, `proposed_change` (English; the wording of the finding handoff), `related_task_ids`, `chart_owner` (K4 `created_by` or null; named so the task owner knows whom to report to, never a recipient), `waiting: []`, `waiting_digest` = the no-waiters digest, `triggers: []`, one-line `summary` ("<plan>/<task> 「<title>」: <why>. Proposed: <proposed_change>. Report this to the chart owner <chart_owner>."), `next_action` (the command of the proposal). `lane` = the flagged task's lane = the only recipient. `notice_id` = sha256 of canonical `["audit_finding", plan_key, task_id, finding, sorted related_task_ids]`: stable across edits and plan versions while the finding is the same, new when the finding changes. Startable notices gain `kind: "startable"`; a notice without `kind` is startable. | — |
+| Plan: where it appears | `openNoticeView` = startable notices + audit notices | `notice list [--lane L]` (unacked by default), `notice ack --lane L --notice id` (key = notice_id + no-waiters digest, recipients [lane]; no Store format change), and `notices` of the result of every write that changes a plan or a task (`done`, `retire`, `start`, `retract`, `reopen`, `block`, `unblock`, phase writes, `revise*`, `split`, `predecessor`, `dependency`, `plan create|revise`, `plan backchain` publish): the notices open after the write and not before it. `connect priority` still looks only at startable notices. | A projection failure after a committed write gives `notices: null` + `notices_unavailable`; `notice list` recovers. |
+| Close | the finding no longer holds | The notice is simply not listed (task linked to a goal, retired, finished, tree closed). An acked finding stays quiet until it changes (new id). | — |
+
+Cost: two reads of the Store view per write (before and after, as the release notices already do) plus one small binding-file read per plan with an
+open task; measured on a copy of the bellteam chart in the PR.
