@@ -328,7 +328,7 @@ async function resolveProjectState({ cwd, cliVersion, diagnoseStructureArtifacts
     const next = activeRuns.length > 0
       ? { command: 'lattice session-context --json', reason: 'active_run_present' }
       : todo.next_ready.length > 0
-        ? { command: `lattice todo start --plan ${todo.next_ready[0].plan_key} --task ${todo.next_ready[0].task_id}${todo.next_ready.length > 1 ? ' --parallel-frontier' : ''}`,
+        ? { command: `lattice todo start --plan ${todo.next_ready[0].plan_key} --task ${todo.next_ready[0].task_id}`, // --parallel-frontier is an optional policy record, never needed to start (README, product contract)
           reason: todo.next_ready.length > 1 ? 'parallel_frontier_present' : 'next_ready_present' }
         // 監査／構造finalization待ちが在る限り「残作業なし」と答えない。優先順位は
         // active_run > next_ready > structure finalization > audit_pending > なし。
