@@ -501,9 +501,12 @@ viewerは既定で日本語、`?lang=en`で英語を返す。hubの英語ペー�
 viewerの未知GETで`Accept`が`text/html`を含む場合は、HTTP 404のままLatticeのブランドと
 `/projects/`への戻り先を持つHTMLを返す（hubが中継した要求では`https://kitepon.dev/`への戻り先も持つ）。
 HTMLを要求しないclientには、従来の`lattice.todo_gantt_http_error.v1` JSON 404を維持する。
-公開hubも同じで、未知のrouteと未登録・オフラインのprojectへの`Accept: text/html`のGETは、HTTPのstatus
-（404／503）のままhubのブランドと`/projects/`・`https://kitepon.dev/`への戻り先を持つHTMLを返し、HTMLを要求しない
-client（bridge・監視）には従来の`lattice.bridge_hub_http_error.v1` JSONを維持する。
+公開hubも同じで、未知のroute、未登録・オフラインのproject、応答しない端末（接続拒否502・打ち切り504）への
+`Accept: text/html`の要求は、HTTPのstatus（404／503／502／504）のままhubのブランドと一覧・kitepon.devへの戻り先を
+持つHTMLを返し、HTMLを要求しないclient（bridge・監視）には従来の`lattice.bridge_hub_http_error.v1` JSONを維持する。
+このページは、pathが`/en/`配下か`?lang=en`の時は英語（戻り先は`/en/projects/`・`https://kitepon.dev/en`）、
+それ以外は日本語（`/projects/`・`https://kitepon.dev/`）で出す。応答ヘッダーを送った後の失敗（SSEを含む）は
+ページを書かず接続を切る。
 content negotiationは表示面だけの加算であり、未知URLを200へ丸めず、他methodや他errorの契約を
 暗黙に変更しない。
 `todo gantt`と`todo gantt status`は`STATIC_GANTT_RETIRED`で拒否する。project別HTMLとsidecarを

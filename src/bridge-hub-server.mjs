@@ -189,28 +189,74 @@ function respondHubHtml(response, status, html) {
   response.end(html);
 }
 
+// What the branded page says, per language. The JSON `message` keeps the Japanese text.
+const HUB_NOTICE_TEXT = Object.freeze({
+  ja: Object.freeze({
+    routeNotFound: ['ページが見つかりません', '指定されたページは、この公開工程表にはありません。'],
+    projectNotFound: ['プロジェクトが見つかりません', '指定されたプロジェクトはhubに登録されていません。'],
+    projectOffline: ['プロジェクトは現在オフラインです',
+      '配信元の端末が現在オフラインです。heartbeatの再送または端末の起動状態を確認してください。'],
+    upstream: ['このプロジェクトの端末に、いまはつながりません',
+      '配信元の端末から応答がありません。しばらくしてから、もう一度開いてください。'],
+    projectId: (id) => `（プロジェクトID: ${id}）`,
+  }),
+  en: Object.freeze({
+    routeNotFound: ['Page not found', 'This public plan has no page at that address.'],
+    projectNotFound: ['Project not found', 'No project with this ID is registered on the hub.'],
+    projectOffline: ['This project is offline',
+      'The terminal that serves this project is offline right now. Check that it is running and sending its heartbeat.'],
+    upstream: ["This project's terminal cannot be reached right now",
+      'The terminal that serves this project is not answering. Please try again later.'],
+    projectId: (id) => ` (project ID: ${id})`,
+  }),
+});
+
+function wantsHtml(incoming) {
+  return String(incoming.headers.accept ?? '').toLowerCase().includes('text/html');
+}
+
+// English under /en/ or with ?lang=en, the same switch the viewer and the landing use (F2).
+function requestLang(requestUrl) {
+  const url = new URL(requestUrl, 'http://hub.invalid');
+  return url.pathname.startsWith('/en/') || url.searchParams.get('lang') === 'en' ? 'en' : 'ja';
+}
+
+function respondNotice(response, status, code, requestUrl, [title, message]) {
+  respondHubHtml(response, status, renderBridgeHubNotice({ status, code, title, message,
+    requestPath: requestUrl.split('?', 1)[0], lang: requestLang(requestUrl) }));
+}
+
 // A browser gets the branded page with a way back (docs/00_product-contract.md); every other
 // client keeps the JSON error.
 function respondRouteNotFound(incoming, response, requestUrl) {
-  if (!String(incoming.headers.accept ?? '').toLowerCase().includes('text/html')) {
+  if (!wantsHtml(incoming)) {
     respondError(response, 404, 'BRIDGE_HUB_ROUTE_NOT_FOUND');
     return;
   }
-  respondHubHtml(response, 404, renderBridgeHubNotice({ status: 404, code: 'BRIDGE_HUB_ROUTE_NOT_FOUND',
-    title: 'ページが見つかりません', message: '指定されたページは、この公開工程表にはありません。',
-    requestPath: requestUrl.split('?', 1)[0] }));
+  respondNotice(response, 404, 'BRIDGE_HUB_ROUTE_NOT_FOUND', requestUrl,
+    HUB_NOTICE_TEXT[requestLang(requestUrl)].routeNotFound);
 }
 
-function respondProjectStatus(incoming, response, status, code, projectId, requestPath, message) {
-  const accept = String(incoming.headers.accept ?? '').toLowerCase();
-  if (!accept.includes('text/html')) {
+function respondProjectStatus(incoming, response, status, code, projectId, requestUrl) {
+  const key = status === 404 ? 'projectNotFound' : 'projectOffline';
+  if (!wantsHtml(incoming)) {
     response.writeHead(status, JSON_HEADERS);
-    response.end(`${JSON.stringify({ schema: HUB_HTTP_ERROR_SCHEMA, code, project_id: projectId, message })}\n`);
+    response.end(`${JSON.stringify({ schema: HUB_HTTP_ERROR_SCHEMA, code, project_id: projectId,
+      message: HUB_NOTICE_TEXT.ja[key][1] })}\n`);
     return;
   }
-  respondHubHtml(response, status, renderBridgeHubNotice({ status, code,
-    title: status === 404 ? 'プロジェクトが見つかりません' : 'プロジェクトは現在オフラインです',
-    message: `${message}（プロジェクトID: ${projectId}）`, requestPath }));
+  const text = HUB_NOTICE_TEXT[requestLang(requestUrl)];
+  respondNotice(response, status, code, requestUrl, [text[key][0], `${text[key][1]}${text.projectId(projectId)}`]);
+}
+
+// F1 (UX re-check 2026-12-06): the terminal went away before answering. Once the upstream has sent
+// headers (an SSE stream included) respondError only drops the connection; no page is written.
+function respondUpstreamError(incoming, response, status, code, requestUrl) {
+  if (response.headersSent || !wantsHtml(incoming)) {
+    respondError(response, status, code);
+    return;
+  }
+  respondNotice(response, status, code, requestUrl, HUB_NOTICE_TEXT[requestLang(requestUrl)].upstream);
 }
 
 // Registration and expiry share the read -> apply -> write critical section
@@ -597,13 +643,11 @@ export async function startBridgeHubServer({
     const projected = projectBridgeHubRegistry({ registry: entries, now: now(), ttlMs });
     const entry = projected.find((candidate) => candidate.project_id === projectId);
     if (entry === undefined) {
-      respondProjectStatus(incoming, response, 404, 'BRIDGE_HUB_PROJECT_NOT_FOUND', projectId, requestUrl,
-        '指定されたプロジェクトはhubに登録されていません。');
+      respondProjectStatus(incoming, response, 404, 'BRIDGE_HUB_PROJECT_NOT_FOUND', projectId, requestUrl);
       return;
     }
     if (entry.status === 'offline') {
-      respondProjectStatus(incoming, response, 503, 'BRIDGE_HUB_PROJECT_OFFLINE', projectId, requestUrl,
-        '配信元の端末が現在オフラインです。heartbeatの再送または端末の起動状態を確認してください。');
+      respondProjectStatus(incoming, response, 503, 'BRIDGE_HUB_PROJECT_OFFLINE', projectId, requestUrl);
       return;
     }
     const targetHost = entry.address.includes(':') ? `[${entry.address}]` : entry.address;
@@ -637,10 +681,11 @@ export async function startBridgeHubServer({
     proxyRequest.once('error', (error) => {
       clearTimeout(timer);
       if (error?.code === 'BRIDGE_HUB_UPSTREAM_CONNECT_TIMEOUT' || error?.code === 'BRIDGE_HUB_UPSTREAM_HEADERS_TIMEOUT') {
-        respondError(response, 504, error.code);
+        respondUpstreamError(incoming, response, 504, error.code, requestUrl);
         return;
       }
-      respondError(response, 502, error?.code === 'ECONNREFUSED' ? 'BRIDGE_HUB_UPSTREAM_REFUSED' : 'BRIDGE_HUB_PROXY_FAILED');
+      respondUpstreamError(incoming, response, 502,
+        error?.code === 'ECONNREFUSED' ? 'BRIDGE_HUB_UPSTREAM_REFUSED' : 'BRIDGE_HUB_PROXY_FAILED', requestUrl);
     });
     incoming.once('aborted', () => proxyRequest.destroy());
     response.once('close', () => {
