@@ -117,6 +117,10 @@ triggers). The notice id rule is unchanged (digest over the trigger digests), so
 after the other chart's done and keeps its id. A write in the waiting chart does not see the other chart's done as
 "released by this write", so mutation `notices` do not carry it; `notice list` does (Flora's recovery read).
 
+## Audit findings (i2, 2026-12-05)
+
+The same notice contract also carries audit findings of the open trees (`kind: "audit_finding"`, recipient = the flagged task's lane): shape, id rule, triggers and ack in [finding handoff](dfd-finding-handoff.md#open-tree-audit-as-notices-i2-owner-2026-12-05-snow-whites-contract). Startable notices gain `kind: "startable"`; delivery, ack and the `notices` of a write result are unchanged.
+
 ## Out of scope
 
 Script/CI completion notices (Trony); delivery code (Flora); notices for tasks with no prerequisite (a wait on such a task answers `startable_now`);

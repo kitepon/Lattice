@@ -54,7 +54,7 @@ test('done returns notices for the released tasks, cross-plan included; a later 
   assert.equal(q.next_action, 'lattice todo start --plan a --task Q');
   // S waited on nothing: no notice. A repeated done appends nothing and releases nothing.
   assert.equal(done.notices.some(({ task_id: id }) => id === 'S'), false);
-  assert.deepEqual(success(root, ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'merged']).notices, []);
+  assert.deepEqual(success(root, ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'merged']).notices.filter(({ kind }) => kind !== 'audit_finding'), []);
   // Another process (this test, not the CLI that wrote) projects the same notice from the Store.
   const later = projectTodoNotices(await readTodoStore({ repoRoot: root }), { lane: 'bot-b' });
   assert.deepEqual(later.map(({ notice_id: id }) => id), [q.notice_id]);
@@ -67,7 +67,7 @@ test('re-earned readiness is a new notice; an enforced plan without a row offers
   const root = await fixture(context);
   success(root, ['todo', 'independence', 'mode', '--plan', 'b', '--set', 'enforced', '--reason', 'gates']);
   success(root, ['todo', 'start', '--plan', 'a', '--task', 'P']);
-  const first = success(root, ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'one']).notices
+  const first = success(root, ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'one']).notices.filter(({ kind }) => kind !== 'audit_finding')
     .find(({ task_id: id }) => id === 'R');
   assert.match(first.next_action, /^lattice todo independence witness declare --plan b --task R /u);
   assert.match(first.next_action, /--owns <path>#<function>\[,\.\.\.\] \[--reads <path>#<function>,\.\.\.\]$/u);
@@ -76,7 +76,7 @@ test('re-earned readiness is a new notice; an enforced plan without a row offers
   assert.deepEqual(projectTodoNotices(await readTodoStore({ repoRoot: root }), { lane: 'bot-c' }), []);
   // retract-anyone: a reopened task is unstarted; the redo records a start.
   success(root, ['todo', 'start', '--plan', 'a', '--task', 'P']);
-  const second = success(root, ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'two']).notices
+  const second = success(root, ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'two']).notices.filter(({ kind }) => kind !== 'audit_finding')
     .find(({ task_id: id }) => id === 'R');
   assert.notEqual(second.notice_id, first.notice_id);
 });
@@ -84,16 +84,16 @@ test('re-earned readiness is a new notice; an enforced plan without a row offers
 test('notice list shows unacked notices per lane or for every lane; ack hides them and reports closed ids', async (context) => {
   const root = await fixture(context);
   success(root, ['todo', 'start', '--plan', 'a', '--task', 'P']);
-  const released = success(root, ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'merged']).notices;
+  const released = success(root, ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'merged']).notices.filter(({ kind }) => kind !== 'audit_finding');
   const all = success(root, ['todo', 'notice', 'list']);
   assert.equal(all.schema, 'lattice.todo_notice_list_result.v1');
-  assert.deepEqual([all.lane, all.notices.map(({ notice_id: id, acked }) => [id, acked])],
+  assert.deepEqual([all.lane, all.notices.filter(({ kind }) => kind !== 'audit_finding').map(({ notice_id: id, acked }) => [id, acked])],
     [null, released.map(({ notice_id: id }) => [id, false])]);
   const q = released.find(({ task_id: id }) => id === 'Q').notice_id;
   const acked = success(root, ['todo', 'notice', 'ack', '--lane', 'bot-b', '--notice', q, '--json']);
   assert.deepEqual([acked.acked, acked.already, acked.closed], [[q], [], []]);
-  assert.deepEqual(success(root, ['todo', 'notice', 'list', '--lane', 'bot-b']).notices, []);
-  assert.deepEqual(success(root, ['todo', 'notice', 'list', '--lane', 'bot-b', '--include-acked']).notices
+  assert.deepEqual(success(root, ['todo', 'notice', 'list', '--lane', 'bot-b']).notices.filter(({ kind }) => kind !== 'audit_finding'), []);
+  assert.deepEqual(success(root, ['todo', 'notice', 'list', '--lane', 'bot-b', '--include-acked']).notices.filter(({ kind }) => kind !== 'audit_finding')
     .map(({ notice_id: id, acked: flag }) => [id, flag]), [[q, true]]);
   assert.deepEqual(success(root, ['todo', 'notice', 'ack', '--lane', 'bot-b', '--notice', q]).already, [q]);
   // The ack is host-local: the Store stays git-clean for the next write.

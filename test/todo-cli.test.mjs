@@ -463,7 +463,8 @@ test('authoring CLIはclosed遷移をappendしmutation resultをdigest束縛す�
     ];
     if (kind === 'start') keys.push('design_memo', 'done_condition', 'note_context', 'structure_context');
     // notice-impl: writes that can release a task carry the tasks they made startable.
-    if (['done', 'retire', 'unblock'].includes(kind)) keys.push('notices');
+    // i2: every write that changes a plan or a task returns the notices it opened (startable and audit findings).
+    if (['start', 'done', 'retire', 'unblock', 'retract', 'reopen', 'block'].includes(kind)) keys.push('notices');
     // retract-anyone: a reopen names the start that redoes the task.
     if (kind === 'reopen') keys.push('next_action');
     // block says what to use first: 前工程 (predecessor add) or 接続 (connect condition add); ブロック is the last resort.
