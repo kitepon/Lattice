@@ -78,7 +78,8 @@ test('動的rendererの既定scopeは完走した枝を畳み、allは全件描�
     assert.match(shownDiagram(html), /data-task-id="T1"/u);
     assert.match(shownDiagram(html), /data-task-id="T2"/u);
     // seam proposal artifactが無くても生成でき、「提案なし」ではなく未生成guidanceを出す。
-    assert.match(html, /seam_proposal_unrecorded/u);
+    assert.match(html, /<strong>分割案はまだ作られていません<\/strong>/u);
+    assert.doesNotMatch(html, /<code>seam_proposal_unrecorded<\/code>/u);
     assert.match(html, /このplanのseam提案はまだ生成していない/u);
     assert.match(html, /lattice todo seam-proposal compile --plan /u);
   }

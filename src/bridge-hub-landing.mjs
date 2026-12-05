@@ -41,7 +41,6 @@ const LANDING_COPY = Object.freeze({
     diagramLabel: '衝突した2つのタスクの境界を分割し、並列の2経路へ再コンパイルする図',
     liveTitle: 'ライブ工程表',
     liveCaption: 'この一覧は、Latticeが管理している実プロジェクトの公開データから、いまこの瞬間に生成されています。開くと各工程の現在地が見られます。この一覧自体が動作デモです。',
-    hostPrefix: '配信元',
     statusOnline: 'オンライン',
     statusOffline: 'オフライン',
     empty: 'いまは公開中の端末がありません。少し待ってから再読み込みしてください。',
@@ -71,7 +70,6 @@ const LANDING_COPY = Object.freeze({
     diagramLabel: 'Diagram: two colliding tasks are split at the boundary and recompiled into two parallel routes',
     liveTitle: 'Live plans',
     liveCaption: 'This list is compiled at this very moment from public data of real projects managed by Lattice itself. Open one to see where the work stands. The list is the demo.',
-    hostPrefix: 'served by',
     statusOnline: 'ONLINE',
     statusOffline: 'OFFLINE',
     empty: 'No terminals are publishing right now. Check back in a moment.',
@@ -121,8 +119,7 @@ h2{margin:0 0 18px;font-size:1.28rem;letter-spacing:-.01em}
 .plans a:hover{border-color:var(--cobalt);transform:translateY(-1px)}
 .plans a:focus-visible{outline:2px solid var(--cobalt);outline-offset:2px}
 .plans strong{font-size:1.04rem;overflow-wrap:anywhere}
-.plans .host{grid-column:1;font-size:.76rem;color:var(--ink-soft);overflow-wrap:anywhere}
-.plans .pill{grid-column:2;grid-row:1/span 2;justify-self:end;padding:3px 10px;border-radius:999px;font-size:.72rem;font-weight:800;letter-spacing:.06em}
+.plans .pill{grid-column:2;justify-self:end;padding:3px 10px;border-radius:999px;font-size:.72rem;font-weight:800;letter-spacing:.06em}
 .pill.online{color:var(--orange-deep);background:var(--orange-soft)}
 .pill.offline{color:var(--ink-soft);background:rgba(17,27,53,.07)}
 .empty{padding:18px 20px;border:1px dashed var(--line);border-radius:12px;color:var(--ink-soft)}
@@ -189,7 +186,6 @@ function landingPlanList(copy, projects, displayNames) {
     return `<li><a href="${escapeHtml(href)}">`
       + `<strong>${escapeHtml(title)}</strong>`
       + `<span class="pill ${online ? 'online' : 'offline'}">${escapeHtml(online ? copy.statusOnline : copy.statusOffline)}</span>`
-      + `<span class="host">${escapeHtml(copy.hostPrefix)}: ${escapeHtml(project.display_name)}</span>`
       + `</a></li>`;
   }).join('');
   return `<ul class="plans">${rows}</ul>`;

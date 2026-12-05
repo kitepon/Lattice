@@ -97,7 +97,7 @@ export function summarizeIndependence(layout) {
 /** 記録が無いときだけADR 0063の既定をそのまま述べる。 */
 export function dispatchBasis(summary) {
   if (summary === null) {
-    return 'ready frontier全件が既定です。一部だけを直列着手する場合は理由が必要です。';
+    return '既定では、今すぐ着手できる工程を全部同時に始めます。一部だけを順に始める場合は理由が必要です。';
   }
   const parts = [`検証済み並列 ${summary.verifiedTaskCount}工程`];
   if (summary.serializePairCount > 0) parts.push(`要直列 ${summary.serializePairCount}組`);
@@ -107,8 +107,8 @@ export function dispatchBasis(summary) {
 
 const COVERAGE_REASON = Object.freeze({
   missing: 'このplanには独立性の記録がまだありません。',
-  stale: '記録はありますが、その後のdiffで失効しています。',
-  superseded: '記録は旧plan versionのもので、現在のtopologyには読めません。',
+  stale: '記録はありますが、その後のコード変更で失効しています。',
+  superseded: '記録は計画の古い版のもので、今の工程のつながりには当てはまりません。',
 });
 
 /**
@@ -213,10 +213,10 @@ export function renderRightPane(
   const ready = semanticNodes.filter((node) => node.visibility.next_ready);
   const independenceSummary = summarizeIndependence(layout);
   const readyHeadline = ready.length > 1
-    ? `<p class="readiness-note"><strong>同時dispatch推奨:</strong> ${ready.length}工程。${escapeHtmlText(dispatchBasis(independenceSummary))}</p>`
+    ? `<p class="readiness-note"><strong>同時着手の推奨:</strong> ${ready.length}工程。${escapeHtmlText(dispatchBasis(independenceSummary))}</p>`
     : ready.length === 1
       ? '<p class="readiness-note"><strong>着手候補:</strong> 1工程です。</p>'
-      : '<p class="readiness-note">現在のready frontierは空です。</p>';
+      : '<p class="readiness-note">今すぐ着手できる工程はありません。</p>';
   // ready件数によらず、記録があるなら内訳を述べる。1件の時だけ黙ると、
   // その1件が未検査でも「候補が1つある」としか伝わらない。
   const independenceNote = independenceSummary === null || ready.length > 1 ? ''
@@ -242,8 +242,8 @@ export function renderRightPane(
       ? `元plan: ${sourceRef}${sourceLine} — 行対応を確認済み`
       : `元plan: ${sourceRef}${sourceLine} — 行対応を確認できないため、本文位置との対応は表示していません`;
     const readiness = node?.visibility.next_ready
-      ? `<p class="readiness-note">ready frontierの一員です。${ready.length > 1 ? '他のready工程と同時着手できるかは下の並列可否で判断してください。' : '現在の唯一の着手候補です。'}</p>`
-      : incoming.get(key).length === 0 ? '<p class="readiness-note">登録済みの前提工程はありません。図だけではdispatch可否を判定しません。</p>' : '';
+      ? `<p class="readiness-note">${ready.length > 1 ? '今すぐ着手できる工程の一つです。着手できる他の工程と同時に始められるかは、下の並列可否で判断してください。' : '今すぐ着手できる工程はこれだけです。'}</p>`
+      : incoming.get(key).length === 0 ? '<p class="readiness-note">登録済みの前提工程はありません。図だけでは着手してよいかを判定しません。</p>' : '';
     const independenceNote = renderIndependenceNote(
       section.ref, node, independenceSummary, section.state.status,
     );
@@ -281,7 +281,7 @@ export function renderDiagramLegend(presentation, layout = null, expandable = fa
     : '<span>∥ 独立検証済</span><span>⛓ 要直列</span><span>? 未検査</span>';
   // 独立性の記録がある間は「全件同時dispatchが既定」と無条件に述べない（ADR 0129 Decision 3）。
   const dispatchSentence = layout.independence === null
-    ? 'ready frontierは全件同時dispatchが既定です。未登録の資源・host制約によりsubsetだけを選ぶ場合は理由を記録します。'
+    ? '今すぐ着手できる工程は、全部同時に始めるのが既定です。登録していない資源や、作業する側の制約で一部だけを選ぶ場合は、理由を記録します。'
     : '同時着手できるかはカードの並列可否で判断してください。未検査の工程は依存線が無くても並列可の根拠になりません。';
-  return `<div class="diagram-legend" aria-label="工程図の凡例">${noticesBanner}<span>${statusMarkup('pending', ' 未着手')}</span><span>${statusMarkup('in-progress', ' 作業中')}</span><span>${statusMarkup('done', ' 完了')}</span><span>${statusMarkup('blocked', ' ブロック中')}</span><span>破線枠: ready frontier</span>${independenceLegend}<span>太線: 構造上の最長依存鎖</span><span>半円: 非接触の線交差</span><span>黒丸: 論理上の合流</span>${foldChip}${categoryDetails}${foldNote}<p>縦方向は時間ではなく、登録済み依存関係による工程段階です。${dispatchSentence}構造上の最長依存鎖は各工程を同じ重みとして数え、実時間・工数・納期を表しません。</p></div>`;
+  return `<div class="diagram-legend" aria-label="工程図の凡例">${noticesBanner}<span>${statusMarkup('pending', ' 未着手')}</span><span>${statusMarkup('in-progress', ' 作業中')}</span><span>${statusMarkup('done', ' 完了')}</span><span>${statusMarkup('blocked', ' ブロック中')}</span><span>破線枠: 今すぐ着手できる工程</span>${independenceLegend}<span>太線: 構造上の最長依存鎖</span><span>半円: 非接触の線交差</span><span>黒丸: 論理上の合流</span>${foldChip}${categoryDetails}${foldNote}<p>縦方向は時間ではなく、登録済み依存関係による工程段階です。${dispatchSentence}構造上の最長依存鎖は各工程を同じ重みとして数え、実時間・工数・納期を表しません。</p></div>`;
 }

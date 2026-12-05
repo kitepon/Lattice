@@ -4,7 +4,8 @@ import test from 'node:test';
 import { degradedBannerHtml, emptyStateHtml } from '../src/todo-gantt-display.mjs';
 import { englishGanttHtml, translateText } from '../src/todo-gantt-english.mjs';
 import { dispatchBasis, renderDiagramLegend, renderIndependenceNote } from '../src/todo-gantt-html-independence.mjs';
-import { noticesBannerHtml, renderConnectionArea, renderConnectionChips, renderPhaseProgress } from '../src/todo-gantt-html-shared.mjs';
+import { noticesBannerHtml, renderConnectionArea, renderConnectionChips, renderPhaseProgress, renderSeamProposalOverview } from '../src/todo-gantt-html-shared.mjs';
+import { SEAM_PROPOSAL_GUIDANCE_CODES, todoIndependenceGuidance } from '../src/todo-independence-guidance.mjs';
 
 const JAPANESE = /[　-ヿ一-鿿＀-￯]/u;
 const left = (html) => englishGanttHtml(html).replace(/<[^>]*>/gu, ' ').match(/\S*[　-ヿ一-鿿＀-￯]\S*/gu) ?? [];
@@ -28,6 +29,18 @@ test('F2: the viewer states beyond the default page come out in English', () => 
     renderPhaseProgress({ members: ['gate_ready', 'reviewing', 'rejected', 'accepted'].map((status, index) => ({
       plan: { plan_key: `p${index}`, schema: 'lattice.todo_plan.v4', tasks: [], phases: [] },
       tasks: [], phases: [{ phase_id: 'terminal-audit', status }] })) }),
+    // F12: every Phase state and the gate policies Lattice names come out in words in both languages.
+    renderPhaseProgress({ members: [{
+      plan: { plan_key: 'p', schema: 'lattice.todo_plan.v5', tasks: [], phases: ['heavy', 'standard', 'light', 'terminal-audit', 'heavy', 'heavy', 'heavy']
+        .map((policy, index) => ({ phase_id: `ph${index}`, title: 'x', gate_policy: policy })) },
+      tasks: [], phases: ['locked', 'active', 'gate_ready', 'reviewing', 'accepted', 'rejected', 'closed_unaudited']
+        .map((status, index) => ({ phase_id: `ph${index}`, status })) }] }).replaceAll('<strong>x</strong>', ''),
+    renderSeamProposalOverview({ seam_proposals: { plans: [
+      ...SEAM_PROPOSAL_GUIDANCE_CODES.map((code, index) => ({ plan_key: `p${index}`, coverage: 'missing', component_count: 0,
+        components: [], guidance: todoIndependenceGuidance(code) })),
+      { plan_key: 'q', coverage: 'verified', component_count: 3, guidance: todoIndependenceGuidance('seam_proposal_verified'),
+        components: ['seam_candidate', 'intentional_serial', 'unknown_requires_evidence'].map((verdict) => ({ verdict,
+          conflicts: [], unknowns: [], reasons: [], proposed_surfaces: [], affected_tests: [], task_ids: [] })) }] } }),
     renderDiagramLegend(null, { independence: {}, scope: { folded_task_count: 2 } }, true),
     renderDiagramLegend(null, { independence: null, scope: { folded_task_count: 2 } }, false),
     noticesBannerHtml([
@@ -47,7 +60,7 @@ test('F2: the viewer states beyond the default page come out in English', () => 
 test('F2: text an author wrote is kept unless it is exactly one of the viewer phrases', () => {
   assert.equal(translateText('完了した作業のまとめ'), '完了した作業のまとめ');
   assert.equal(translateText(' 作業中 '), ' In progress ');
-  assert.ok(!JAPANESE.test(translateText('工程t1。完了。dev。題名。正規ID main/t1。ready frontierの同時dispatch候補。並列可否は要直列').replace('題名', '')));
+  assert.ok(!JAPANESE.test(translateText('工程t1。完了。dev。題名。正規ID main/t1。今すぐ着手できる工程。並列可否は要直列').replace('題名', '')));
   const data = '<script type="application/json" id="todo-gantt-data">{"title":"概要"}</script>';
   assert.equal(englishGanttHtml(data), data);
 });

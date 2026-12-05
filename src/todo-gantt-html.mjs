@@ -4,7 +4,7 @@ import { auditPendingPhasesOf } from './todo-audit-pending.mjs';
 import { serializeJsonForScript } from './todo-markdown-renderer.mjs';
 import { renderTodoGanttSvg, TODO_GANTT_STATUS_PRESENTATION } from './todo-gantt-svg.mjs';
 import { renderDiagramLegend, renderRightPane } from './todo-gantt-html-independence.mjs';
-import { escapeHtmlAttribute, escapeHtmlText, noticesBannerHtml, refKey } from './todo-gantt-html-shared.mjs';
+import { escapeHtmlAttribute, escapeHtmlText, noticesBannerHtml, phaseStatusLabel, refKey } from './todo-gantt-html-shared.mjs';
 import { CSS, NESTED_CSS } from './todo-gantt-html-style.mjs';
 import { TODO_STRUCTURE_PRESENTATION_SCHEMA } from './todo-structure-presentation.mjs';
 import { splitLabelsOf } from './todo-split-labels.mjs';
@@ -40,7 +40,7 @@ function projectDisplayName(readModel, metadata) {
 function renderAuditPendingChip(readModel) {
   const pending = auditPendingPhasesOf(readModel);
   if (pending.length === 0) return '';
-  const label = ({ plan_key: planKey, phase_id: phaseId, status }) => `${planKey}/${phaseId} (${status})`;
+  const label = ({ plan_key: planKey, phase_id: phaseId, status }) => `${planKey}/${phaseId}（${phaseStatusLabel(status)}）`;
   // 残件数は書かない——先頭の`N件`が既に全体を数えており、「ほかM件」はその引き算でしかない。
   // 幅は有限なので、同じことを二度言う分だけplan名が削れる。
   const text = `監査前 ${pending.length}件: ${label(pending[0])}`;

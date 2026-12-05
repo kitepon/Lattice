@@ -1,3 +1,4 @@
+import { PHASE_STATUS_LABEL, SEAM_GUIDANCE_LABEL } from './todo-gantt-html-shared.mjs';
 import { SEAM_PROPOSAL_GUIDANCE_CODES, todoIndependenceGuidance } from './todo-independence-guidance.mjs';
 
 /**
@@ -16,8 +17,8 @@ const SEVERABILITY = Object.freeze({ コードの分割で並列化しうる: 'c
   共有状態のため直列必須: 'must run in series (shared state)' });
 const COVERAGE = Object.freeze({
   'このplanには独立性の記録がまだありません': 'This plan has no independence record yet.',
-  '記録はありますが、その後のdiffで失効しています': 'A record exists, but later changes made it stale.',
-  '記録は旧plan versionのもので、現在のtopologyには読めません': 'The record is for an older plan version and does not apply to the current topology.',
+  '記録はありますが、その後のコード変更で失効しています': 'A record exists, but later code changes made it stale.',
+  '記録は計画の古い版のもので、今の工程のつながりには当てはまりません': 'The record is for an older version of the plan and does not fit how the tasks connect now.',
 });
 const BINDING_HINT = 'The declaration is in the witness set; it reaches the proposal only after independence compile and seam-proposal compile run again.';
 const SEAM_GUIDANCE_EN = Object.freeze({
@@ -32,6 +33,23 @@ const SEAM_GUIDANCE_EN = Object.freeze({
   seam_proposal_binding_missing: `Nothing declares which ToDo touches what inside the contested resource, so the cut cannot be bound to owners. Neither dependency lines nor call edges decide ownership. ${BINDING_HINT}`,
   seam_proposal_verified: 'The seam proposal record matches the current plan, independence record and HEAD.',
 });
+const SEAM_LABEL_EN = Object.freeze({
+  seam_proposal_unrecorded: 'No split proposal made yet',
+  seam_proposal_superseded: 'The plan or the independence record changed, so the split proposal is out of date',
+  seam_proposal_stale: 'The code changed, so the split proposal is out of date',
+  seam_proposal_binding_overlap: 'Ownership declarations overlap',
+  seam_proposal_binding_outside_resource: 'A declaration points outside the resource',
+  seam_proposal_binding_symbol_unresolved: 'A declared symbol cannot be found',
+  seam_proposal_binding_resource_unresolved: 'A declared resource cannot be found',
+  seam_proposal_binding_ambiguous: 'It is not decided which task owns which side',
+  seam_proposal_binding_missing: 'No ownership declaration',
+  seam_proposal_verified: 'The split proposal is up to date',
+});
+const PHASE_STATUS_EN = Object.freeze({
+  locked: 'Waiting for earlier Phases', active: 'In progress', gate_ready: 'Waiting for audit', reviewing: 'Under audit',
+  accepted: 'Accepted', rejected: 'Sent back', closed_unaudited: 'Closed without audit',
+});
+const PHASE_WORDS = new Map(Object.entries(PHASE_STATUS_LABEL).map(([code, japanese]) => [japanese, PHASE_STATUS_EN[code]]));
 
 const PHRASES = new Map(Object.entries({
   ...STATUS,
@@ -51,14 +69,14 @@ const PHRASES = new Map(Object.entries({
   'Latticeに登録された全工程を現在の状態とともに表示しています。planは動いているものを最終活動の新しい順で上に、完走したものを古い順で下にまとめ、plan内は登録順です。': 'Every task registered in Lattice, with its current status. Plans still moving come first, most recently active first; finished plans follow, oldest first. Within a plan, tasks keep their registration order.',
   '作業中の工程はありません。': 'No task is in progress.',
   作業記録の読取警告: 'Work log read warnings',
-  '現在のready frontierは空です。': 'The ready frontier is empty.',
-  '同時dispatch推奨:': 'Recommended to dispatch together:', '着手候補:': 'Ready to start:', '1工程です。': '1 task.',
+  '今すぐ着手できる工程はありません。': 'No task is ready to start now.',
+  '同時着手の推奨:': 'Recommended to start together:', '着手候補:': 'Ready to start:', '1工程です。': '1 task.',
   '並列可否:': 'Parallel:',
-  'ready frontier全件が既定です。一部だけを直列着手する場合は理由が必要です。': 'By default the whole ready frontier is dispatched; starting only some of it in series needs a reason.',
+  '既定では、今すぐ着手できる工程を全部同時に始めます。一部だけを順に始める場合は理由が必要です。': 'By default every task that is ready to start begins at the same time; starting only some of them one after another needs a reason.',
   'カテゴリ:': 'Category:', '正規ID:': 'Canonical ID:', 'ブロック理由:': 'Blocked because:', 理由未記録: 'No reason recorded',
-  '登録済みの前提工程はありません。図だけではdispatch可否を判定しません。': 'No prerequisites are registered. The chart alone does not decide whether it can be dispatched.',
-  'ready frontierの一員です。他のready工程と同時着手できるかは下の並列可否で判断してください。': 'Part of the ready frontier. Whether it can start together with other ready tasks is given under Parallel below.',
-  'ready frontierの一員です。現在の唯一の着手候補です。': 'Part of the ready frontier. It is the only task ready to start.',
+  '登録済みの前提工程はありません。図だけでは着手してよいかを判定しません。': 'No prerequisites are registered. The chart alone does not decide whether it can start.',
+  '今すぐ着手できる工程の一つです。着手できる他の工程と同時に始められるかは、下の並列可否で判断してください。': 'One of the tasks ready to start now. Whether it can start together with the other ready tasks is given under Parallel below.',
+  '今すぐ着手できる工程はこれだけです。': 'The only task ready to start now.',
   '完走済みのため既定の図には描いていません。左上の「完走済み」バッジを押すと、このページ内で表示できます。': 'Finished, so not drawn in the default chart. Press the “finished” badge at the top left to show it on this page.',
   '完走済みのため図には描いていません。図に出すには動的dashboardを': 'Finished, so not drawn in the chart. To draw it, start the dynamic dashboard with',
   'で起動してください。': '.',
@@ -77,10 +95,10 @@ const PHRASES = new Map(Object.entries({
   '要直列です。': 'Must run in series.',
   // legend
   工程図の凡例: 'Chart legend', カテゴリ説明: 'Category descriptions',
-  '破線枠: ready frontier': 'Dashed frame: ready frontier', '太線: 構造上の最長依存鎖': 'Thick line: longest dependency chain',
+  '破線枠: 今すぐ着手できる工程': 'Dashed frame: ready to start now', '太線: 構造上の最長依存鎖': 'Thick line: longest dependency chain',
   '半円: 非接触の線交差': 'Half circle: lines crossing without joining', '黒丸: 論理上の合流': 'Black dot: logical join',
   '∥ 独立検証済': '∥ Verified independent', '⛓ 要直列': '⛓ Must run in series', '? 未検査': '? Not checked',
-  '縦方向は時間ではなく、登録済み依存関係による工程段階です。ready frontierは全件同時dispatchが既定です。未登録の資源・host制約によりsubsetだけを選ぶ場合は理由を記録します。構造上の最長依存鎖は各工程を同じ重みとして数え、実時間・工数・納期を表しません。': 'Vertical position is the dependency stage, not time. By default the whole ready frontier is dispatched together; choosing only a subset because of unregistered resources or host limits needs a recorded reason. The longest dependency chain counts every task with the same weight and does not show real time, effort or deadlines.',
+  '縦方向は時間ではなく、登録済み依存関係による工程段階です。今すぐ着手できる工程は、全部同時に始めるのが既定です。登録していない資源や、作業する側の制約で一部だけを選ぶ場合は、理由を記録します。構造上の最長依存鎖は各工程を同じ重みとして数え、実時間・工数・納期を表しません。': 'Vertical position is the dependency stage, not time. By default every task that is ready to start begins at the same time; choosing only some of them because of unregistered resources or limits on the side doing the work needs a recorded reason. The longest dependency chain counts every task with the same weight and does not show real time, effort or deadlines.',
   '縦方向は時間ではなく、登録済み依存関係による工程段階です。同時着手できるかはカードの並列可否で判断してください。未検査の工程は依存線が無くても並列可の根拠になりません。構造上の最長依存鎖は各工程を同じ重みとして数え、実時間・工数・納期を表しません。': 'Vertical position is the dependency stage, not time. Whether tasks can start together is given by Parallel on each card. A task that is not checked is no evidence for running in parallel, even without a dependency line. The longest dependency chain counts every task with the same weight and does not show real time, effort or deadlines.',
   '後続に作業中・未着手が残っていない完了工程は図から外しています。生きた工程とその直接の前提工程は必ず描きます。上のバッジを押すと外した工程も含めて描きます。総数・進捗・最長依存鎖は外す前の全工程で数えています。': 'Finished tasks with nothing in progress or not started after them are left out of the chart. Live tasks and their direct prerequisites are always drawn. Press the badge above to draw the left-out tasks too. Totals, progress and the longest chain count every task.',
   '後続に作業中・未着手が残っていない完了工程は図から外しています。生きた工程とその直接の前提工程は必ず描きます。外した工程は右の「全工程」から辿れ、図に出すには動的dashboardを': 'Finished tasks with nothing in progress or not started after them are left out of the chart. Live tasks and their direct prerequisites are always drawn. The left-out tasks are in “All tasks”; to draw them, start the dynamic dashboard with',
@@ -97,11 +115,14 @@ const PHRASES = new Map(Object.entries({
   '終端監査で棄却され、修正または再監査が必要です。': 'The terminal audit rejected it; it needs fixes or a new audit.',
   '終端監査（暗黙）': 'Terminal audit (implicit)',
   'ToDo完了とPhase受理は別です。Phaseは重監査の順序を表し、通常ToDoの開始順はToDo依存だけで決まります。': 'A ToDo being done and a Phase being accepted are different things. Phases order the heavy audits; when an ordinary ToDo can start depends only on ToDo dependencies.',
-  'ToDo完了とPhase受理は別です。': 'A ToDo being done and a Phase being accepted are different things. At',
-  'では後続Phaseはまだ解放されません。': ', later Phases are not released yet.',
+  'ToDo完了とPhase受理は別です。監査待ちの間は、後続Phaseはまだ解放されません。': 'A ToDo being done and a Phase being accepted are different things. While a Phase is waiting for audit, later Phases are not released yet.',
+  '監査:': 'Audit:', 重監査: 'Heavy audit', 標準: 'Standard', 軽監査: 'Light audit', 終端監査: 'Terminal audit',
+  ...Object.fromEntries(PHASE_WORDS),
+  Seam判定: 'Seam verdict', 分割して並列にできる候補: 'Can be split to run in parallel', 意図して直列: 'Serial by design',
+  判断には証拠が足りない: 'Not enough evidence to decide',
   '進行中のPhaseはありません。': 'No Phase is in progress.',
   次に必要な証拠: 'Evidence needed next', 判定理由: 'Reasons', 提案する所有境界: 'Proposed ownership boundaries',
-  '影響test:': 'Affected tests:', Seam判定: 'Seam verdict', Seam提案: 'Seam proposals',
+  '影響test:': 'Affected tests:', Seam提案: 'Seam proposals',
   // structure inspection
   '工程依存図とは別の面です。task、data、code、external、commit provenanceを最終的な受渡しとして表示します。': 'A view separate from the dependency chart. It shows task, data, code, external and commit provenance as the final handoff.',
   読取不能: 'Unreadable', 指摘: 'Findings', '保存artifactに指摘はありません。': 'The saved artifact has no findings.',
@@ -121,6 +142,7 @@ const PHRASES = new Map(Object.entries({
   '未検証の現在の状態を表示中。計画は整合していない:': 'Showing the current, unverified state. The plan is inconsistent:',
   'Latticeで管理しているプロジェクトの依存工程と進捗を確認できます。': 'See the dependency chart and progress of a project managed by Lattice.',
   ...Object.fromEntries(SEAM_PROPOSAL_GUIDANCE_CODES.map((code) => [todoIndependenceGuidance(code).message, SEAM_GUIDANCE_EN[code]])),
+  ...Object.fromEntries(SEAM_PROPOSAL_GUIDANCE_CODES.map((code) => [SEAM_GUIDANCE_LABEL[code], SEAM_LABEL_EN[code]])),
 }));
 
 const STATUS_WORDS = Object.keys(STATUS).join('|');
@@ -131,12 +153,12 @@ const terminal = (host) => host.replace(/^端末(\d*)/u, (all, number) => (numbe
 const PATTERNS = [
   [/^Lattice — (.+) 依存工程図$/u, (name) => `Lattice — ${name} dependency chart`],
   [/^(.+) 依存工程図$/u, (name) => `${name} dependency chart`],
-  [/^監査前 (\d+)件: (.*)$/su, (count, rest) => `Awaiting audit: ${count}: ${rest}`],
+  [/^監査前 (\d+)件: (.*)$/su, (count, rest) => `Awaiting audit: ${count}: ${rest.replace(/（([^（）]+)）/gu, (all, word) => ` (${PHASE_WORDS.get(word) ?? word})`)}`],
   [new RegExp(`^(☐|▶|✅|⛔|\\?) (${STATUS_WORDS})(?: (\\d+))?$`, 'u'), (mark, word, count) => [mark, status(word), count].filter((part) => part !== undefined).join(' ')],
   [new RegExp(`^(${STATUS_WORDS}) · 工程 (.+)$`, 'u'), (word, id) => `${status(word)} · Task ${id}`],
   [/^(∥|⛓|\?) (独立検証済|要直列|未検査)$/u, (mark, word) => `${mark} ${INDEPENDENCE[word]}`],
-  [new RegExp(`^工程(\\S+?)。(${STATUS_WORDS})。(.*)。正規ID (\\S+?)(。ready frontierの同時dispatch候補)?(?:。並列可否は(独立検証済|要直列|未検査))?$`, 'su'),
-    (id, word, middle, canonical, ready, independence) => `Task ${id}. ${status(word)}. ${middle.replace('。', '. ')}. Canonical ID ${canonical}${ready ? '. In the ready frontier, can be dispatched together' : ''}${independence ? `. Parallel: ${INDEPENDENCE[independence]}` : ''}`],
+  [new RegExp(`^工程(\\S+?)。(${STATUS_WORDS})。(.*)。正規ID (\\S+?)(。今すぐ着手できる工程)?(?:。並列可否は(独立検証済|要直列|未検査))?$`, 'su'),
+    (id, word, middle, canonical, ready, independence) => `Task ${id}. ${status(word)}. ${middle.replace('。', '. ')}. Canonical ID ${canonical}${ready ? '. Ready to start now' : ''}${independence ? `. Parallel: ${INDEPENDENCE[independence]}` : ''}`],
   [new RegExp(`^工程(\\S+?): (.*) — (${STATUS_WORDS}) — (.*) — 正規ID (\\S+)$`, 'su'),
     (id, title, word, lane, canonical) => `Task ${id}: ${title} — ${status(word)} — ${lane} — Canonical ID ${canonical}`],
   [/^工程 (\S+) — (.*)$/su, (id, title) => `Task ${id} — ${title}`],
@@ -169,7 +191,8 @@ const PATTERNS = [
   [/^(.+)（着手できるようになったら知らせを受ける）(.*)$/su, (agent, rest) => `${agent} (is told when it can start)${rest}`],
   [/^合流条件: (.*)$/su, (ids) => `Join condition: ${ids}`],
   [/^決着済みPhase (\d+)件$/u, (count) => `Settled Phases: ${count}`],
-  [/^component (.+)件$/u, (count) => `components: ${count}`],
+  [/^衝突のまとまり (.+)件$/u, (count) => `conflict groups: ${count}`],
+  [/^計画 (\d+)件$/u, (count) => `${count} ${count === '1' ? 'plan' : 'plans'}`],
   [/^指摘 (\d+)件$/u, (count) => `Findings: ${count}`],
   [/^変更: (.*)$/su, (fields) => `Changed: ${fields}`],
   [/^code anchor (\d+)件$/u, (count) => `code anchors: ${count}`],
