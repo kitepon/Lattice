@@ -19,7 +19,7 @@ export const PROJECT_ID_ENV = 'LATTICE_PROJECT_ID';
 const SEAT_ID_ENV = 'LATTICE_SEAT_ID';
 const MANIFEST = path.join('.lattice', 'todo', 'manifest.json');
 // Relative file arguments keep meaning the caller's cwd after K8 moves the process into the chart.
-const FILE_FLAGS = new Set(['--input', '--plan-input', '--review']);
+const FILE_FLAGS = new Set(['--input', '--draft', '--plan-input', '--review']);
 const runGit = promisify(execFile);
 
 /** A project id names one direct child of the charts root, never a path. */
@@ -31,6 +31,21 @@ function isChartId(id) {
 function createsChart(argv) {
   return (argv[0] === 'plan' && argv[1] === 'create' && !['--schema', '--schema-version', '--template'].includes(argv[2]))
     || (argv[0] === 'chart' && argv[1] === 'set');
+}
+
+/**
+ * `plan backchain --draft|--input <file>` whose file is a new-plan draft (it has a `final` goal task) makes the missing chart like
+ * `plan create` does (same init, creator recorded). A revision draft needs an existing plan, so it keeps CHART_NOT_FOUND.
+ */
+async function startsNewPlanDraft(argv, cwd) {
+  if (argv[0] !== 'plan' || argv[1] !== 'backchain') return false;
+  const flag = argv.findIndex((word) => word === '--draft' || word === '--input');
+  const file = flag < 0 ? undefined : argv[flag + 1];
+  if (typeof file !== 'string' || file.startsWith('--')) return false;
+  try {
+    const draft = JSON.parse(await readFile(path.resolve(cwd, file), 'utf8'));
+    return draft?.schema === 'lattice.plan_draft.v1' && draft.final !== null && typeof draft.final === 'object';
+  } catch { return false; }
 }
 
 function refusal(code, reason, detail) {
@@ -62,7 +77,7 @@ export async function enterAddressedChart({ env, argv, cwd }) {
   }
   let stat = await lstatOrNull(dir);
   let created = null;
-  if (stat === null && createsChart(argv)) {
+  if (stat === null && (createsChart(argv) || await startsNewPlanDraft(argv, cwd))) {
     await mkdir(root, { recursive: true });
     try {
       await mkdir(dir, { mode: 0o700 });
@@ -80,7 +95,7 @@ export async function enterAddressedChart({ env, argv, cwd }) {
   }
   if (stat === null) {
     throw refusal('CHART_NOT_FOUND', 'chart_missing', { project_id: id, path: dir,
-      next_action: 'lattice chart set --name <text> (or plan create --input <file>) creates the chart' });
+      next_action: 'lattice chart set --name <text>, plan create --input <file>, or plan backchain --draft <file> with a goal (final) creates the chart' });
   }
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
     throw refusal('CHART_PATH_INVALID', 'chart_path_not_a_directory', { project_id: id, path: dir,
