@@ -1,4 +1,6 @@
-import { createTodoReadiness, listTodoConnections, retireStateConflict, validateProspectiveEvent } from './todo-readiness.mjs';
+import {
+  createTodoReadiness, listAllTodoConnections, listTodoConnections, retireStateConflict, validateProspectiveEvent,
+} from './todo-readiness.mjs';
 import { cliCommandKind } from './cli-command-kind.mjs';
 import { cliFailureClass } from './cli-failure-class.mjs';
 import { FLAG_PLACEHOLDER, publicRefusalCode, withRefusalGuidance } from './cli-refusal-guidance.mjs';
@@ -4846,11 +4848,9 @@ export async function renderTodoGanttForProject({
     topology_digest: member.plan.topology_digest,
     journal_head_digest: member.journal.events.at(-1)?.event_digest ?? null,
   }));
-  // One 接続 area per task: 他条件に接続 and 優先接続 from the single `connections` list (Store: listTodoConnections).
-  const connections = store.members.flatMap(({ plan }) => plan.tasks.map(({ task_id: taskId }) => ({
-    project_id: plan.project_id, plan_key: plan.plan_key, task_id: taskId,
-    connections: listTodoConnections(store, plan.plan_key, taskId),
-  }))).filter((entry) => entry.connections.length > 0);
+  // One 接続 area per task: 他条件に接続 and 優先接続 from the single `connections` list. One readiness build for
+  // every task (F1: the per-task listTodoConnections rebuilt it for each task); same entries, same order.
+  const connections = listAllTodoConnections(store);
   const metadata = {
     manifest_digest: store.manifest.manifest_digest,
     member_bindings: memberBindings,

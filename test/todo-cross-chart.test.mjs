@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { renderTodoGanttForProject } from '../src/todo-cli.mjs';
+import { digestTodoArtifact } from '../src/todo-contracts.mjs';
+import { listTodoConnections } from '../src/todo-readiness.mjs';
 
 import {
   appendImportedPlan, createTodoStoreWriter, initializeTodoStore, readTodoStore, readTodoStoreReadOnly,
@@ -84,8 +86,15 @@ test('a task waits on another chart: not startable until that task is done, then
   assert.equal(startRefusal.detail.blocking_tasks, undefined);
   assert.deepEqual(ok('beta', ['todo', 'notice', 'list']).notices.filter(({ kind }) => kind !== 'audit_finding'), []);
   // A task on another chart is a 接続: the drawing has no edge for it and no skipped-edge notice.
-  const { rendered } = await renderTodoGanttForProject({ repoRoot: path.join(root, 'beta'), env });
+  const { store, metadata, rendered } = await renderTodoGanttForProject({ repoRoot: path.join(root, 'beta'), env });
   assert.ok(!JSON.stringify(rendered).includes('端点を図に描けない'));
+  // F1: the page's 接続 list (one readiness build) is exactly the former per-task listTodoConnections list.
+  const perTask = store.members.flatMap(({ plan }) => plan.tasks.map(({ task_id: taskId }) => ({
+    project_id: plan.project_id, plan_key: plan.plan_key, task_id: taskId,
+    connections: listTodoConnections(store, plan.plan_key, taskId),
+  }))).filter((entry) => entry.connections.length > 0);
+  assert.equal(perTask.length, 1);
+  assert.equal(metadata.connections_digest, digestTodoArtifact(perTask));
 
   ok('alpha', ['todo', 'start', '--plan', 'a', '--task', 'P']);
   const done = ok('alpha', ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'merged']);
