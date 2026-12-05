@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+import { holdStoreLocks, withStoreLock } from '../src/store-lock.mjs';
 import { commitTodoStoreMutation } from '../src/todo-store-git-transaction.mjs';
 import {
   createTodoStoreWriter,
@@ -85,8 +86,9 @@ const parseCliResult = (text) => JSON.parse(text.trim().split(/\r?\n/u)
   .findLast((line) => line.trimStart().startsWith('{')));
 
 function storeStatus(root) {
-  return git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.lattice/todo'])
-    .stdout;
+  // The transaction holds the Store's write locks (host-local, never committed) while it runs.
+  return git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.lattice/todo',
+    ':(exclude,glob).lattice/todo/**/.write.lock*', ':(exclude,glob).lattice/todo/.write.lock*']).stdout;
 }
 
 test('dirty sourceと既存stageを保ったままstore pathだけをcommitしreceiptを返す', async (t) => {
@@ -119,10 +121,11 @@ test('dirty sourceと既存stageを保ったままstore pathだけをcommitしre
 
 test('store commits exclude host-local lock/temporary/claim state without consumer ignore rules', async (t) => {
   const root = await workspace(t);
+  // The bare `.write.lock` is the transaction's own now (held while it commits); a leftover of another owner would refuse it.
   const transient = [
-    '.lattice/todo/.write.lock', '.lattice/todo/.write.lock.dead.tmp',
+    '.lattice/todo/.write.lock.dead.tmp',
     '.lattice/todo/.cross-plan-recovery/dead/owner',
-    '.lattice/todo/notes/.write.lock', '.lattice/todo/notes/.write.lock.dead.tmp',
+    '.lattice/todo/notes/.write.lock.dead.tmp',
     '.lattice/todo/notes/.write.lock.recovery/dead/owner',
   ];
   for (const ref of transient) {
@@ -388,6 +391,7 @@ test('rollback returns tracked, host-local and empty-directory state exactly aft
   await mkdir(path.join(store, '.cross-plan-recovery'), { recursive: true });
   await writeFile(path.join(store, '.cross-plan-recovery', 'r.json'), 'recovery\n');
   await mkdir(path.join(store, 'plans', 'empty-directory'), { recursive: true });
+  await mkdir(path.join(store, 'notes'), { recursive: true }); // a transaction creates it at entry when it is missing
   const before = await snapshot(root);
   const statusBefore = storeStatus(root);
   const tracked = git(root, ['ls-files', '-z', '--', '.lattice/todo']).stdout.split('\0').filter(Boolean);
@@ -416,9 +420,79 @@ test('the commit holds only the store change: a path staged outside the store is
   git(root, ['add', 'staged.txt']);
   const result = await commitTodoStoreMutation({
     repoRoot: root, argv: ['start', '--plan', 'main', '--task', 'T1'], env: cliEnv(),
-    action: async () => runCli(root, ['todo', 'start', '--plan', 'main', '--task', 'T1']),
+    action: async () => { await writeFile(path.join(root, '.lattice/todo/durable-note.txt'), 'committed\n'); return { ok: true }; },
   });
   assert.ok(result.commit.paths.every((ref) => ref.startsWith('.lattice/todo')));
   assert.equal(git(root, ['show', '--name-only', '--format=', 'HEAD']).stdout.includes('staged.txt'), false);
   assert.match(git(root, ['diff', '--cached', '--name-only']).stdout, /staged\.txt/u);
+});
+
+// l3 (SEC-169): a failed --commit-store transaction rolled the store back without the Store's write locks, so a plain
+// write another process published in between was restored away. The transaction now holds the locks until the rollback ends.
+const exited = (child) => new Promise((resolve) => child.once('exit', (code) => resolve(code)));
+const noteMessages = (root) => {
+  const listed = runCli(root, ['todo', 'note', 'list', '--plan', 'main', '--json']);
+  assert.equal(listed.status, 0, listed.stderr);
+  return JSON.stringify(JSON.parse(listed.stdout));
+};
+
+test('a plain note another process writes during a failing transaction waits for it and survives the rollback', { skip: process.platform === 'win32' }, async (t) => {
+  const root = await workspace(t);
+  const marker = path.join(root, '.lattice/todo/transaction-change.txt');
+  let child;
+  let childExit;
+  let waitedFor;
+  const failure = await commitTodoStoreMutation({
+    repoRoot: root, argv: ['start', '--plan', 'main', '--task', 'T1'], env: cliEnv(),
+    action: async () => {
+      await writeFile(marker, 'the transaction wrote this\n');
+      child = spawn(process.execPath, [CLI, 'todo', 'note', '--plan', 'main', '--task', 'T1', '--message', 'plain-note-during-transaction'],
+        { cwd: root, env: cliEnv(), stdio: 'ignore' });
+      childExit = exited(child);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      waitedFor = child.exitCode; // still waiting on the write lock, not written yet
+      throw new TypeError('fixture failure after a plain writer started');
+    },
+  }).catch((error) => error);
+  assert.equal(failure.message, 'fixture failure after a plain writer started');
+  assert.equal(waitedFor, null, 'the plain writer must wait for the transaction, not write inside it');
+  assert.equal(await childExit, 0);
+  await assert.rejects(readFile(marker), { code: 'ENOENT' }); // the transaction's own write is rolled back
+  assert.match(noteMessages(root), /plain-note-during-transaction/u); // the plain write is not
+  assert.deepEqual((await readdir(path.join(root, '.git'))).filter((name) => name.startsWith('lattice-todo-')), []);
+});
+
+test('the transaction refuses typed, before changing anything, when a writer holds the Store lock', async (t) => {
+  const root = await workspace(t);
+  let ran = false;
+  const lockPath = path.join(root, '.lattice/todo/.write.lock');
+  const failure = await withStoreLock({ lockPath, createParent: false, waitMs: 0 }, () => commitTodoStoreMutation({
+    repoRoot: root, argv: ['start', '--plan', 'main', '--task', 'T1'], env: cliEnv(), storeLockWaitMs: 100,
+    action: async () => { ran = true; return null; },
+  }).catch((error) => error));
+  assert.equal(failure.code, 'STORE_COMMIT_STORE_LOCKED');
+  assert.equal(ran, false);
+  assert.equal(storeStatus(root), '');
+  // Nothing is left held: the next transaction runs.
+  const next = await commitTodoStoreMutation({ repoRoot: root, argv: ['start', '--plan', 'main', '--task', 'T1'], env: cliEnv(),
+    action: async () => { await writeFile(path.join(root, '.lattice/todo/after.txt'), 'x\n'); return { ok: true }; } });
+  assert.equal(next.commit.paths.includes('.lattice/todo/after.txt'), true);
+});
+
+test('holdStoreLocks lets only its own async context re-enter; a writer outside it is still refused', async (t) => {
+  const root = await workspace(t);
+  const lockPath = path.join(root, '.lattice/todo/.write.lock');
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  // Started before the hold, so it is not part of the holder's async context.
+  const outside = (async () => { await gate; return withStoreLock({ lockPath, createParent: false, waitMs: 0 }, async () => 'wrote'); })();
+  const inside = await holdStoreLocks([{ lockPath, createParent: false, waitMs: 0 }], async () => {
+    open();
+    const reentered = await withStoreLock({ lockPath, createParent: false, waitMs: 0 }, async () => 'reentered');
+    const refused = await outside.then(() => 'wrote', (error) => error?.reason ?? 'refused');
+    return { reentered, refused };
+  });
+  assert.deepEqual(inside, { reentered: 'reentered', refused: inside.refused });
+  assert.notEqual(inside.refused, 'wrote');
+  assert.equal(await withStoreLock({ lockPath, createParent: false, waitMs: 0 }, async () => 'free'), 'free');
 });

@@ -2,12 +2,13 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import {
-  copyFile, cp, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile,
+  copyFile, cp, mkdir, mkdtemp, open, readdir, readFile, rename, rm, rmdir, writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { selfDigest } from './runtime-contracts.mjs';
+import { LOCK_WAIT_MS, StoreLockError, holdStoreLocks } from './store-lock.mjs';
 import {
   RuntimeLifecycleLockError,
   acquireRuntimeLifecycleLock,
@@ -195,6 +196,7 @@ async function saveStoreLocal({ repoRoot, backupStore, privateIndex, env }) {
   const walk = async (relative) => {
     for (const entry of await readdir(path.join(repoRoot, relative), { withFileTypes: true })) {
       const child = `${relative}/${entry.name}`;
+      if (isLockArtifact(entry.name)) continue; // the transaction holds these locks itself
       if (entry.isDirectory()) { dirs.push(child); await walk(child); } else if (!tracked.has(child)) files.push(child);
     }
   };
@@ -207,9 +209,37 @@ async function saveStoreLocal({ repoRoot, backupStore, privateIndex, env }) {
   return { backupStore, privateIndex, dirs, files };
 }
 
+const isLockArtifact = (name) => name.startsWith('.write.lock');
+
+/** Removes everything under `directory` except lock artifacts (and the directories that hold one). */
+async function removeStoreContents(directory) {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (isLockArtifact(entry.name)) continue;
+    const child = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      await removeStoreContents(child);
+      await rmdir(child).catch((error) => { if (error?.code !== 'ENOTEMPTY') throw error; });
+    } else await rm(child, { force: true });
+  }
+}
+
+/** The write locks a transaction holds from its entry check to the end of a rollback, in an order that matches plain writers (relations, splits, then the Store, notes, notices). */
+async function storeLockSpecs(repoRoot, waitMs) {
+  const store = path.join(repoRoot, STORE_REF);
+  const subdirectories = async (name) => (await readdir(path.join(store, name), { withFileTypes: true }).catch(() => []))
+    .filter((entry) => entry.isDirectory()).map((entry) => path.join(store, name, entry.name));
+  // A Store written before notes or notices existed has no such directory yet; a note written meanwhile would create it
+  // outside the locks, so the (empty, git-invisible) directories exist before the first lock is taken.
+  await mkdir(path.join(store, 'notes'), { recursive: true });
+  await mkdir(path.join(store, 'notices'), { recursive: true });
+  const directories = [...await subdirectories('relations'), ...await subdirectories('splits'), store,
+    path.join(store, 'notes'), path.join(store, 'notices')];
+  return directories.map((directory) => ({ lockPath: path.join(directory, '.write.lock'), createParent: false, waitMs }));
+}
+
 async function restoreStore({ repoRoot, saved, headBefore, env }) {
   const storeRoot = path.join(repoRoot, STORE_REF);
-  await rm(storeRoot, { recursive: true, force: true });
+  await removeStoreContents(storeRoot);
   for (const dir of saved.dirs) await mkdir(path.join(repoRoot, dir), { recursive: true });
   // A private index feeds checkout-index: the shared index (and its lock, which a foreign process may hold) is not touched.
   const privateEnv = { ...env, GIT_INDEX_FILE: saved.privateIndex };
@@ -339,6 +369,7 @@ export async function commitTodoStoreMutation({
   action,
   env = process.env,
   lockTimeoutMs = 0,
+  storeLockWaitMs = LOCK_WAIT_MS,
 } = {}) {
   if (typeof repoRoot !== 'string' || !path.isAbsolute(repoRoot)
     || !Array.isArray(argv) || typeof action !== 'function'
@@ -379,6 +410,13 @@ export async function commitTodoStoreMutation({
   let preparedIndex = null;
   let primaryFailure = null;
   try {
+    // l3 (SEC-169): the Store's write locks are held from the entry check to the end of a rollback (and of the commit), so a
+    // plain writer cannot publish between them and have its write restored away. Self-exit: the existing locks, with their
+    // heartbeat and dead-owner recovery. The action runs in this process and re-enters them (store-lock `holdStoreLocks`).
+    let entered = false;
+    try {
+    return await holdStoreLocks(await storeLockSpecs(repoRoot, storeLockWaitMs), async () => {
+    entered = true;
     try {
       transactionDir = await mkdtemp(path.join(commonDir, 'lattice-todo-rollback-'));
       backupStore = path.join(transactionDir, 'todo');
@@ -442,6 +480,13 @@ export async function commitTodoStoreMutation({
         cause: error?.constructor?.name ?? 'Error',
         commit_sha: commitSha,
       });
+    }
+    });
+    } catch (error) {
+      if (!entered && error instanceof StoreLockError) {
+        fail('STORE_COMMIT_STORE_LOCKED', 'todo_store_write_lock_unavailable', { lock_path: error.detail?.lock_path ?? null, reason: error.reason });
+      }
+      throw error;
     }
   } catch (error) {
     primaryFailure = error;
