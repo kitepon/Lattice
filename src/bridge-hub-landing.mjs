@@ -49,6 +49,9 @@ const LANDING_COPY = Object.freeze({
     rootHref: 'https://kitepon.dev/',
     footerNote: 'kitepon.dev の開発工程を、Lattice自身で可視化しています。',
     footerNavLabel: '関連リンク',
+    noticeListHref: '/projects/',
+    noticeListLabel: '公開工程表の一覧へ',
+    noticeNavLabel: '戻り先',
   }),
   en: Object.freeze({
     htmlLang: 'en',
@@ -78,6 +81,9 @@ const LANDING_COPY = Object.freeze({
     rootHref: 'https://kitepon.dev/en',
     footerNote: 'The development of kitepon.dev, made visible by Lattice itself.',
     footerNavLabel: 'Related links',
+    noticeListHref: '/en/projects/',
+    noticeListLabel: 'Public plans',
+    noticeNavLabel: 'Ways back',
   }),
 });
 
@@ -231,7 +237,7 @@ export function renderBridgeHubLanding({ projects, lang, displayNames = {} }) {
 
 /**
  * Render a branded HTML page for a hub address that has no page (unknown route, unknown or
- * offline project), so a browser lands on a way back instead of raw JSON or bare text.
+ * offline project, unreachable terminal), so a browser lands on a way back instead of raw JSON or bare text.
  * API clients keep the JSON error; the server picks by `Accept`.
  *
  * @param {object} input
@@ -240,15 +246,17 @@ export function renderBridgeHubLanding({ projects, lang, displayNames = {} }) {
  * @param {string} input.title One-line plain statement of what happened.
  * @param {string} input.message What the reader can do next.
  * @param {string} input.requestPath The path the browser asked for.
+ * @param {'ja'|'en'} [input.lang] Page language; the caller supplies title and message in it.
  */
-export function renderBridgeHubNotice({ status, code, title, message, requestPath }) {
-  const copy = LANDING_COPY.ja;
-  return `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`
+export function renderBridgeHubNotice({ status, code, title, message, requestPath, lang = 'ja' }) {
+  const copy = LANDING_COPY[lang];
+  if (copy === undefined) throw new RangeError(`unsupported notice language: ${lang}`);
+  return `<!doctype html><html lang="${copy.htmlLang}"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`
     + `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f8f5ef"><meta name="robots" content="noindex, nofollow">`
     + `<title>${escapeHtml(title)} — Lattice</title><style>${LANDING_STYLE}</style></head><body><div class="shell">`
     + `<header class="brand"><a href="${escapeHtml(copy.rootHref)}">kitepon.dev</a><span class="sep" aria-hidden="true">/</span><strong>Lattice</strong></header>`
     + `<main class="notice"><p class="eyebrow">${escapeHtml(status)} · ${escapeHtml(code)}</p><h1>${escapeHtml(title)}</h1>`
     + `<p>${escapeHtml(message)}</p><code>${escapeHtml(requestPath)}</code>`
-    + `<nav class="cta" aria-label="戻り先"><a class="primary" href="/projects/">公開工程表の一覧へ</a>`
+    + `<nav class="cta" aria-label="${escapeHtml(copy.noticeNavLabel)}"><a class="primary" href="${copy.noticeListHref}">${escapeHtml(copy.noticeListLabel)}</a>`
     + `<a class="secondary" href="${escapeHtml(copy.rootHref)}">${escapeHtml(copy.ctaRoot)}</a></nav></main></div></body></html>`;
 }

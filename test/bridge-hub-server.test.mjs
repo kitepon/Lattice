@@ -210,6 +210,97 @@ test('F2: 応答ヘッダーを返さない端末は504で打ち切り、つな�
   assert.match(text, /"n":2/u);
 });
 
+test('F1: 端末が応答しない時、ブラウザにはブランドのページ（ja・en）、API clientには従来のJSONを返す', async (context) => {
+  const terminal = await terminalServer(() => {}); // accepts the connection, never answers
+  context.after(() => { terminal.closeAllConnections(); return close(terminal); });
+  const gone = await terminalServer(() => {});
+  const gonePort = portOf(gone);
+  await close(gone); // nothing listens there any more: the connection is refused
+  const hub = await startBridgeHubServer({
+    registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']),
+    upstreamConnectTimeoutMs: 100, upstreamHeadersTimeoutMs: 100,
+  });
+  context.after(() => hub.close());
+  await registerTerminal(hub, { project_ids: ['silent'], port: portOf(terminal) });
+  await registerTerminal(hub, { terminal_id: 'terminal-b', project_ids: ['gone'], port: gonePort });
+  const base = `http://127.0.0.1:${hub.port}`;
+  const browser = { headers: { accept: 'text/html,application/xhtml+xml' } };
+
+  const ja = await fetch(`${base}/projects/silent/?x=1`, browser);
+  assert.equal(ja.status, 504);
+  assert.match(ja.headers.get('content-type'), /text\/html/u);
+  const jaPage = await ja.text();
+  assert.match(jaPage, /<html lang="ja">/u);
+  assert.match(jaPage, /<title>このプロジェクトの端末に、いまはつながりません — Lattice<\/title>/u);
+  assert.match(jaPage, /しばらくしてから、もう一度開いてください。/u);
+  assert.match(jaPage, /BRIDGE_HUB_UPSTREAM_HEADERS_TIMEOUT/u);
+  assert.match(jaPage, /href="\/projects\/"/u);
+  assert.match(jaPage, /href="https:\/\/kitepon\.dev\/"/u);
+  assert.ok(!jaPage.includes('x=1'), 'the query string is not echoed');
+
+  // /en/projects/… is moved to ?lang=en (301); the page that ends the redirect is English.
+  const en = await fetch(`${base}/en/projects/silent/`, browser);
+  assert.equal(en.status, 504);
+  const enPage = await en.text();
+  assert.match(enPage, /<html lang="en">/u);
+  assert.match(enPage, /This project&#39;s terminal cannot be reached right now/u);
+  assert.match(enPage, /Please try again later\./u);
+  assert.match(enPage, /href="\/en\/projects\/"/u);
+  assert.match(enPage, /href="https:\/\/kitepon\.dev\/en"/u);
+  assert.ok(!/[ぁ-んァ-ン]/u.test(enPage.split('</style>')[1]), 'no Japanese on the English page');
+
+  const refused = await fetch(`${base}/projects/gone/`, browser);
+  assert.equal(refused.status, 502);
+  assert.match(await refused.text(), /BRIDGE_HUB_UPSTREAM_REFUSED/u);
+
+  for (const [route, status, code] of [['/projects/silent/', 504, 'BRIDGE_HUB_UPSTREAM_HEADERS_TIMEOUT'],
+    ['/projects/gone/?lang=en', 502, 'BRIDGE_HUB_UPSTREAM_REFUSED']]) {
+    const api = await fetch(`${base}${route}`, { headers: { accept: 'application/json' } });
+    assert.equal(api.status, status);
+    assert.match(api.headers.get('content-type'), /application\/json/u);
+    assert.deepEqual(await api.json(), { schema: 'lattice.bridge_hub_http_error.v1', code });
+  }
+});
+
+test('F1: つながった後に端末が切れたSSEには、ページを書かず接続を切るだけ', async (context) => {
+  const terminal = await terminalServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write('event: state\ndata: {"n":1}\n\n');
+    setTimeout(() => response.socket.destroy(), 100);
+  });
+  context.after(() => close(terminal));
+  const hub = await startBridgeHubServer({
+    registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']),
+  });
+  context.after(() => hub.close());
+  await registerTerminal(hub, { project_ids: ['live'], port: portOf(terminal) });
+  const events = await fetch(`http://127.0.0.1:${hub.port}/projects/live/events`,
+    { headers: { accept: 'text/event-stream, text/html' } });
+  assert.equal(events.status, 200);
+  assert.equal(events.headers.get('content-type'), 'text/event-stream');
+  let text = '';
+  try { text = await events.text(); } catch { /* the hub drops the connection */ }
+  assert.ok(!text.includes('<html'), 'no page is written into the stream');
+});
+
+test('F2: 英語の利用者が未登録projectを開くと、英語の404ページになる', async (context) => {
+  const hub = await startBridgeHubServer({
+    registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']),
+  });
+  context.after(() => hub.close());
+  const response = await fetch(`http://127.0.0.1:${hub.port}/en/projects/nope/`,
+    { headers: { accept: 'text/html' } });
+  assert.equal(response.status, 404);
+  const page = await response.text();
+  assert.match(page, /<html lang="en">/u);
+  assert.match(page, /<title>Project not found — Lattice<\/title>/u);
+  assert.match(page, /\(project ID: nope\)/u);
+  assert.match(page, /href="\/en\/projects\/"/u);
+  assert.ok(!/[ぁ-んァ-ン]/u.test(page.split('</style>')[1]), 'no Japanese on the English page');
+  const json = await (await fetch(`http://127.0.0.1:${hub.port}/projects/nope/?lang=en`)).json();
+  assert.equal(json.message, '指定されたプロジェクトはhubに登録されていません。');
+});
+
 test('許可外Hostへの421', async (context) => {
   const hub = await startBridgeHubServer({
     registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']),
