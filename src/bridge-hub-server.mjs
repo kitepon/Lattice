@@ -605,7 +605,9 @@ export async function startBridgeHubServer({
     let upstreamResponse = null;
     const proxyRequest = httpRequest(target, {
       method: incoming.method,
-      headers: { ...hubForwardHeaders(incoming.headers), ...hubForwardedHeaders(incoming, host), host: target.host },
+      // F7: the terminal's viewer shows the public wording only for what the hub relays.
+      headers: { ...hubForwardHeaders(incoming.headers), ...hubForwardedHeaders(incoming, host), host: target.host,
+        'x-lattice-surface': 'public-hub' },
     }, (incomingResponse) => {
       upstreamResponse = incomingResponse;
       response.writeHead(incomingResponse.statusCode ?? 502, hubForwardHeaders(incomingResponse.headers));
@@ -663,9 +665,11 @@ export async function startBridgeHubServer({
       return;
     }
     if (rawPath.startsWith('/en/projects/')) {
-      // Per-project pages are language-neutral; strip the prefix instead of
-      // 404ing a hand-edited EN URL. Query strings survive the strip.
-      response.writeHead(301, { location: requestUrl.slice('/en'.length), 'cache-control': 'no-store' });
+      // Per-project pages take their language from `?lang=en` (F2); strip the prefix and carry the language
+      // instead of 404ing a hand-edited EN URL. Other query parameters survive.
+      const target = new URL(requestUrl.slice('/en'.length), 'http://hub.invalid');
+      target.searchParams.set('lang', 'en');
+      response.writeHead(301, { location: `${target.pathname}${target.search}`, 'cache-control': 'no-store' });
       response.end();
       return;
     }

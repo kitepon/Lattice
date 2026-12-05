@@ -25,6 +25,7 @@ const LANDING_COPY = Object.freeze({
   ja: Object.freeze({
     htmlLang: 'ja',
     canonicalPath: '/',
+    projectQuery: '',
     switchHref: '/en/',
     switchLabel: 'English',
     title: 'Lattice — 並列開発のschedulability compiler',
@@ -53,6 +54,8 @@ const LANDING_COPY = Object.freeze({
   en: Object.freeze({
     htmlLang: 'en',
     canonicalPath: '/en/',
+    // F2: the chart viewer reads the language from the link the EN landing gives it.
+    projectQuery: '?lang=en',
     switchHref: '/',
     switchLabel: '日本語',
     title: 'Lattice — a schedulability compiler for parallel development',
@@ -180,7 +183,7 @@ function landingHead(copy) {
 function landingPlanList(copy, projects, displayNames) {
   if (projects.length === 0) return `<p class="empty">${escapeHtml(copy.empty)}</p>`;
   const rows = projects.map((project) => {
-    const href = `/projects/${encodeURIComponent(project.project_id)}/`;
+    const href = `/projects/${encodeURIComponent(project.project_id)}/${copy.projectQuery}`;
     const online = project.status === 'online';
     const title = displayNames[project.project_id] ?? project.project_id;
     return `<li><a href="${escapeHtml(href)}">`

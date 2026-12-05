@@ -26,6 +26,11 @@ test('EN renderは正典コピー・言語属性・eyebrowを含む', () => {
   assert.ok(html.includes('Live plans'));
 });
 
+test('F2: EN landingのproject linkは?lang=enで言語を運び、JAは運ばない', () => {
+  assert.ok(renderBridgeHubLanding({ projects: PROJECTS, lang: 'en' }).includes('href="/projects/lattice/?lang=en"'));
+  assert.ok(renderBridgeHubLanding({ projects: PROJECTS, lang: 'ja' }).includes('href="/projects/lattice/"'));
+});
+
 test('カードは主見出し=プロジェクト・従=ホスト名の入替後構造を持つ', () => {
   for (const lang of BRIDGE_HUB_LANDING_LANGUAGES) {
     const html = renderBridgeHubLanding({ projects: PROJECTS, lang });

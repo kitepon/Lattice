@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 
 import { TODO_DASHBOARD_CODE_VERSION } from './todo-dashboard-registry.mjs';
+import { englishGanttHtml } from './todo-gantt-english.mjs';
 
 const LOOPBACK = '127.0.0.1';
 const POLL_MS = 500;
@@ -60,11 +61,25 @@ function withExternalPane(html, pane) {
   ).replace('</body>', `${externalPaneController(pane)}</body>`);
 }
 
-function liveHtml(html, headDigest, eventsPath, externalPane = null, bannerHtml = null) {
+/**
+ * F7 (Owner 2026-12-05): this page is the user's own chart on loopback, so it is just 工程表 and carries no
+ * kitepon.dev text. Only a request relayed by the public hub (lattice.kitepon.dev) gets the hub's wording.
+ * F2: `?lang=en` serves the page in English; the switch link carries the language, the back link keeps it.
+ */
+function brandHeader({ english, hub }) {
+  const note = hub ? (english ? 'Public chart' : '公開工程表') : (english ? 'Chart' : '工程表');
+  const root = hub ? `<a href="${english ? 'https://kitepon.dev/en' : 'https://kitepon.dev/'}">kitepon.dev</a><span aria-hidden="true">/</span>` : '';
+  const back = english ? (hub ? '/en/' : '/projects/?lang=en') : '/projects/';
+  const language = english ? '<a class="lattice-live-lang" href="./" lang="ja" hreflang="ja">日本語</a>'
+    : '<a class="lattice-live-lang" href="?lang=en" lang="en" hreflang="en">English</a>';
+  return `<header class="lattice-live-brand">${root}<strong>Lattice</strong><span class="lattice-live-brand-note">${note}</span><a class="lattice-live-back" href="${back}">${english ? 'Back to list' : '一覧へ戻る'}</a>${language}</header>`;
+}
+
+function liveHtml(html, headDigest, eventsPath, externalPane = null, bannerHtml = null, surface = { english: false, hub: false }) {
   const controller = `<script>(()=>{const badge=document.createElement('div');badge.setAttribute('role','status');badge.style.cssText='position:fixed;right:12px;bottom:12px;z-index:99;padding:6px 10px;border:1px solid #d9d8d4;border-radius:4px;background:#fcfcfb;font:600 12px system-ui';badge.textContent='進捗: 接続中';document.body.append(badge);const head=${JSON.stringify(headDigest)};let lastReceipt=Date.now();let stream=null;const receive=event=>{const next=JSON.parse(event.data);if(typeof next.head_digest!=='string')return;lastReceipt=Date.now();badge.textContent='進捗: 最新';if(next.head_digest!==head){badge.textContent='進捗: 更新を反映中';location.reload();}};const connect=()=>{if(stream)stream.close();badge.textContent='進捗: 接続中';stream=new EventSource(${JSON.stringify(eventsPath)});stream.onopen=()=>{lastReceipt=Date.now();};stream.addEventListener('state',receive);stream.addEventListener('ping',receive);stream.addEventListener('lattice-error',event=>{lastReceipt=Date.now();const detail=JSON.parse(event.data);badge.textContent='進捗: エラー '+detail.code;badge.style.borderColor='#d03b3b';});stream.onerror=()=>{badge.textContent='進捗: 再接続中';};};connect();setInterval(()=>{if(Date.now()-lastReceipt>${SSE_STALE_MS})connect();},${SSE_WATCHDOG_MS});})();</script>`;
   const publicMetadata = '<meta name="description" content="Latticeで管理しているプロジェクトの依存工程と進捗を確認できます。"><meta name="theme-color" content="#f7f3ea">';
   const publicStyle = '<style>body[data-gantt-root]{grid-template-rows:auto minmax(0,1fr)}.lattice-live-brand{z-index:10;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;padding:10px 16px;border-bottom:1px solid #d8d0c5;background:#f7f3ea;color:#6c655d;font:600 12px/1.5 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}.lattice-live-brand a{color:#201d19;text-decoration:none}.lattice-live-brand a:hover{color:#315cbe}.lattice-live-brand strong{color:#201d19}.lattice-live-brand-note{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lattice-live-back{margin-left:auto!important;color:#315cbe!important;font-weight:750}@media(max-width:560px){.lattice-live-brand{padding:9px 12px}.lattice-live-brand-note{display:none}}@media(max-width:900px),(pointer:coarse){.lattice-live-brand{padding-top:0;padding-bottom:0}.lattice-live-brand a{display:inline-flex;align-items:center;min-width:44px;min-height:44px}}</style>';
-  const publicHeader = '<header class="lattice-live-brand"><a href="https://kitepon.dev/">kitepon.dev</a><span aria-hidden="true">/</span><strong>Lattice</strong><span class="lattice-live-brand-note">公開工程表</span><a class="lattice-live-back" href="/projects/">一覧へ戻る</a></header>';
+  const publicHeader = brandHeader(surface);
   const live = html
     .replace("default-src 'none';", "default-src 'none'; connect-src 'self';")
     .replace('</head>', `${publicMetadata}${publicStyle}</head>`)
@@ -72,7 +87,8 @@ function liveHtml(html, headDigest, eventsPath, externalPane = null, bannerHtml 
       // The banner shares the header's grid row so the page's row layout is unchanged.
       : `<div>${publicHeader}${bannerHtml}</div>`}`)
     .replace('</body>', `${controller}</body>`);
-  return externalPane === null ? live : withExternalPane(live, externalPane);
+  const page = externalPane === null ? live : withExternalPane(live, externalPane);
+  return surface.english ? englishGanttHtml(page) : page;
 }
 
 function escapeHtml(value) {
@@ -80,23 +96,54 @@ function escapeHtml(value) {
     .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
-function dashboardHtml(projects) {
+const LIST_COPY = Object.freeze({
+  ja: Object.freeze({ title: '工程表', lead: 'この端末のLatticeが管理しているプロジェクトの工程と、いまどこまで進んでいるかを確認できます。',
+    empty: 'アクティブなプロジェクトはありません。', note: '表示内容はLatticeの記録から自動生成されます。製品の紹介や使い方はGitHubをご覧ください。',
+    footer: 'Latticeで管理している工程表です。', nav: '関連リンク', switchHref: '?lang=en', switchLang: 'en', switchLabel: 'English', query: '' }),
+  en: Object.freeze({ title: 'Charts', lead: 'The projects Lattice manages on this machine, with their tasks and how far each has come.',
+    empty: 'No active projects.', note: 'Generated from the Lattice records. See GitHub for what Lattice is and how to use it.',
+    footer: 'Charts managed with Lattice.', nav: 'Related links', switchHref: './', switchLang: 'ja', switchLabel: '日本語', query: '?lang=en' }),
+});
+
+function dashboardHtml(projects, english = false) {
+  const copy = LIST_COPY[english ? 'en' : 'ja'];
   const rows = projects.map(({ projectId, displayName }) => {
-    const href = projectPath(projectId);
+    const href = `${projectPath(projectId)}${copy.query}`;
     const projectIdentity = displayName === projectId
       ? '' : `<code>${escapeHtml(projectId)}</code>`;
     return `<li><a href="${escapeHtml(href)}"><strong>${escapeHtml(displayName)}</strong>${projectIdentity}<span aria-hidden="true">→</span></a></li>`;
   }).join('');
-  const content = rows.length === 0 ? '<p>アクティブなプロジェクトはありません。</p>'
+  const content = rows.length === 0 ? `<p>${copy.empty}</p>`
     : `<ul>${rows}</ul>`;
-  return `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Latticeが管理している公開中の工程と現在地を確認できます。"><meta property="og:title" content="公開中の工程表 — Lattice"><meta property="og:description" content="Latticeが管理している公開中の工程と現在地を確認できます。"><meta name="theme-color" content="#f7f3ea"><title>公開中の工程表 — Lattice</title><style>:root{color-scheme:light;--paper:#f7f3ea;--panel:#fffdf8;--ink:#201d19;--soft:#6c655d;--line:#d8d0c5;--cobalt:#315cbe;--orange:#e85f2a}*{box-sizing:border-box}body{min-height:100vh;margin:0;color:var(--ink);background:var(--paper);font:16px/1.7 system-ui,-apple-system,sans-serif}.shell{max-width:880px;margin:0 auto;padding:28px 22px 40px}.brand{display:flex;align-items:center;gap:9px;padding-bottom:24px;border-bottom:1px solid var(--line);font-size:.88rem}.brand a,.footer a{color:var(--ink);font-weight:800;text-decoration:none}.brand a:hover,.footer a:hover{color:var(--cobalt)}.brand span{color:var(--soft)}main{padding:64px 0 72px}.eyebrow{margin:0 0 8px;color:var(--orange);font-size:.76rem;font-weight:800;letter-spacing:.14em}.lead{max-width:620px;margin:0 0 34px;color:var(--soft)}h1{margin:0 0 14px;font-size:clamp(2rem,6vw,3.4rem);line-height:1.12;letter-spacing:-.04em}ul{display:grid;gap:12px;margin:0;padding:0;list-style:none}li a{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:20px;padding:18px 20px;border:1px solid var(--line);border-radius:12px;color:inherit;background:var(--panel);text-decoration:none;box-shadow:0 8px 28px rgba(48,39,27,.04)}li a:hover{border-color:var(--cobalt);transform:translateY(-1px)}li strong{font-size:1.04rem}li code{color:var(--soft);font-size:.78rem}li span{color:var(--cobalt);font-weight:800}.note{margin:28px 0 0;padding:16px 18px;border-left:3px solid var(--orange);color:var(--soft);background:rgba(255,253,248,.72);font-size:.88rem}.footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;padding-top:20px;border-top:1px solid var(--line);color:var(--soft);font-size:.82rem}.footer nav{display:flex;gap:18px}.brand{flex-wrap:wrap}li strong,li code{overflow-wrap:anywhere}@media(max-width:560px){.shell{padding:20px 16px 32px}main{padding:44px 0 56px}li a{grid-template-columns:minmax(0,1fr) auto;padding:16px}li code{grid-column:1/-1;grid-row:2}.footer{display:block}.footer nav{margin-top:10px}}@media(max-width:900px),(pointer:coarse){.brand a,.footer a{display:inline-flex;align-items:center;min-width:44px;min-height:44px}}</style></head><body><div class="shell"><header class="brand"><a href="https://kitepon.dev/">kitepon.dev</a><span aria-hidden="true">/</span><strong>Lattice</strong></header><main><p class="eyebrow">LIVE DEVELOPMENT</p><h1>公開中の工程表</h1><p class="lead">Latticeが管理しているプロジェクトの工程と、いまどこまで進んでいるかを公開データから確認できます。</p>${content}<p class="note">表示内容はLatticeの記録から自動生成されます。製品の紹介や使い方はGitHubをご覧ください。</p></main><footer class="footer"><span>kitepon.dev の開発工程を、Latticeで可視化しています。</span><nav aria-label="関連リンク"><a href="https://kitepon.dev/">kitepon.dev</a><a href="https://github.com/kitepon/Lattice">GitHub</a></nav></footer></div></body></html>`;
+  return `<!doctype html><html lang="${english ? 'en' : 'ja'}"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="${copy.lead}"><meta property="og:title" content="${copy.title} — Lattice"><meta property="og:description" content="${copy.lead}"><meta name="theme-color" content="#f7f3ea"><title>${copy.title} — Lattice</title><style>:root{color-scheme:light;--paper:#f7f3ea;--panel:#fffdf8;--ink:#201d19;--soft:#6c655d;--line:#d8d0c5;--cobalt:#315cbe;--orange:#e85f2a}*{box-sizing:border-box}body{min-height:100vh;margin:0;color:var(--ink);background:var(--paper);font:16px/1.7 system-ui,-apple-system,sans-serif}.shell{max-width:880px;margin:0 auto;padding:28px 22px 40px}.brand{display:flex;align-items:center;gap:9px;padding-bottom:24px;border-bottom:1px solid var(--line);font-size:.88rem}.brand a,.footer a{color:var(--ink);font-weight:800;text-decoration:none}.brand a:hover,.footer a:hover{color:var(--cobalt)}.brand span{color:var(--soft)}main{padding:64px 0 72px}.eyebrow{margin:0 0 8px;color:var(--orange);font-size:.76rem;font-weight:800;letter-spacing:.14em}.lead{max-width:620px;margin:0 0 34px;color:var(--soft)}h1{margin:0 0 14px;font-size:clamp(2rem,6vw,3.4rem);line-height:1.12;letter-spacing:-.04em}ul{display:grid;gap:12px;margin:0;padding:0;list-style:none}li a{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:20px;padding:18px 20px;border:1px solid var(--line);border-radius:12px;color:inherit;background:var(--panel);text-decoration:none;box-shadow:0 8px 28px rgba(48,39,27,.04)}li a:hover{border-color:var(--cobalt);transform:translateY(-1px)}li strong{font-size:1.04rem}li code{color:var(--soft);font-size:.78rem}li span{color:var(--cobalt);font-weight:800}.note{margin:28px 0 0;padding:16px 18px;border-left:3px solid var(--orange);color:var(--soft);background:rgba(255,253,248,.72);font-size:.88rem}.footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;padding-top:20px;border-top:1px solid var(--line);color:var(--soft);font-size:.82rem}.footer nav{display:flex;gap:18px}.brand{flex-wrap:wrap}li strong,li code{overflow-wrap:anywhere}@media(max-width:560px){.shell{padding:20px 16px 32px}main{padding:44px 0 56px}li a{grid-template-columns:minmax(0,1fr) auto;padding:16px}li code{grid-column:1/-1;grid-row:2}.footer{display:block}.footer nav{margin-top:10px}}@media(max-width:900px),(pointer:coarse){.brand a,.footer a{display:inline-flex;align-items:center;min-width:44px;min-height:44px}}.brand .lang{margin-left:auto}</style></head><body><div class="shell"><header class="brand"><strong>Lattice</strong><a class="lang" href="${copy.switchHref}" lang="${copy.switchLang}" hreflang="${copy.switchLang}">${copy.switchLabel}</a></header><main><p class="eyebrow">LIVE DEVELOPMENT</p><h1>${copy.title}</h1><p class="lead">${copy.lead}</p>${content}<p class="note">${copy.note}</p></main><footer class="footer"><span>${copy.footer}</span><nav aria-label="${copy.nav}"><a href="https://github.com/kitepon/Lattice">GitHub</a></nav></footer></div></body></html>`;
 }
 
-function notFoundHtml(code, path) {
-  const reason = code === 'PROJECT_NOT_FOUND'
-    ? '指定された工程表は、公開を終了したかURLが変わった可能性があります。'
-    : '指定されたページは、この公開工程表にはありません。';
-  return `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f3ea"><title>ページが見つかりません — Lattice</title><style>:root{color-scheme:light;--paper:#f7f3ea;--panel:#fffdf8;--ink:#201d19;--soft:#6c655d;--line:#d8d0c5;--cobalt:#315cbe;--orange:#e85f2a}*{box-sizing:border-box}body{min-height:100vh;margin:0;color:var(--ink);background:var(--paper);font:16px/1.7 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}.shell{width:min(720px,calc(100% - 32px));margin:0 auto;padding:28px 0 40px}.brand{display:flex;align-items:center;gap:9px;padding-bottom:24px;border-bottom:1px solid var(--line);font-size:.88rem}.brand a{color:var(--ink);font-weight:800;text-decoration:none}.brand a:hover{color:var(--cobalt)}.brand span{color:var(--soft)}main{padding:clamp(64px,12vw,112px) 0}.eyebrow{margin:0 0 10px;color:var(--orange);font-size:.76rem;font-weight:800;letter-spacing:.14em}h1{margin:0 0 16px;font-size:clamp(2.1rem,7vw,4rem);line-height:1.1;letter-spacing:-.045em}p{max-width:620px;margin:0;color:var(--soft)}code{display:block;margin-top:22px;padding:12px 14px;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--soft);font-size:.78rem}.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}.actions a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:var(--panel);font-weight:750;text-decoration:none}.actions a:first-child{border-color:var(--cobalt);color:#fff;background:var(--cobalt)}.actions a:hover{transform:translateY(-1px)}@media(max-width:900px),(pointer:coarse){.brand a{display:inline-flex;align-items:center;min-width:44px;min-height:44px}}</style></head><body><div class="shell"><header class="brand"><a href="https://kitepon.dev/">kitepon.dev</a><span aria-hidden="true">/</span><strong>Lattice</strong></header><main><p class="eyebrow">404 · ${escapeHtml(code)}</p><h1>ページが見つかりません</h1><p>${reason}</p><code>${escapeHtml(path)}</code><nav class="actions" aria-label="戻り先"><a href="/projects/">公開工程表の一覧へ</a><a href="https://kitepon.dev/">kitepon.devへ</a></nav></main></div></body></html>`;
+// F7: the public wording and the kitepon.dev links only for a request the public hub relayed.
+const NOT_FOUND_COPY = Object.freeze({
+  local: Object.freeze({
+    ja: Object.freeze({ project: '指定された工程表は、この端末のLatticeに登録されていないか、URLが変わった可能性があります。',
+      route: '指定されたページは、この工程表にはありません。', title: 'ページが見つかりません', nav: '戻り先',
+      links: [['/projects/', '工程表の一覧へ']] }),
+    en: Object.freeze({ project: 'This chart is not registered with Lattice on this machine, or its URL has changed.',
+      route: 'There is no such page in this chart viewer.', title: 'Page not found', nav: 'Ways back',
+      links: [['/projects/?lang=en', 'Back to the chart list']] }),
+  }),
+  hub: Object.freeze({
+    ja: Object.freeze({ project: '指定された工程表は、公開を終了したかURLが変わった可能性があります。',
+      route: '指定されたページは、この公開工程表にはありません。', title: 'ページが見つかりません', nav: '戻り先',
+      links: [['/projects/', '公開工程表の一覧へ'], ['https://kitepon.dev/', 'kitepon.devへ']] }),
+    en: Object.freeze({ project: 'This chart is no longer published, or its URL has changed.',
+      route: 'There is no such page on this public chart.', title: 'Page not found', nav: 'Ways back',
+      links: [['/en/', 'Public chart list'], ['https://kitepon.dev/en', 'Back to kitepon.dev']] }),
+  }),
+});
+
+function notFoundHtml(code, path, { english = false, hub = false } = {}) {
+  const copy = NOT_FOUND_COPY[hub ? 'hub' : 'local'][english ? 'en' : 'ja'];
+  const reason = code === 'PROJECT_NOT_FOUND' ? copy.project : copy.route;
+  const root = hub ? `<a href="${english ? 'https://kitepon.dev/en' : 'https://kitepon.dev/'}">kitepon.dev</a><span aria-hidden="true">/</span>` : '';
+  const links = copy.links.map(([href, label]) => `<a href="${href}">${label}</a>`).join('');
+  return `<!doctype html><html lang="${english ? 'en' : 'ja'}"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f3ea"><title>${copy.title} — Lattice</title><style>:root{color-scheme:light;--paper:#f7f3ea;--panel:#fffdf8;--ink:#201d19;--soft:#6c655d;--line:#d8d0c5;--cobalt:#315cbe;--orange:#e85f2a}*{box-sizing:border-box}body{min-height:100vh;margin:0;color:var(--ink);background:var(--paper);font:16px/1.7 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}.shell{width:min(720px,calc(100% - 32px));margin:0 auto;padding:28px 0 40px}.brand{display:flex;align-items:center;gap:9px;padding-bottom:24px;border-bottom:1px solid var(--line);font-size:.88rem}.brand a{color:var(--ink);font-weight:800;text-decoration:none}.brand a:hover{color:var(--cobalt)}.brand span{color:var(--soft)}main{padding:clamp(64px,12vw,112px) 0}.eyebrow{margin:0 0 10px;color:var(--orange);font-size:.76rem;font-weight:800;letter-spacing:.14em}h1{margin:0 0 16px;font-size:clamp(2.1rem,7vw,4rem);line-height:1.1;letter-spacing:-.045em}p{max-width:620px;margin:0;color:var(--soft)}code{display:block;margin-top:22px;padding:12px 14px;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--soft);font-size:.78rem}.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}.actions a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:var(--panel);font-weight:750;text-decoration:none}.actions a:first-child{border-color:var(--cobalt);color:#fff;background:var(--cobalt)}.actions a:hover{transform:translateY(-1px)}@media(max-width:900px),(pointer:coarse){.brand a{display:inline-flex;align-items:center;min-width:44px;min-height:44px}}</style></head><body><div class="shell"><header class="brand">${root}<strong>Lattice</strong></header><main><p class="eyebrow">404 · ${escapeHtml(code)}</p><h1>${copy.title}</h1><p>${reason}</p><code>${escapeHtml(path)}</code><nav class="actions" aria-label="${copy.nav}">${links}</nav></main></div></body></html>`;
 }
 
 function validateProject(project) {
@@ -164,12 +211,12 @@ function sendHttpError(response, status, code, path) {
   response.end(`${JSON.stringify({ schema: HTTP_ERROR_SCHEMA, code, path })}\n`);
 }
 
-function sendNotFound(request, response, code, path) {
+function sendNotFound(request, response, code, path, surface) {
   if (!String(request.headers.accept ?? '').toLowerCase().includes('text/html')) {
     sendHttpError(response, 404, code, path);
     return;
   }
-  const html = notFoundHtml(code, path);
+  const html = notFoundHtml(code, path, surface);
   response.writeHead(404, { 'content-type': 'text/html; charset=utf-8',
     'content-length': Buffer.byteLength(html), 'cache-control': 'no-store',
     'x-content-type-options': 'nosniff' });
@@ -213,6 +260,9 @@ export async function startTodoGanttDashboardServer({
     try {
       const url = new URL(requestPath, `http://${LOOPBACK}`);
       requestPath = url.pathname;
+      // The hub marks what it relays (bridge-hub-server.mjs); anything else is this machine's own viewer.
+      const surface = { english: url.searchParams.get('lang') === 'en',
+        hub: request.headers['x-lattice-surface'] === 'public-hub' };
       if (url.pathname === '/__lattice/shutdown' && request.method === 'POST' && onShutdown !== null) {
         response.writeHead(202, { 'content-type': 'application/json; charset=utf-8',
           'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
@@ -239,18 +289,18 @@ export async function startTodoGanttDashboardServer({
       if (url.pathname === '/' || url.pathname === '/projects/') {
         const projects = registry.list();
         if (url.pathname === '/' && redirectSingleProject && projects.length === 1) {
-          response.writeHead(302, { location: projectPath(projects[0].projectId), 'cache-control': 'no-store' });
+          response.writeHead(302, { location: `${projectPath(projects[0].projectId)}${surface.english ? '?lang=en' : ''}`, 'cache-control': 'no-store' });
           response.end();
           return;
         }
         response.writeHead(200, { 'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-        response.end(dashboardHtml(projects));
+        response.end(dashboardHtml(projects, surface.english));
         return;
       }
       const match = /^\/projects\/([^/]+)\/(events)?$/u.exec(url.pathname);
       if (match === null) {
-        sendNotFound(request, response, 'ROUTE_NOT_FOUND', url.pathname);
+        sendNotFound(request, response, 'ROUTE_NOT_FOUND', url.pathname, surface);
         return;
       }
       let requestedId;
@@ -260,7 +310,7 @@ export async function startTodoGanttDashboardServer({
       }
       const project = registry.get(requestedId);
       if (project === null) {
-        sendNotFound(request, response, 'PROJECT_NOT_FOUND', url.pathname);
+        sendNotFound(request, response, 'PROJECT_NOT_FOUND', url.pathname, surface);
         return;
       }
       if (match[2] === 'events') {
@@ -289,7 +339,7 @@ export async function startTodoGanttDashboardServer({
       // 外部ペイン設定は描画のたびにrender側が読み直す。差した／外した側は再起動を要さない。
       const html = liveHtml(rendered.html, rendered.head_digest,
         `${projectPath(project.projectId)}events`, rendered.external_pane ?? null,
-        rendered.banner_html ?? null);
+        rendered.banner_html ?? null, surface);
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       response.end(html);

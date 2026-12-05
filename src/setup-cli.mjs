@@ -8,11 +8,16 @@ import { probeSetupMcp } from './setup-mcp-probe.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const usage = 'lattice setup [status] [--host claude|codex|grok|cursor|all] [--json]';
+// F17: say why and where hooks do work; MCP is unaffected and registered on Windows native as usual.
+const WINDOWS_HOOKS_UNSUPPORTED = Object.freeze({ state: 'unsupported', code: 'HOST_PLATFORM_UNSUPPORTED',
+  reason: 'posix_only', supported_platforms: Object.freeze(['wsl2', 'macos', 'linux']),
+  message: 'Windows nativeでは製品hookを使えません。製品hookはPOSIXのshellで動く作りで、Windows native版はありません。'
+    + 'WSL2・macOS・Linuxでは使えます。LatticeのMCPとCLIはWindows nativeでも使えます。' });
 const typed = (error) => ({ state: 'failed', code: error.code ?? 'SETUP_FAILED', message: error.message });
 
 async function hookResult(host, options, statusOnly) {
   if (host === 'grok') return { state: 'unsupported', code: 'HOST_FEATURE_UNSUPPORTED', message: 'Grokの製品hookは未対応です' };
-  if (options.platform === 'win32') return { state: 'unsupported', code: 'HOST_PLATFORM_UNSUPPORTED', message: 'Windows nativeの製品hookは未対応です' };
+  if (options.platform === 'win32') return WINDOWS_HOOKS_UNSUPPORTED;
   const invoke = async (command) => {
     let output = '';
     const exit = await runHooksCli({ argv: [command, '--host', host], env: options.env,

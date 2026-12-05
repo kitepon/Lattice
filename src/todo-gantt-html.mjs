@@ -174,10 +174,13 @@ const CONTROLLER = `
   const setExpanded=(next)=>{if(diagrams.length<2)return;expanded=next;for(const diagram of diagrams)diagram.hidden=(diagram.dataset.diagram==='expanded')!==expanded;svg=diagrams.find(diagram=>!diagram.hidden)?.querySelector('[data-gantt-svg]')??svg;baseWidth=Number(svg?.dataset.svgWidth??0);baseHeight=Number(svg?.dataset.svgHeight??0);if(expandToggle){expandToggle.setAttribute('aria-expanded',String(expanded));}if(toggleLabel){toggleLabel.textContent=expanded?toggleLabel.dataset.expandedLabel:toggleLabel.dataset.collapsedLabel;}setZoom(zoom);applyLane(activeLaneKey);syncSelection();scroller?.scrollTo(0,0);};
   const showPanel=(name)=>{if(overviewPanel)overviewPanel.hidden=name!=='overview';if(detailsPanel)detailsPanel.hidden=name!=='details';if(taskIndexPanel)taskIndexPanel.hidden=name!=='task-index';if(structurePanel)structurePanel.hidden=name!=='structure';if(selectedReturnButton)selectedReturnButton.hidden=name!=='task-index'||selectedKey===null;root.dataset.viewState=name;};
   const syncSelection=()=>{for(const detail of detailPanels)detail.hidden=detail.dataset.detailKey!==selectedKey;for(const node of nodes){const selected=node.dataset.nodeKey===selectedKey;node.setAttribute('aria-selected',String(selected));node.classList.toggle('selected-node',selected);}for(const edge of edges){const selected=selectedKey!==null;edge.classList.toggle('selected-incident-edge',selected&&(edge.dataset.fromNodeKey===selectedKey||edge.dataset.toNodeKey===selectedKey));}};
-  const showOverview=()=>{selectedKey=null;syncSelection();showPanel('overview');};
+  // F14: the selected task lives in the URL (#task=<plan>/<task>), so a reload or a shared link opens it again.
+  const taskOf=(key)=>{try{const ref=JSON.parse(key);return ref[1]+'/'+ref[2];}catch{return null;}};
+  const remember=(key)=>{try{history.replaceState(history.state,'',key===null?location.pathname+location.search:'#task='+encodeURIComponent(taskOf(key)));}catch{}};
+  const showOverview=()=>{selectedKey=null;syncSelection();showPanel('overview');remember(null);};
   const showTaskIndex=()=>showPanel('task-index');
   const showSelected=()=>{if(selectedKey===null){showOverview();return;}const target=detailPanels.find(detail=>detail.dataset.detailKey===selectedKey);showPanel('details');target?.scrollIntoView({block:'start'});};
-  const select=(key)=>{const target=detailPanels.find(detail=>detail.dataset.detailKey===key);if(!target)return;selectedKey=key;syncSelection();showPanel('details');target.scrollIntoView({block:'start'});};
+  const select=(key)=>{const target=detailPanels.find(detail=>detail.dataset.detailKey===key);if(!target)return;selectedKey=key;syncSelection();showPanel('details');target.scrollIntoView({block:'start'});remember(key);};
   root.addEventListener('click',event=>{
     const overviewButton=event.target.closest('[data-show-overview]');if(overviewButton&&root.contains(overviewButton)){showOverview();return;}
     const selectedButton=event.target.closest('[data-show-selected]');if(selectedButton&&root.contains(selectedButton)){showSelected();return;}
@@ -202,6 +205,8 @@ const CONTROLLER = `
     if(!Number.isNaN(parsed.getTime()))stamp.textContent=parsed.toLocaleString();
   }
   showPanel('overview');
+  const linked=/^#task=(.+)$/.exec(location.hash);
+  if(linked){let wanted=null;try{wanted=decodeURIComponent(linked[1]);}catch{}const target=detailPanels.find(detail=>taskOf(detail.dataset.detailKey)===wanted);if(target)select(target.dataset.detailKey);}
 })();
 `;
 

@@ -9,7 +9,7 @@ import { isAuditPendingPhaseStatus } from './todo-audit-pending.mjs';
 import { observeStartIdentityEpochMs } from './runtime-os-observation.mjs';
 import { spawnSupervisedDashboard } from './dashboard-supervisor.mjs';
 import { resolveSeatIdentity } from './seat-identity.mjs';
-import { reconcileLifecycleRuns, readDashboardLifecycleStatus,
+import { reconcileLifecycleRuns, readDashboardLifecycleStatus, readLifecycleRuns,
   recordDashboardEnsureDecision } from './dashboard-lifecycle-journal.mjs';
 import { observeDashboardProcess } from './dashboard-process-control.mjs';
 
@@ -653,7 +653,8 @@ export async function ensureTodoDashboardDaemon({ env = process.env, spawnDaemon
         await atomicJson(refs.descriptor, descriptor);
         await recordDashboardEnsureDecision(refs.root, startupDecision, descriptor.pid);
         await reap(descriptor.pid);
-        return descriptor;
+        // F6: only this path spawned a resident process, so only it is news to the caller.
+        return { ...descriptor, started: true };
       }
     }
     child.kill?.('SIGTERM');
@@ -662,7 +663,16 @@ export async function ensureTodoDashboardDaemon({ env = process.env, spawnDaemon
   });
 }
 
-export async function ensureTodoDashboardActivity(options) {
+export const TODO_DASHBOARD_STOP_COMMAND = 'lattice todo dashboard stop --json';
+
+/** F6: the one line a command that started the dashboard adds to its output (stderr keeps stdout's JSON contract). */
+export function todoDashboardStartedNotice({ pid, url }) {
+  return { schema: 'lattice.dashboard_started.v1', started: ['dashboard supervisor', 'dashboard daemon'],
+    pid, url, stop: TODO_DASHBOARD_STOP_COMMAND,
+    message: `Started the Lattice dashboard in the background (${url}). It keeps running after this command; stop it with: ${TODO_DASHBOARD_STOP_COMMAND}` };
+}
+
+export async function ensureTodoDashboardActivity({ stderr = null, ...options }) {
   const registered = await registerTodoDashboardActivity(options);
   const daemon = await ensureTodoDashboardDaemon({ env: options.env });
   const deadline = Date.now() + 2_500;
@@ -682,6 +692,50 @@ export async function ensureTodoDashboardActivity(options) {
   if (!visible) {
     throw dashboardError('DASHBOARD_PROJECT_UNAVAILABLE', 'registered project did not become visible');
   }
-  return { ...registered, host: '127.0.0.1', port: daemon.port,
-    url: `http://127.0.0.1:${daemon.port}/projects/${encodeURIComponent(registered.projectId)}/` };
+  const url = `http://127.0.0.1:${daemon.port}/projects/${encodeURIComponent(registered.projectId)}/`;
+  const notice = daemon.started === true ? todoDashboardStartedNotice({ pid: daemon.pid, url }) : null;
+  if (notice !== null) stderr?.write(`${JSON.stringify(notice)}\n`);
+  return { ...registered, host: '127.0.0.1', port: daemon.port, url, notice };
+}
+
+/**
+ * F6: the explicit stop for what ensure started. Stopping the daemon ends its supervisor too (the supervisor
+ * exits when its child closes). Signals go only to daemons that answer as ours right now, as everywhere else in
+ * this file; a live pid that does not answer is reported, not signalled. The next chart write starts it again.
+ */
+export async function stopTodoDashboardDaemon({ env = process.env, signalProcess = process.kill,
+  isProcessAlive = processIsAlive, timeoutMs = 3_000 } = {}) {
+  const refs = paths(env);
+  const result = (stopped, running, unresponsive) => ({ schema: 'lattice.todo_dashboard_stop_result.v1',
+    stopped: stopped.length > 0, daemon_pids: stopped, supervisor_pids_running: running, unresponsive_pids: unresponsive,
+    message: [stopped.length === 0 ? 'No Lattice dashboard was running.'
+      : 'Stopped the Lattice dashboard (daemon and supervisor). The next command that writes a chart starts it again.',
+    unresponsive.length === 0 ? '' : ` Left alone, because they did not answer as a Lattice dashboard: pid ${unresponsive.join(', ')}.`].join('') });
+  if (!await stat(refs.root).then(() => true, (error) => (error?.code === 'ENOENT' ? false : Promise.reject(error)))) {
+    return result([], [], []);
+  }
+  return withLock(refs.startupLock, async () => {
+    const descriptor = await readJson(refs.descriptor, null);
+    const candidates = new Map((await sweepDaemonRecords(refs, { isProcessAlive })).map((record) => [record.pid, record]));
+    if (validDaemonDescriptor(descriptor) && !candidates.has(descriptor.pid)) candidates.set(descriptor.pid, descriptor);
+    const stopped = [];
+    const unresponsive = [];
+    for (const record of candidates.values()) {
+      if (await stopStrayDaemon(record, { signalProcess, isProcessAlive, timeoutMs })) {
+        stopped.push(record.pid);
+        await rm(daemonRecordRef(refs, record.pid), { force: true });
+      } else if (await isProcessAlive(record.pid)) unresponsive.push(record.pid);
+    }
+    if (!validDaemonDescriptor(descriptor) || !unresponsive.includes(descriptor.pid)) await rm(refs.descriptor, { force: true });
+    // Wait for the supervisors of the stopped daemons to record their child's exit and leave.
+    const supervising = async () => (await readLifecycleRuns(refs.root).catch(() => []))
+      .filter((run) => run.state === 'active' && stopped.includes(run.child?.pid));
+    const deadline = Date.now() + timeoutMs;
+    let running = await supervising();
+    while (running.length > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      running = await supervising();
+    }
+    return result(stopped, running.map((run) => run.supervisor?.pid ?? null), unresponsive);
+  });
 }

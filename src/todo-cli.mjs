@@ -42,6 +42,7 @@ import {
   adoptTodoDashboardActivity,
   ensureTodoDashboardActivity,
   removeTodoDashboardProject,
+  stopTodoDashboardDaemon,
 } from './todo-dashboard-registry.mjs';
 import { readProjectExternalPane, readRegisteredProjectId, resolveProjectIdentity } from './project-identity.mjs';
 import { layoutTodoGantt } from './todo-gantt-layout.mjs';
@@ -5302,7 +5303,7 @@ async function ensureActiveProjectDashboard({ repoRoot, env, stderr, strict = fa
   catch (error) { if (strict) throw error; return null; }
   try {
     const activity = await ensureTodoDashboardActivity({
-      repoRoot, projectId: store.project_id, displayName: identity.displayName, sessionId, env,
+      repoRoot, projectId: store.project_id, displayName: identity.displayName, sessionId, env, stderr,
     });
     const { reportProjectDashboardDelivery } = await import('./dashboard-delivery.mjs');
     const delivery = await reportProjectDashboardDelivery({ projectId: store.project_id, env, stderr });
@@ -5487,7 +5488,7 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
   const atomicCommit = argv.at(-1) === '--commit-store';
   if (atomicCommit) argv = argv.slice(0, -1);
   if (atomicCommit && ((argv[1] === '--schema' && argv[2] === '--json')
-    || (argv[0] === 'dashboard' && argv[1] === 'remove'))) {
+    || (argv[0] === 'dashboard' && (argv[1] === 'remove' || argv[1] === 'stop')))) {
     return atomicStoreCommitUnsupported(stderr, argv);
   }
 
@@ -5517,6 +5518,18 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
       };
       result.result_digest = todoSelfDigest(result, 'result_digest');
       stdout.write(`${JSON.stringify(result)}\n`);
+      return 0;
+    } catch (error) {
+      if (typeof error?.code === 'string' && error.detail !== null
+        && typeof error.detail === 'object') return typedFailure(stderr, error, guidanceContext(argv));
+      return failInternally(error);
+    }
+  }
+
+  // F6: stopping the seat's dashboard needs no repo, and must not pass through the pre-hook that starts it.
+  if (argv.length === 3 && argv[0] === 'dashboard' && argv[1] === 'stop' && argv[2] === '--json') {
+    try {
+      stdout.write(`${JSON.stringify(await stopTodoDashboardDaemon({ env }))}\n`);
       return 0;
     } catch (error) {
       if (typeof error?.code === 'string' && error.detail !== null

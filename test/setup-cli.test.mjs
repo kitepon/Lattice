@@ -91,6 +91,17 @@ test('Windows未対応hookがMCPの登録・読戻しを妨げない', async (t)
   }
 });
 
+test('F17: Windows nativeのhook結果は理由と使える場所を述べる（--json無しでも同じ）', async (t) => {
+  const { env } = await fixture(t);
+  for (const argv of [['--host', 'claude', '--json'], ['--host', 'claude']]) {
+    const { hooks } = (await invoke(env, argv, { platform: 'win32' })).value.hosts[0];
+    assert.equal(hooks.reason, 'posix_only');
+    assert.deepEqual(hooks.supported_platforms, ['wsl2', 'macos', 'linux']);
+    assert.match(hooks.message, /POSIX/u);
+    assert.match(hooks.message, /WSL2・macOS・Linuxでは使えます/u);
+  }
+});
+
 test('更新は起動値だけを置換し利用者設定を保持する', () => {
   const desired = { command: '/new/node', args: ['/new/lattice-mcp.mjs'] };
   for (const text of [
