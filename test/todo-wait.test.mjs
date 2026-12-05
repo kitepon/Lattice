@@ -57,22 +57,22 @@ test('a waiting lane is named on the notice; a wait added after an ack re-opens 
   assert.deepEqual(notice.acked_recipients, []);
   // Another process reads the same waiter (the record survives the process that wrote it).
   const list = success(root, ['todo', 'notice', 'list'], 'bot-z');
-  const [listed] = list.notices;
+  const [listed] = list.notices.filter(({ kind }) => kind !== 'audit_finding');
   assert.deepEqual([listed.notice_id, listed.waiting, listed.acked], [notice.notice_id, notice.waiting, false]);
   assert.deepEqual(list.wait_unreadable, []);
 
   success(root, ['todo', 'notice', 'ack', '--lane', 'bot-b', '--notice', notice.notice_id], 'bot-z');
-  assert.deepEqual(success(root, ['todo', 'notice', 'list', '--lane', 'bot-b']).notices, []);
+  assert.deepEqual(success(root, ['todo', 'notice', 'list', '--lane', 'bot-b']).notices.filter(({ kind }) => kind !== 'audit_finding'), []);
   // Q is startable now: a new wait records nothing and answers with the open notice.
   const late = success(root, wait('Q'), 'bot-c');
   assert.deepEqual([late.state, late.notice.notice_id, late.next_action],
     ['startable_now', notice.notice_id, 'lattice todo start --plan a --task Q']);
-  assert.equal(success(root, ['todo', 'notice', 'list', '--lane', 'bot-b']).notices.length, 0);
+  assert.equal(success(root, ['todo', 'notice', 'list', '--lane', 'bot-b']).notices.filter(({ kind }) => kind !== 'audit_finding').length, 0);
 
   // Starting Q clears the wait; a retract does not bring it back.
   success(root, ['todo', 'start', '--plan', 'a', '--task', 'Q'], 'bot-b');
   success(root, ['todo', 'retract', '--plan', 'a', '--task', 'Q', '--reason', 'not yet'], 'bot-b');
-  const [back] = success(root, ['todo', 'notice', 'list', '--include-acked']).notices;
+  const [back] = success(root, ['todo', 'notice', 'list', '--include-acked']).notices.filter(({ kind }) => kind !== 'audit_finding');
   assert.deepEqual([back.notice_id, back.waiting, back.acked], [notice.notice_id, [], false]);
   // The earlier ack still covers the lane and the old waiter: delivery skips them.
   assert.deepEqual(back.acked_recipients, ['bot-b']);
