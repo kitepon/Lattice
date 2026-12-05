@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.120.0 — 2026-12-05
+
+A task that another chart waits on now writes the result into the waiting task at the moment it changes, so a waiting task never stays blocked because the target chart cannot be read, and its lane is told. [PR #298](https://github.com/kitepon/Lattice/pull/298) · [PR #299](https://github.com/kitepon/Lattice/pull/299) · [PR #300](https://github.com/kitepon/Lattice/pull/300) · [connection push](docs/architecture/dfd-connect.md) · [notices](docs/architecture/dfd-done-notice.md)
+
+- When a task finishes, every task on any chart with a task 接続 to it gets the connection settled (evidence = the done event). When the task is retired, removed from its plan, changed (title, done condition, lane or split) or reopened, the connection is removed from each waiting task with the reason recorded (`target_retired`, `target_removed`, `target_content_changed`, `target_reopened`), so the waiting task can start even if nobody acts on the notice.
+- The changing command's result lists `connections` (`applied`, `already`, `no_edge`, `failed` with reason) and returns one `connection_settled` or `connection_removed` notice per waiting task, plus its startable notice when it became startable. A locked, unwritable or unreadable waiting chart is reported as `failed` and never fails the command. Read-time judgment remains only as the fallback for connections no push ended.
+- Host change: the host decides per waiting chart whether to deliver `connection_settled` / `connection_removed` notices to the lane at once (BellTeam: when the chart's 1-minute reminder is off).
+
 ## 0.119.1 — 2026-12-05
 
 - `plan backchain --draft` with a goal creates the chart when it does not exist yet, as `plan create` does, so a new chart can start from the goal side through the seat tool. [PR #296](https://github.com/kitepon/Lattice/pull/296)
