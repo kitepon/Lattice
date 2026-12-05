@@ -1,7 +1,7 @@
 # Dashboard start notice and stop (F6)
 
 Owner ruling 2026-12-05 (comprehensive audit F6, option a): the dashboard keeps starting as before; a command that
-starts it says so in one line, and `lattice todo dashboard stop --json` stops it. Owner: Snow White (display and
+starts it says so in one line, and `lattice todo dashboard stop --json` stops it. Owner: Tove (display and
 distribution). Lifecycle, records and signalling rules stay those of [ADR 0157](../adr/0157-dashboard-daemons-are-discoverable-by-record.md);
 see the Dashboard row of the [function map](function-map.md).
 

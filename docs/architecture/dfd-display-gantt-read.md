@@ -11,7 +11,7 @@ cycle, independence drift, invalid edge, embedded prose, page size or an invalid
 draws what it can and attaches notices (see "Render notices").
 Implementation starts after the PR55/56 merge and the bounded shared-Store recovery,
 and after Leviathan reviews this row together with the Store row.
-Owner: Snow White (display: gantt HTML, SSE, public dashboard daemon, banner and
+Owner: Tove (display: gantt HTML, SSE, public dashboard daemon, banner and
 empty state). Store owns the read, the checkpoint and the typed inconsistency.
 
 ## Problem this removes

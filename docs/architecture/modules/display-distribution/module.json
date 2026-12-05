@@ -1,8 +1,8 @@
 {
   "title": "Display and distribution",
-  "owner": "Snow White",
-  "botId": "bot-fc291ae4",
-  "scope": "Dashboard and Gantt display, bridge and hub delivery, Linux persistence, seat display and authorized package publication. Coordinates architecture, role contracts and integration acceptance.",
+  "owner": "Tove",
+  "botId": "bot-f5890d37",
+  "scope": "Dashboard and Gantt display, bridge and hub delivery, Linux persistence and seat display (Tove, held together with Runtime since 2026-12-06 by Owner approval). Release steps (version bump, npm publication, public hub and mac-kite upgrades) and architecture, role contracts and integration acceptance stay with the coordinator, Snow White (bot-fc291ae4).",
   "external": false,
   "provides": [
     "lattice-dashboard and Gantt display",
@@ -53,6 +53,7 @@
     "src/todo-cli.mjs#independenceForGantt",
     "src/todo-cli.mjs#noteHeadsForGantt",
     "src/todo-cli.mjs#readHead",
+    "src/todo-cli.mjs#renderGanttDisplayResult",
     "src/todo-cli.mjs#renderTodoGanttForProject",
     "src/todo-cli.mjs#resolveGitDirs",
     "src/todo-cli.mjs#seamProposalsForGantt",
