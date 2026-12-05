@@ -58,6 +58,7 @@
     "src/todo-judgment.mjs",
     "src/todo-migration.mjs",
     "src/todo-notices.mjs",
+    "src/todo-readiness.mjs",
     "src/todo-parallel-candidates.mjs",
     "src/todo-revision.mjs",
     "src/todo-status.mjs",

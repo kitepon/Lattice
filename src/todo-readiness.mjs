@@ -238,6 +238,18 @@ export function listTodoConnections(store, planKey, taskId) {
   // A removed schedule entry is listed as `gone`, so a retry of remove answers `unchanged` rather than not-found.
   return createTodoReadiness(store).allConnections(`${member.plan.project_id}\0${planKey}\0${taskId}`);
 }
+/**
+ * The `connections` of every task of every member with one readiness build (perf: the per-task
+ * `listTodoConnections` rebuilt it for each task). Same per-task entries; tasks without any are omitted.
+ * Call withTodoExternalTasks first.
+ */
+export function listAllTodoConnections(store) {
+  const readiness = createTodoReadiness(store);
+  return store.members.flatMap(({ plan }) => plan.tasks.map(({ task_id: taskId }) => ({
+    project_id: plan.project_id, plan_key: plan.plan_key, task_id: taskId,
+    connections: readiness.allConnections(`${plan.project_id}\0${plan.plan_key}\0${taskId}`),
+  }))).filter((entry) => entry.connections.length > 0);
+}
 function byRef(left, right) {
   return refId(left) < refId(right) ? -1 : refId(left) > refId(right) ? 1 : 0;
 }

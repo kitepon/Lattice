@@ -10,7 +10,7 @@ import test from 'node:test';
 import { fixtureArgv } from './support/todo-add-fixture.mjs';
 
 import { createTodoStoreWriter, readTodoStore } from '../src/todo-store.mjs';
-import { listTodoConnections } from '../src/todo-readiness.mjs';
+import { listAllTodoConnections, listTodoConnections } from '../src/todo-readiness.mjs';
 import { appendTodoEvent } from './helpers/todo-authoring-store.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
@@ -47,6 +47,19 @@ async function chart(context) {
   const ready = () => ok(['todo', 'status', '--json']).next_ready.map(({ task_id: id }) => id);
   return { root, ok, refused, append, add, connections, ready };
 }
+
+test('listAllTodoConnections returns the same per-task entries as listTodoConnections, with one readiness build', async (context) => {
+  const { add, root } = await chart(context);
+  await add('A', 'sch-1');
+  await add('B', 'sch-2');
+  const store = await readTodoStore({ repoRoot: root });
+  const all = listAllTodoConnections(store);
+  assert.deepEqual(all.map(({ task_id: id }) => id), ['A', 'B']);
+  for (const entry of all) {
+    assert.equal(entry.plan_key, 'p1');
+    assert.deepEqual(entry.connections, listTodoConnections(store, 'p1', entry.task_id));
+  }
+});
 
 test('an open schedule 接続 keeps the task out of next_ready and refuses start with connection_open', async (context) => {
   const { ok, refused, add, connections, ready } = await chart(context);

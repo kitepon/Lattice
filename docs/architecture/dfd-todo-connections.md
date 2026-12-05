@@ -30,7 +30,7 @@ A reader older than this release meets the unknown kind and answers `UNSUPPORTED
 A schedule connection is settled by `connection_resolved`; a task connection is settled when that task is done or
 retired. If its chart cannot be read it stays open and `state_reason` names why (`chart_not_read`, `endpoint_missing`).
 **Superseded by [re-judge and waiters (n1)](dfd-connect.md#re-judge-on-a-target-change-and-waiters-n1-2026-11-28):** the state is `open|settled|gone`; a retired or missing target and a removed schedule are `gone` (a removed schedule is listed, not dropped); only an unreadable chart stays open.
-`listTodoConnections(store, planKey, taskId)` (todo-readiness) returns one task's entries; call `withTodoExternalTasks` first.
+`listTodoConnections(store, planKey, taskId)` (todo-readiness) returns one task's entries; `listAllTodoConnections(store)` returns `[{project_id, plan_key, task_id, connections}]` for every task that has any, with one readiness build (the per-task call rebuilds readiness each time: O(tasks²), 1,400 tasks 1,150 ms vs 1 ms); same entries per task. Call `withTodoExternalTasks` first.
 
 ## Readiness (`todo-readiness.mjs`)
 
