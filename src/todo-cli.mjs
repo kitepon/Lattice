@@ -49,16 +49,10 @@ import { layoutTodoGantt } from './todo-gantt-layout.mjs';
 import { TODO_GANTT_SCOPES } from './todo-gantt-scope.mjs';
 import { loadTodoGanttPresentation, projectTodoGanttPresentation } from './todo-gantt-presentation.mjs';
 import { loadTodoStructurePresentation } from './todo-structure-presentation.mjs';
-import { startTodoGanttLiveServer } from './todo-gantt-live.mjs';
 import {
   createTodoGanttDisplayReader, degradedBannerHtml, displayHeadDigest, displayResultBinding,
   emptyStateHtml, projectUnverifiedStore, unregisteredProjectId,
 } from './todo-gantt-display.mjs';
-import {
-  renderTodoGanttHtml,
-  TODO_GANTT_RENDERER_VERSION,
-} from './todo-gantt-html.mjs';
-import { verifyNarrativeAnchors } from './todo-narrative-anchor.mjs';
 import {
   appendTodoEvent,
   appendTodoStructureRealization,
@@ -4731,6 +4725,9 @@ export async function renderTodoGanttForProject({
   repoRoot, stable = false, displayName = null, env = process.env, readModel = null,
   scope = DEFAULT_GANTT_SCOPE, degraded = false,
 }) {
+  // Loaded here, not at the top: only gantt rendering needs the HTML/markdown modules (perf F17).
+  const { renderTodoGanttHtml, TODO_GANTT_RENDERER_VERSION } = await import('./todo-gantt-html.mjs');
+  const { verifyNarrativeAnchors } = await import('./todo-narrative-anchor.mjs');
   const store = await withTodoExternalTasks(readModel
     ?? (stable ? await readTodoStoreStable({ repoRoot }) : await readTodoStore({ repoRoot })), env);
   const identity = displayName === null
@@ -4892,6 +4889,7 @@ async function renderGanttDisplayResult({ repoRoot, result, displayName, scope, 
 export async function startTodoGanttDisplayLive({
   repoRoot, port = 0, env = process.env, scope = DEFAULT_GANTT_SCOPE, onShutdown = null, ...readers
 }) {
+  const { startTodoGanttLiveServer } = await import('./todo-gantt-live.mjs');
   const reader = createTodoGanttDisplayReader({ repoRoot, ...readers });
   const { projectId: carried, planKeys } = displayResultBinding(await reader.read());
   const projectId = carried ?? await readRegisteredProjectId({ repoRoot }) ?? unregisteredProjectId(repoRoot);
