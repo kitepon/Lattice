@@ -51,7 +51,7 @@ import { loadTodoStructurePresentation } from './todo-structure-presentation.mjs
 import { startTodoGanttLiveServer } from './todo-gantt-live.mjs';
 import {
   createTodoGanttDisplayReader, degradedBannerHtml, displayHeadDigest, displayResultBinding,
-  emptyStateHtml, projectUnverifiedStore,
+  emptyStateHtml, projectUnverifiedStore, unregisteredProjectId,
 } from './todo-gantt-display.mjs';
 import {
   renderTodoGanttHtml,
@@ -4884,10 +4884,6 @@ async function renderGanttDisplayResult({ repoRoot, result, displayName, scope, 
   }
 }
 
-// Reached only when the display read carries no project id (unavailable) and the repository
-// registered none: the empty state is still served, under this fixed route id.
-const UNREGISTERED_PROJECT_ID = 'unregistered-project';
-
 /**
  * Start the local live gantt from the display read, so an inconsistent store does not stop it
  * from starting (the same stop the typed states remove from the page itself).
@@ -4897,7 +4893,7 @@ export async function startTodoGanttDisplayLive({
 }) {
   const reader = createTodoGanttDisplayReader({ repoRoot, ...readers });
   const { projectId: carried, planKeys } = displayResultBinding(await reader.read());
-  const projectId = carried ?? await readRegisteredProjectId({ repoRoot }) ?? UNREGISTERED_PROJECT_ID;
+  const projectId = carried ?? await readRegisteredProjectId({ repoRoot }) ?? unregisteredProjectId(repoRoot);
   let identity = { displayName: projectId };
   try { identity = await resolveProjectIdentity({ repoRoot, projectId, env }); } catch (error) {
     if (carried !== null) throw error; // a readable store keeps the strict identity contract

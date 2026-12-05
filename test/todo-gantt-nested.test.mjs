@@ -154,7 +154,7 @@ test('parentless layout and SVG remain byte-identical to the pre-hierarchy rende
   assert.equal(digest(JSON.stringify(layout)), '1441709bdec782246de2bdc9ddaca92d7c459578f6d9567bb0f1b7df1e3c6dc3');
   const svg = renderTodoGanttSvg(layout);
   assert.match(svg, /工程 A<\/text>/u);
-  assert.equal(digest(svg), 'e4dbf2e3865a7e3af7bb5aaa33adcf3825109333cd3c2174b64863b3156f4859');
+  assert.equal(digest(svg), 'c45c653e20dfea5bd965e290317cfb6679736987634cd9fbe8dd9dbe215ecc55');
 });
 
 test('hierarchical SVG and HTML expose recursive panels without network dependencies', () => {

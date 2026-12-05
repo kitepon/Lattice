@@ -5,6 +5,7 @@
  * Store owns the read, the checkpoint and the typed result; this module owns the
  * tolerant projection, the banner/empty-state markup and the per-project memo.
  */
+import path from 'node:path';
 import { readTodoStoreDisplaySource, readTodoStoreForDisplay } from './todo-store.mjs';
 import { digestTodoArtifact } from './todo-contracts.mjs';
 import { BANNER_STYLE, escapeHtmlText } from './todo-gantt-html-shared.mjs';
@@ -179,6 +180,11 @@ export function degradedBannerHtml({ state, verifiedAt = null, inconsistency, dr
 /** HTTP 200 page for `unavailable` (and an unverified view with nothing projectable). */
 export function emptyStateHtml({ inconsistency, dropped = [] }) {
   const { code, reason } = publicDiagnostic(inconsistency);
+  // No Store yet is not a fault: say what is missing and the first command, not an error code.
+  if (code === 'STORE_UNINITIALIZED') {
+    const firstStep = String(inconsistency?.detail?.next_action ?? 'lattice plan create --template --json');
+    return `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lattice — まだ工程表がありません</title></head><body><main data-display-state="unavailable" style="max-width:720px;margin:48px auto;padding:0 16px;font:16px/1.7 system-ui,-apple-system,'Hiragino Sans','Yu Gothic UI',sans-serif;color:#201d19"><h1>まだ工程表がありません</h1><p>このリポジトリには、まだ工程表（plan）が作られていません。最初の一歩は、雛形を出して、目的と最初の工程を書くことです。</p><p><code style="display:block;overflow-wrap:anywhere;padding:12px 14px;border:1px solid #d8d0c5;border-radius:8px;background:#fffdf8">${escapeHtmlText(firstStep)}</code></p><p>工程表を作ると、このページは自動で更新されます。</p><p style="color:#6c655d;font-size:.85rem">状態: <code>${escapeHtmlText(code)}</code> / <code>${escapeHtmlText(reason)}</code></p></main></body></html>`;
+  }
   return `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lattice — 表示できる工程がありません</title></head><body><main data-display-state="unavailable" style="max-width:720px;margin:48px auto;padding:0 16px;font:16px/1.7 system-ui,-apple-system,'Hiragino Sans','Yu Gothic UI',sans-serif;color:#201d19"><h1>表示できる工程データがありません</h1><p>計画の状態を読み取れませんでした: <code>${escapeHtmlText(code)}</code> / <code>${escapeHtmlText(reason)}</code></p><p>読み取れるようになると、このページは自動で更新されます。</p>${droppedMarkup(dropped)}</main></body></html>`;
 }
 
@@ -194,6 +200,13 @@ export function displayHeadDigest(result, overlayHead = null) {
 }
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+
+/** The route id for a repository that registered none: its directory name, made a valid id. */
+export function unregisteredProjectId(repoRoot) {
+  const name = path.basename(String(repoRoot)).replaceAll(/[^A-Za-z0-9._-]+/gu, '-')
+    .replace(/^[^A-Za-z0-9]+/u, '').slice(0, 128);
+  return PROJECT_ID.test(name) ? name : 'unregistered-project';
+}
 
 /** Project id and plan keys a display result carries; unavailable carries neither. */
 export function displayResultBinding(result) {

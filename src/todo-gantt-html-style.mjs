@@ -17,28 +17,29 @@ export const CSS = `
 *{box-sizing:border-box}
 body{display:grid;grid-template-rows:minmax(0,1fr);height:100vh;margin:0;background:var(--surface-1);color:var(--text-primary)}
 .shell{display:grid;grid-template-columns:minmax(0,var(--split,58%)) auto minmax(24rem,1fr);min-width:0;min-height:0}
-.gantt-pane{display:grid;grid-template-rows:auto auto minmax(0,1fr);min-width:0;min-height:0;overflow:hidden;background:var(--surface-1)}
+.gantt-pane{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr);min-width:0;min-height:0;overflow:hidden;background:var(--surface-1)}
 .pane-divider{width:8px;cursor:col-resize;background:rgba(217,216,212,.5);touch-action:none}
-.diagram-toolbar{z-index:3;display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--surface-2);color:var(--text-secondary)}
+.diagram-toolbar{z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--surface-2);color:var(--text-secondary)}
 /* 監査前の札が入って以降、ツールバーは幅の奪い合いになる。操作系は縮ませない——
    縮むと「等倍」「全体表示」が2行に折れて、押せるが読みにくい形になる。削るのは札の側で、
-   そちらはellipsisと件数の下限を持っている。 */
+   そちらはellipsisと件数の下限を持っている。それでも収まらない狭い幅（phone）では、ボタンを
+   折り返して次の行へ送る。overflow:hiddenの枠で切れて指が届かなくなる形にしない。 */
 .diagram-toolbar button{flex:0 0 auto;white-space:nowrap;min-height:32px;padding:0 8px;border:1px solid var(--border);border-radius:4px;background:var(--surface-2);color:var(--text-primary);font:500 12px/1.6 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
 .diagram-toolbar button:focus-visible{outline:2px solid var(--text-primary);outline-offset:2px}
 .zoom-readout{min-width:48px;text-align:center;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
 .diagram-note{margin-left:auto;color:var(--text-secondary);font-size:12px;font-weight:500}
-.project-heading{margin-right:8px;color:var(--text-primary);font-size:13px;font-weight:650;white-space:nowrap}
-.audit-pending-chip{flex:0 1 auto;min-width:9em;max-width:30em;overflow:hidden;padding:2px 8px;border:1px solid var(--critical);border-radius:9999px;background:var(--surface-1);color:var(--critical);font-size:12px;font-weight:650;white-space:nowrap;text-overflow:ellipsis}.status-symbol.status-in-progress{color:var(--accent)}.status-symbol.status-done{color:var(--good)}.status-symbol.status-blocked{color:var(--critical)}
+.project-heading{max-width:100%;margin-right:8px;color:var(--text-primary);font-size:13px;font-weight:650;overflow-wrap:anywhere}
+.audit-pending-chip{flex:0 1 auto;min-width:min(9em,100%);max-width:min(30em,100%);overflow:hidden;padding:2px 8px;border:1px solid var(--critical);border-radius:9999px;background:var(--surface-1);color:var(--critical);font-size:12px;font-weight:650;white-space:nowrap;text-overflow:ellipsis}.status-symbol.status-in-progress{color:var(--accent)}.status-symbol.status-done{color:var(--good)}.status-symbol.status-blocked{color:var(--critical)}
 .diagram-legend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--surface-1);color:var(--text-secondary);font-size:12px;font-weight:500}
 .diagram-legend>span{white-space:nowrap}.diagram-legend>p{flex:1 0 100%;margin:0;font-weight:400}
 .category-legend{margin-left:auto}.category-legend summary{cursor:pointer;color:var(--text-primary)}
-.category-legend dl{position:absolute;z-index:4;right:16px;max-width:38rem;margin:8px 0 0;padding:12px 16px;border:1px solid var(--border);background:var(--surface-1);box-shadow:0 4px 16px rgba(11,11,11,.12)}
+.category-legend dl{position:absolute;z-index:4;right:16px;max-width:min(38rem,calc(100vw - 32px));margin:8px 0 0;padding:12px 16px;border:1px solid var(--border);background:var(--surface-1);box-shadow:0 4px 16px rgba(11,11,11,.12)}
 .category-entry+ .category-entry{margin-top:8px}.category-entry dt{color:var(--text-primary)}.category-entry dd{margin:0;color:var(--text-secondary);font-weight:400}
 .diagram-scroll{min-width:0;min-height:0;max-width:calc(100% - 16px);margin:8px;overflow:auto;overscroll-behavior:contain;border:1px solid rgba(217,216,212,.5)}
 .todo-gantt{display:block;max-width:none}
 .narrative-pane{min-width:0;overflow:auto;background:var(--surface-1)}
 [hidden]{display:none!important}
-.right-toolbar{position:sticky;z-index:3;top:0;display:flex;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--surface-1)}
+.right-toolbar{position:sticky;z-index:3;top:0;display:flex;flex-wrap:wrap;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--surface-1)}
 .right-toolbar button,.relation-list button,.active-list button,.task-index-list button{padding:6px 8px;border:1px solid var(--border);border-radius:4px;background:var(--surface-2);color:var(--text-primary);font:500 12px/1.6 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;text-align:left;cursor:pointer}
 .right-toolbar button:focus-visible,.relation-list button:focus-visible,.active-list button:focus-visible,.task-index-list button:focus-visible{outline:2px solid var(--text-primary);outline-offset:2px}
 .right-content{max-width:72ch;margin:0 auto;padding:16px 24px 48px}
@@ -122,8 +123,13 @@ button.fold-chip[aria-expanded="true"]{border-color:var(--text-primary)}
 .summary-plan text{fill:var(--text-primary);font-size:12px;font-weight:500}
 .summary-lane text{fill:var(--text-secondary);font-size:12px;font-weight:500}
 .summary-lane{cursor:pointer}
+.summary-lane .lane-hit{fill:transparent}
 .lane-dimmed{opacity:.35}
-@media(max-width:900px){body{display:block;height:auto}.shell{display:block}.pane-divider{display:none}.gantt-pane,.narrative-pane{height:70vh}.gantt-pane{border-bottom:1px solid var(--border)}}
+/* 1画面に積む幅では、図の枠は内容の高さに任せず下限を持つ。ツールバーと凡例が増えても
+   200%文字（720x450）で図が細い帯にならないようにする。 */
+@media(max-width:900px){body{display:block;height:auto}.shell{display:block}.pane-divider{display:none}.narrative-pane{height:70vh}.gantt-pane{height:auto;border-bottom:1px solid var(--border)}.diagram-scroll{height:max(60vh,24rem)}}
+/* 指で押す幅（phone・tablet・粗いポインタ）では、押せる物を44px四方まで広げる（WCAG 2.5.5）。 */
+@media(max-width:900px),(pointer:coarse){.diagram-toolbar button,.right-toolbar button,button.fold-chip{min-width:44px;min-height:44px}.right-toolbar button{padding:6px 12px}.category-legend summary{display:inline-block;min-height:44px;line-height:44px}}
 `;
 
 // 階層を持つplanだけが読み込む。親無しplanのHTML/CSS bytesを変えないため、基底CSSへは混ぜない。
