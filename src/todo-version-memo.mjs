@@ -9,6 +9,11 @@
  */
 import { lstat } from 'node:fs/promises';
 
+// F11: a long-lived process (the gantt daemon) meets a new head version, so a new key, on every revision; the oldest
+// entry goes first. Values are small (a lineage, digests: about 2 KB), so the cap bounds the memo near 40 MB, and it is
+// far above the keys one read of a long plan touches (about 4 per retained version), so a read never evicts itself.
+// shortcut: the cap counts entries, not bytes; upgrade if a value type with large payloads is memoized here.
+export const MEMO_MAX_ENTRIES = 20_000;
 const memo = new Map();
 
 async function fileIdentity(absolute) {
@@ -25,8 +30,14 @@ export async function memoByFileIdentity(files, compute, mode = '') {
   const key = `${files.join('\0')}\0#${mode}`;
   const identity = (await Promise.all(files.map(fileIdentity))).join('|');
   const hit = memo.get(key);
-  if (hit !== undefined && hit.identity === identity) return hit.value;
+  if (hit !== undefined && hit.identity === identity) {
+    memo.delete(key); // least recently used goes first
+    memo.set(key, hit);
+    return hit.value;
+  }
   const value = await compute();
+  memo.delete(key);
   memo.set(key, { identity, value });
+  if (memo.size > MEMO_MAX_ENTRIES) memo.delete(memo.keys().next().value);
   return value;
 }
