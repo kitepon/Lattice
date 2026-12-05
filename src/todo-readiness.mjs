@@ -86,7 +86,10 @@ export function createTodoReadiness(store) {
       }
     }
   }
-  for (const edge of projectTodoCrossPlanDependencies(store.members)) connect(edge.from, edge.to);
+  // s1: a cross-chart edge the Store ended (settled / removed) is no predecessor; the read-time judgment is only the fallback.
+  for (const edge of projectTodoCrossPlanDependencies(store.members)) {
+    if (edge.resolution === null || edge.from.project_id === edge.to.project_id) connect(edge.from, edge.to);
+  }
   // 接続: schedule targets and cross-chart task targets, per task; an open one keeps the task from starting.
   const connectionsByTask = projectTodoConnections(store.members, store.external_tasks ?? []);
   const connections = (key) => connectionsByTask.get(key) ?? [];

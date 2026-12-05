@@ -45,6 +45,21 @@ export function isPhaselessTodoPlanSchema(schema) {
 }
 
 /**
+ * s1: how the Store ended a task 接続 (docs/architecture/dfd-todo-connections.md "Task 接続 resolution"). The payloads are the
+ * schedule ones; for a task 接続 `evidence` / `reason` carry canonical JSON text, read back here (other text stays as `text`).
+ */
+function connectionResolution(event) {
+  if (event.kind !== 'connection_resolved' && event.kind !== 'connection_removed') return null;
+  const text = event.kind === 'connection_resolved' ? event.payload.evidence : event.payload.reason;
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { parsed = null; }
+  const record = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { text };
+  return event.kind === 'connection_resolved'
+    ? { kind: 'settled', evidence: record, at: event.recorded_at, actor: event.actor }
+    : { kind: 'removed', ...record, at: event.recorded_at, actor: event.actor };
+}
+
+/**
  * active plan群へ接続済みのplan跨ぎ依存線を投影する。
  *
  * eventはconsumer（to）planのplan-scoped chainへ積まれる。自動発見も暗黙補完もせず、
@@ -53,8 +68,15 @@ export function isPhaselessTodoPlanSchema(schema) {
 export function projectTodoCrossPlanDependencies(members) {
   // 除去tombstoneを先に集め、指された接続を線として数えない（歴史は両eventとも残る）
   const removed = new Set();
+  const resolutions = new Map();
   for (const member of members) for (const event of member.plan_scoped?.events ?? []) {
     if (event.kind === 'cross_plan_dependency_removed') removed.add(event.payload.target_event_digest);
+    const resolution = connectionResolution(event);
+    const earlier = resolutions.get(event.payload?.target_event_digest);
+    // s1: the first settle wins; a removal supersedes a settle and the first removal wins.
+    if (resolution !== null && (earlier === undefined || (resolution.kind === 'removed' && earlier.kind === 'settled'))) {
+      resolutions.set(event.payload.target_event_digest, resolution);
+    }
   }
   const dependencies = [];
   for (const member of members) for (const event of member.plan_scoped?.events ?? []) {
@@ -67,6 +89,7 @@ export function projectTodoCrossPlanDependencies(members) {
       connected_by: event.actor,
       connected_at: event.recorded_at,
       event_digest: event.event_digest,
+      resolution: resolutions.get(event.event_digest) ?? null,
     });
   }
   return dependencies.sort((left, right) => {
@@ -298,13 +321,19 @@ export function projectTodoConnections(members, externalTasks = []) {
     const { from, to } = dependency;
     const source = external.get(connectionTaskKey(from.project_id, from.plan_key, from.task_id));
     // n2: waits only while the target exists and is not done; retired and missing targets are gone, not settled.
-    const { state, state_reason: stateReason } = judgeTaskConnection(source);
+    // s1: a Store-written end (settled / removed) wins over the read-time judgment, so an unreadable chart no longer blocks.
+    const ended = dependency.resolution;
+    const { state, state_reason: stateReason } = ended === null ? judgeTaskConnection(source)
+      : ended.kind === 'settled' ? { state: 'settled', state_reason: 'target_done' }
+        : { state: 'gone', state_reason: ended.reason ?? 'target_removed' };
     const { kind: changedKind, event_digest: changedDigest, recorded_at: changedAt } = source?.trigger ?? {};
     push(connectionTaskKey(to.project_id, to.plan_key, to.task_id), {
       kind: 'task', ref: `${from.project_id}/${from.plan_key}/${from.task_id}`,
       state, reason: dependency.reason, since: dependency.connected_at,
       event_digest: dependency.event_digest,
       ...(stateReason === undefined ? {} : { state_reason: stateReason }),
+      ...(ended === null ? {} : { resolution: ended }),
+      ...(ended?.kind === 'settled' ? { settled_at: ended.at, evidence: ended.evidence } : {}),
       target_content_digest: source?.content_digest ?? null,
       ...(changedDigest === undefined ? {} : { changed: { kind: changedKind, event_digest: changedDigest, recorded_at: changedAt } }) });
   }
