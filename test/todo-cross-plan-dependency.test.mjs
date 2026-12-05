@@ -112,6 +112,7 @@ test('発見時接続をconsumer planのappend-only chainへ記録する', async
     connected_by: ACTOR,
     connected_at: NOW,
     event_digest: event.event_digest,
+    resolution: null,
   }]);
 });
 

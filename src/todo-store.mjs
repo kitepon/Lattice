@@ -2193,7 +2193,9 @@ async function repairCrossPlanBindings(repoRoot, store, { assertHeld, actor, rec
     const owner = store.members.find(({ plan_scoped: chain }) => (chain?.events ?? [])
       .some(({ event_digest: digest }) => digest === finding.event_digest));
     if (!dependency || !source || !owner) continue;
-    const mapped = await carriedSourceTask(repoRoot, source, dependency.from, versionsCache);
+    // s1: an edge the Store already ended is only tombstoned; rebinding would make a new open edge that blocks again.
+    const ended = dependency.resolution !== null;
+    const mapped = ended ? 'removed' : await carriedSourceTask(repoRoot, source, dependency.from, versionsCache);
     if (mapped === null) continue;
     if (!staged.has(owner)) {
       staged.set(owner, { ...owner, plan_scoped: stagePlanScopedChain(owner.plan_scoped) });
@@ -2202,8 +2204,9 @@ async function repairCrossPlanBindings(repoRoot, store, { assertHeld, actor, rec
     const before = stagePlanScopedChain(target.plan_scoped);
     const inputs = [{ kind: 'cross_plan_dependency_removed', payload: {
       target_event_digest: dependency.event_digest,
-      reason: `source ${source.plan.plan_key} ${source.plan.plan_version} ${mapped === 'removed'
-        ? 'removed the task' : 'carried the task'}`,
+      reason: ended ? `connection already ${dependency.resolution.kind}`
+        : `source ${source.plan.plan_key} ${source.plan.plan_version} ${mapped === 'removed'
+          ? 'removed the task' : 'carried the task'}`,
     } }];
     if (mapped !== 'removed') inputs.push({ kind: 'cross_plan_dependency', payload: {
       from: { ...dependency.from, task_id: mapped, expected_topology_digest: todoTaskPin({ ...dependency.from, task_id: mapped }) },
@@ -2569,7 +2572,7 @@ export async function readTodoOutgoingConnections({ repoRoot = process.cwd() } =
   }
 }
 
-const OUTGOING_EVENT_KINDS = new Set(['cross_plan_dependency', 'cross_plan_dependency_removed']);
+const OUTGOING_EVENT_KINDS = new Set(['cross_plan_dependency', 'cross_plan_dependency_removed', 'connection_resolved', 'connection_removed']);
 
 async function readOutgoingConnections({ repoRoot }) {
   const manifest = await readManifest(repoRoot);
@@ -2584,8 +2587,8 @@ async function readOutgoingConnections({ repoRoot }) {
   }
   const edges = projectTodoCrossPlanDependencies(members)
     .filter(({ from }) => from.project_id !== manifest.project_id)
-    .map(({ from, to, reason, event_digest: eventDigest, connected_at: connectedAt }) => (
-      { from, to, reason, event_digest: eventDigest, connected_at: connectedAt }));
+    .map(({ from, to, reason, event_digest: eventDigest, connected_at: connectedAt, resolution }) => (
+      { from, to, reason, event_digest: eventDigest, connected_at: connectedAt, resolution }));
   return { project_id: manifest.project_id, manifest, edges };
 }
 
@@ -2900,6 +2903,78 @@ function validateConnectionTransition(member, event) {
   return entry.state === 'settled' ? { unchanged: true, target_event_digest: digest } : null;
 }
 
+const CONNECTION_REMOVE_REASONS = new Set(['target_retired', 'target_removed', 'target_content_changed', 'target_reopened']);
+const connectionRefOk = (ref) => ['project_id', 'plan_key', 'task_id'].every((key) => typeof ref?.[key] === 'string' && ref[key] !== '');
+
+/**
+ * s1 (dfd-todo-connections.md "Task 接続 resolution"): write "settled" / "removed" into the waiting tasks' task 接続 on
+ * ONE waiting chart (`repoRoot`), under that chart's own lock. Each change is
+ * `{from: target ref, to: waiting task ref, change: {kind: 'settled', evidence: {event_digest, recorded_at?, actor?}}
+ * | {kind: 'removed', reason: <machine reason>, target_event_digest?}, actor, now}`.
+ * Records reuse the schedule payloads: `connection_resolved.evidence` / `connection_removed.reason` hold canonical JSON text.
+ * Per change `status`: applied | already (same end exists; the first one wins) | no_edge (no live edge from -> to, or a
+ * settle after a removal) | failed (+reason). Idempotent, so a retry replays to the same state. A removal supersedes a
+ * settle. Never throws: a locked, unwritable or unreadable chart answers `failed` for every change.
+ */
+export async function applyTodoConnectionChanges(options = {}) {
+  const changes = Array.isArray(options.changes) ? options.changes : [];
+  const answer = (change, status, extra = {}) => ({ from: change?.from ?? null, to: change?.to ?? null, status, ...extra });
+  const failedAll = (error) => ({ results: changes.map((change) => answer(change, 'failed', {
+    reason: error?.detail?.reason ?? error?.code ?? String(error?.message ?? error) })) });
+  try {
+    const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
+    return await withLock(repoRoot, async (assertHeld) => {
+      const store = await readTodoStoreLocked({
+        repoRoot, forWrite: true, now: options.now, assertHeld,
+        repairContext: { assertHeld, actor: options.actor ?? changes[0]?.actor ?? 'lattice',
+          recordedAt: new Date(options.now ?? Date.now()).toISOString() },
+      });
+      const results = [];
+      for (const change of changes) {
+        try {
+          const { from, to, change: end } = change;
+          const evidence = end?.evidence;
+          const actor = change.actor ?? options.actor;
+          if (['host', 'session', 'agent'].some((key) => typeof actor?.[key] !== 'string') || !connectionRefOk(from) || !connectionRefOk(to)
+            || !((end?.kind === 'settled' && typeof evidence?.event_digest === 'string' && evidence.event_digest !== '')
+              || (end?.kind === 'removed' && CONNECTION_REMOVE_REASONS.has(end.reason)))) {
+            results.push(answer(change, 'failed', { reason: 'change_invalid' }));
+            continue;
+          }
+          const member = store.members.find(({ plan }) => plan.project_id === to.project_id && plan.plan_key === to.plan_key);
+          const edge = member === undefined ? undefined : projectTodoCrossPlanDependencies([member]).find((entry) => (
+            entry.from.project_id === from.project_id && entry.from.plan_key === from.plan_key
+            && entry.from.task_id === from.task_id && entry.to.task_id === to.task_id
+            && entry.from.project_id !== entry.to.project_id));
+          if (edge === undefined) { results.push(answer(change, 'no_edge')); continue; }
+          const ended = edge.resolution?.kind;
+          if (ended === end.kind || (ended === 'removed')) {
+            // settle after removal has no edge to settle; the same end again is already written.
+            results.push(answer(change, ended === end.kind ? 'already' : 'no_edge', { event_digest: edge.event_digest }));
+            continue;
+          }
+          const recordedAt = new Date(change.now ?? options.now ?? Date.now()).toISOString();
+          const payload = end.kind === 'settled'
+            ? { target_event_digest: edge.event_digest, evidence: JSON.stringify({ event_digest: evidence.event_digest,
+              recorded_at: evidence.recorded_at ?? null, actor: evidence.actor ?? null }) }
+            : { target_event_digest: edge.event_digest, reason: JSON.stringify({ reason: end.reason,
+              ...(end.target_event_digest === undefined ? {} : { target_event_digest: end.target_event_digest }) }) };
+          const written = await appendPlanScopedEvent({ repoRoot, member, assertHeld,
+            input: { kind: end.kind === 'settled' ? 'connection_resolved' : 'connection_removed', actor,
+              recorded_at: recordedAt, payload } });
+          pushPlanScopedEvent(member.plan_scoped, written.event);
+          results.push(answer(change, 'applied', { event_digest: written.event.event_digest }));
+        } catch (error) {
+          results.push(answer(change, 'failed', { reason: error?.detail?.reason ?? error?.code ?? String(error?.message ?? error) }));
+        }
+      }
+      return { results };
+    });
+  } catch (error) {
+    return failedAll(error);
+  }
+}
+
 export async function appendTodoEvent(options = {}) {
   requireWriter(options.writer, 'g5-authoring');
   if (typeof options.validateProspectiveEvent !== 'function') {
@@ -3116,7 +3191,9 @@ async function appendPlanScopedEvent({ repoRoot, member, input, assertHeld }) {
  * them. Coordination declarations are not copied (read-time inheritance, a35).
  */
 function carriedPlanScopedChain(store, previous, plan, journalRef, taskMigration) {
-  const live = new Set(projectTodoCrossPlanDependencies(store.members).map(({ event_digest: digest }) => digest));
+  // s1: an edge the Store ended (settled / removed) is not carried, as for a schedule 接続: it must not block again.
+  const live = new Set(projectTodoCrossPlanDependencies(store.members).filter(({ resolution }) => resolution === null)
+    .map(({ event_digest: digest }) => digest));
   const ids = new Map(taskMigration.map(({ from_task_id: from, to_task_id: to }) => [from, to]));
   const carry = (ref) => {
     if (ref.project_id !== plan.project_id || ref.plan_key !== plan.plan_key) return ref;

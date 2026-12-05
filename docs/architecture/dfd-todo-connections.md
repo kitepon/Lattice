@@ -61,6 +61,28 @@ for a cross-chart dependency (and no skipped-edge notice), the task trees and st
 open schedule connections, mapping `task_id` through the genesis `task_migration`; a settled, removed or
 removed-task connection is not copied (it equals no connection for readiness).
 
+## Task 接続 resolution (s1, 2026-12-05)
+
+Plan lattice-connect-push-20261205, task s1-connect-store-write (Ludmila). Owner ruling 2026-12-05 (R1/R2): a target's change is
+WRITTEN into every waiting task's 接続, not only judged at read time. Alice (a1) finds the waiters and calls the Store; the Store only writes.
+
+| Item | Contract |
+|---|---|
+| Call | `applyTodoConnectionChanges({repoRoot: <waiting chart>, changes: [{from, to, change, actor, now}], actor?, now?})` (`todo-store.mjs`, public). `from` = the target task ref, `to` = the waiting task ref (`{project_id, plan_key, task_id}`), `actor` = a Store actor `{host, session, agent}`. `change` = `{kind:'settled', evidence:{event_digest, recorded_at?, actor?}}` or `{kind:'removed', reason: target_retired\|target_removed\|target_content_changed\|target_reopened, target_event_digest?}`. |
+| Lock | The WAITING chart's own Store lock (`withLock`), one lock per call, batched changes under it. The caller loops over charts and never holds two locks. |
+| Records | In the waiting plan's plan-scoped chain, the existing kinds and payloads: `connection_resolved {target_event_digest, evidence}` and `connection_removed {target_event_digest, reason}`, whose `target_event_digest` is the waiter's `cross_plan_dependency` (a task 接続). `evidence` / `reason` hold canonical JSON text: `{event_digest, recorded_at, actor}` / `{reason, target_event_digest?}`; other text reads back as `{text}`. No new kind, no change to a schedule 接続's meaning (an older reader skips them). |
+| Result | `{results: [{from, to, status, event_digest?, reason?}]}`, `status`: `applied`; `already` (the same end exists: the first settle or the first removal wins, a retry writes nothing); `no_edge` (no live edge from -> to, or a settle after a removal); `failed` + `reason` (invalid change, a locked / unwritable / unreadable chart, a refused append). Never throws; a failed change does not stop the others. |
+| Order | A removal supersedes a settle (reopen after done) and appends a new event; a settle never supersedes a removal. A re-connect by the author is a new edge (new digest). |
+| Read | `projectTodoCrossPlanDependencies` keeps the edge and adds `resolution: null \| {kind:'settled'\|'removed', reason?, target_event_digest?, evidence?, at, actor}` (the first settle wins, the first removal wins, removal over settle). `readTodoOutgoingConnections` edges carry it. `projectTodoConnections`: settled -> `state: 'settled'` (`state_reason: target_done`, `settled_at`, `evidence`), removed -> `state: 'gone'` with `state_reason` = the machine reason; both carry `resolution`; `todo show`, display read and status list them as before. |
+| Readiness | A cross-chart edge with a `resolution` is not a predecessor (`createTodoReadiness`), so an unreadable target chart no longer blocks it. `resolution: null` keeps the read-time judgment (`judgeTaskConnection`) as the fallback. |
+| Carry and repair | An edge with a `resolution` is not carried across the waiting chart's plan revision (as a settled schedule 接続), and the stale-binding repair (`repairCrossPlanBindings`) only tombstones it, never rebinds it into a new open edge. |
+
+```
+a1 (waiting-chart loop) --applyTodoConnectionChanges--> withLock(waiting chart) -> readTodoStoreLocked
+   -> edge = projectTodoCrossPlanDependencies(member) by from/to -> already|no_edge|append connection_resolved/removed
+   -> plan-scoped chain  ==> readers: projectTodoCrossPlanDependencies.resolution -> projectTodoConnections / readiness
+```
+
 ## Data flow
 
 BellTeam `set_schedule(connect)` → CLI `todo connect --to schedule:<id>` (Alice) → `appendTodoEvent(connection_added)` →

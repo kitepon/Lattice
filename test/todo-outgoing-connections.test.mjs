@@ -47,7 +47,7 @@ test('lists the live cross-project edge of the waiting chart only, and drops it 
   const { project_id: projectId, edges } = await readTodoOutgoingConnections({ repoRoot: beta });
   assert.equal(projectId, 'beta');
   assert.equal(edges.length, 1);
-  assert.deepEqual(Object.keys(edges[0]).sort(), ['connected_at', 'event_digest', 'from', 'reason', 'to']);
+  assert.deepEqual(Object.keys(edges[0]).sort(), ['connected_at', 'event_digest', 'from', 'reason', 'resolution', 'to']);
   assert.deepEqual([edges[0].from.project_id, edges[0].from.plan_key, edges[0].from.task_id], ['alpha', 'a', 'P']);
   assert.deepEqual([edges[0].to.project_id, edges[0].to.plan_key, edges[0].to.task_id], ['beta', 'b', 'R']);
   assert.equal(edges[0].reason, 'R uses P');
