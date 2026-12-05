@@ -11,6 +11,7 @@ const SYMBOL_OPERATIONS = Object.freeze(['query', 'callers', 'callees', 'impact'
 const SENSOR_OPERATIONS = new Set(SENSOR_QUERY_OPERATIONS);
 const QUERY_LIMIT = 256;
 const GRAPH_NODE_LIMIT = 64;
+const CLOSURE_CONCURRENCY = 6; // same width as the sensor adapter's query workers
 const IDENTIFIER = /^[0-9A-Za-z](?:[0-9A-Za-z._-]{0,127})$/u;
 const CONTROL = /[\u0000-\u001f\u007f]/u;
 
@@ -416,64 +417,52 @@ async function collectCalleeClosure({
       complete = false;
       break;
     }
-    const [key, node] = [...queueByKey.entries()]
-      .sort((left, right) => compareText(left[0], right[0]))[0];
-    queueByKey.delete(key);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const token = sha16(key);
-    const querySet = {
-      queries: [
-        { id: `seam-expand-callees-${token}`, operation: 'callees', target: node.name },
-        { id: `seam-expand-query-${token}`, operation: 'query', target: node.name },
-        { id: `seam-expand-status-${token}`, operation: 'status' },
-      ].sort((left, right) => compareText(left.id, right.id)),
-    };
-    const collected = await collectSensorEvidence({
+    // A batch of the smallest keys is expanded at once; the cut at GRAPH_NODE_LIMIT and the
+    // order results are folded in depend only on the queue, never on which reply came first.
+    const batch = [...queueByKey.entries()]
+      .sort((left, right) => compareText(left[0], right[0]))
+      .slice(0, Math.min(CLOSURE_CONCURRENCY, GRAPH_NODE_LIMIT - seen.size));
+    for (const [key] of batch) {
+      queueByKey.delete(key);
+      seen.add(key);
+    }
+    // One callees call per node: its exact-symbol resolution is the same `query` read the
+    // old separate query/status calls repeated, and nothing consumed their results.
+    const collectedBatch = await Promise.all(batch.map(([key, node]) => collectSensorEvidence({
       cwd,
-      querySet,
+      querySet: {
+        queries: [{ id: `seam-expand-callees-${sha16(key)}`, operation: 'callees', target: node.name }],
+      },
       ...(execute === undefined ? {} : { execute }),
       ...(inspectAffectedPath === undefined ? {} : { inspectAffectedPath }),
-    });
-    const queryOutcome = collected.outcomes.find(({ operation }) => operation === 'query');
-    const calleeOutcome = collected.outcomes.find(({ operation }) => operation === 'callees');
-    const exactPaths = Array.isArray(queryOutcome?.data)
-      ? sortedUnique(queryOutcome.data.map(observedGraphNode)
-        .filter((entry) => entry !== null && entry.name === node.name)
-        .map(({ filePath }) => filePath))
-      : [];
-    const resolutionPaths = Array.isArray(calleeOutcome?.resolution)
-      ? sortedUnique(calleeOutcome.resolution.map(observedGraphNode)
-        .filter((entry) => entry !== null && entry.name === node.name)
-        .map(({ filePath }) => filePath))
-      : [];
-    const exact = queryOutcome?.outcome === 'ready'
-      && calleeOutcome?.outcome === 'ready'
-      && exactPaths.length === 1
-      && resolutionPaths.length === 1
-      && exactPaths[0] === node.filePath
-      && resolutionPaths[0] === node.filePath
-      && plainRecord(calleeOutcome.data)
-      && Array.isArray(calleeOutcome.data.callees);
-    expansions.push({
-      parent: node,
-      query_outcome: queryOutcome ?? null,
-      callees_outcome: calleeOutcome ?? null,
-      exact,
-    });
-    if (!exact) {
-      complete = false;
-      continue;
-    }
-    for (const entry of calleeOutcome.data.callees) {
-      const child = observedGraphNode(entry);
-      if (child === null) {
+    })));
+    batch.forEach(([, node], index) => {
+      const calleeOutcome = collectedBatch[index].outcomes.find(({ operation }) => operation === 'callees');
+      const resolutionPaths = Array.isArray(calleeOutcome?.resolution)
+        ? sortedUnique(calleeOutcome.resolution.map(observedGraphNode)
+          .filter((entry) => entry !== null && entry.name === node.name)
+          .map(({ filePath }) => filePath))
+        : [];
+      const exact = calleeOutcome?.outcome === 'ready'
+        && resolutionPaths.length === 1
+        && resolutionPaths[0] === node.filePath
+        && plainRecord(calleeOutcome.data)
+        && Array.isArray(calleeOutcome.data.callees);
+      expansions.push({ parent: node, callees_outcome: calleeOutcome ?? null, exact });
+      if (!exact) {
         complete = false;
-        continue;
+        return;
       }
-      const childKey = graphNodeKey(child);
-      if (!seen.has(childKey)) queueByKey.set(childKey, child);
-    }
+      for (const entry of calleeOutcome.data.callees) {
+        const child = observedGraphNode(entry);
+        if (child === null) {
+          complete = false;
+          continue;
+        }
+        const childKey = graphNodeKey(child);
+        if (!seen.has(childKey)) queueByKey.set(childKey, child);
+      }
+    });
   }
   return {
     complete: complete && queueByKey.size === 0,

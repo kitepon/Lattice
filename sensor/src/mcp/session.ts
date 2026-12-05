@@ -94,6 +94,8 @@ export class MCPSession {
    * the session — a reconnecting client starts clean.
    */
   private readonly exploreSession = new ExploreSessionState();
+  /** In-flight tools/call by JSON-RPC id. Per session, so one client can never cancel another's call. */
+  private readonly inflightCalls = new Map<string | number, AbortController>();
 
   constructor(
     private transport: JsonRpcTransport,
@@ -147,6 +149,9 @@ export class MCPSession {
         break;
       case 'tools/call':
         if (isRequest) await this.handleToolsCall(message as JsonRpcRequest);
+        break;
+      case 'notifications/cancelled':
+        this.inflightCalls.get((message.params as { requestId?: string | number } | undefined)?.requestId as string | number)?.abort();
         break;
       case 'ping':
         if (isRequest) this.transport.sendResult((message as JsonRpcRequest).id, {});
@@ -285,7 +290,14 @@ export class MCPSession {
     await this.retryInitIfNeeded();
 
     if (process.env.LATTICE_SENSOR_MCP_DEBUG) process.stderr.write(`[mcp-debug] toolsCall ${toolName} id=${String(request.id)} dispatch\n`);
-    const result = await this.engine.getToolHandler().execute(toolName, toolArgs, this.exploreSession);
+    const abort = new AbortController();
+    this.inflightCalls.set(request.id, abort);
+    let result;
+    try {
+      result = await this.engine.getToolHandler().execute(toolName, toolArgs, this.exploreSession, abort.signal);
+    } finally {
+      this.inflightCalls.delete(request.id);
+    }
     if (process.env.LATTICE_SENSOR_MCP_DEBUG) process.stderr.write(`[mcp-debug] toolsCall ${toolName} id=${String(request.id)} done\n`);
     this.transport.sendResult(request.id, result);
     // After the reply is on the wire — telemetry must never delay a tool

@@ -117,6 +117,33 @@ describe('QueryPool', () => {
     await pool.destroy();
   });
 
+  it('a cancelled queued call is answered at once and never reaches a worker; a cancelled running call is answered at once and keeps its worker', async () => {
+    const seen: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const behavior = (m: CallMsg): Action => {
+      seen.push(String(m.args.n));
+      return { wait: gate.then(() => ok(`r${m.args.n}`)) };
+    };
+    const pool = new QueryPool({ root: '/x', size: 1, createWorker: () => new FakeWorker(behavior) });
+    const running = new AbortController();
+    const queued = new AbortController();
+    const first = pool.run('lattice_sensor_explore', { n: 1 }, running.signal);
+    await sleep(20); // worker ready, call 1 in flight
+    const second = pool.run('lattice_sensor_explore', { n: 2 }, queued.signal);
+    const third = pool.run('lattice_sensor_explore', { n: 3 });
+    queued.abort();
+    running.abort();
+    expect((await second).content[0].text).toMatch(/cancelled/);
+    expect((await first).content[0].text).toMatch(/cancelled/);
+    release();
+    expect((await third).content[0].text).toBe('r3');
+    expect(seen).toEqual(['1', '3']);
+    expect(pool.liveWorkers).toBe(1); // no crash counted, no restart
+    expect((await pool.run('lattice_sensor_explore', { n: 9 }, AbortSignal.abort())).content[0].text).toMatch(/cancelled/);
+    await pool.destroy();
+  });
+
   it('does not spawn the whole pool for a single call (pending-aware growth)', async () => {
     let created = 0;
     const pool = new QueryPool({ root: '/x', size: 8, createWorker: () => { created++; return new FakeWorker((m) => ({ result: ok(`r${m.id}`) })); } });
