@@ -12,7 +12,7 @@ import {
 import {
   applyPhaseTodoRevision, buildTodoPlan, createTodoStoreWriter, readTodoStore, TodoStoreError,
 } from './todo-store.mjs';
-import { appendTodoNote } from './todo-note-store.mjs';
+import { appendTodoNotes } from './todo-note-store.mjs';
 import { splitTouches } from './todo-declaration.mjs';
 import { planReviseNoteBody } from './todo-revision-note.mjs';
 import { phaseTodoRevisionPlanVersion, validatePhaseTodoRevision } from './todo-revision.mjs';
@@ -115,19 +115,19 @@ const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 export async function appendRevisionHistoryNotes({ repoRoot, revision, notes, actor }) {
   const planKey = revision.plan_key;
   const planVersion = revision.desired_plan.plan_version;
-  const pending = [...notes];
+  let pending = [...notes];
   try {
-    while (pending.length > 0) {
-      const [note] = pending;
-      await appendTodoNote({
+    // One lock, one chain read and one write for all K notes (perf F5); the port reports what reached disk.
+    if (pending.length > 0) {
+      await appendTodoNotes({
         repoRoot, projectId: revision.project_id, planKey, planVersion,
-        taskId: note.scope === 'task' ? note.task_id : null,
-        actor, recordedAt: new Date().toISOString(), body: note.body,
-        supersedes: null, eligibleSupersedes: [],
+        notes: pending.map((note) => ({ taskId: note.scope === 'task' ? note.task_id : null,
+          actor, recordedAt: new Date().toISOString(), body: note.body })),
       });
-      pending.shift();
     }
   } catch (error) {
+    const written = new Set(error.durable_indices ?? []);
+    pending = pending.filter((_, index) => !written.has(index));
     const wrapped = error instanceof TodoStoreError ? error
       : new TodoStoreError('PLAN_HISTORY_NOTE_PENDING', 'history_note_append_failed', undefined,
         { cause: String(error?.message ?? error) });
