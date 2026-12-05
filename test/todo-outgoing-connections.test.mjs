@@ -1,12 +1,12 @@
 // n2-store-outgoing: readTodoOutgoingConnections reads a chart's live cross-project edges from its plan-scoped chains only.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { readTodoOutgoingConnections } from '../src/todo-store.mjs';
+import { readTodoOutgoingConnections, readTodoStore } from '../src/todo-store.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 
@@ -73,4 +73,28 @@ test('a directory with no Store has no edges; a corrupt plan-scoped chain throws
   await appendFile(files[0], 'not json\n');
   await assert.rejects(readTodoOutgoingConnections({ repoRoot: beta }), (error) => error?.name === 'TodoStoreError'
     && /^STORE_/u.test(error.code));
+});
+
+// l-chain-parse (perf phase 2): the cheap reader shape-validates only the events it uses.
+test('the cheap reader still refuses a bad edge event, an unknown kind and non-JSON, and does not shape-check an event it will not use', async (context) => {
+  const { root, beta, connect } = await charts(context);
+  run(beta, connect, { LATTICE_CHARTS_ROOT: root });
+  const edges = (await readTodoOutgoingConnections({ repoRoot: beta })).edges;
+  assert.equal(edges.length, 1);
+  const files = [];
+  for (const entry of await readdir(path.join(beta, '.lattice'), { recursive: true })) {
+    if (path.basename(entry) === 'plan-scoped.jsonl') files.push(path.join(beta, '.lattice', entry));
+  }
+  const append = async (line) => appendFile(files[0], line + '\n');
+  // An event of a known kind the reader does not use, with a broken shape: not looked at (the full read of the chart refuses it).
+  await append(JSON.stringify({ kind: 'connection_added', payload: 'not the contract shape', event_digest: 'x' }));
+  assert.deepEqual((await readTodoOutgoingConnections({ repoRoot: beta })).edges, edges);
+  await assert.rejects(readTodoStore({ repoRoot: beta }), (error) => error?.name === 'TodoStoreError' && /^STORE_/u.test(error.code));
+  // The same break in an event the reader uses, an unknown kind, and a line that is not JSON are refused as before.
+  for (const line of [JSON.stringify({ kind: 'cross_plan_dependency', payload: 'broken' }), JSON.stringify({ kind: 'zzz_unknown' }), 'not json']) {
+    const before = await readFile(files[0]);
+    await append(line);
+    await assert.rejects(readTodoOutgoingConnections({ repoRoot: beta }), (error) => error?.name === 'TodoStoreError');
+    await writeFile(files[0], before);
+  }
 });
