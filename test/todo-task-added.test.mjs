@@ -85,3 +85,45 @@ test('a task has an entry from the revision that added it, plan-create tasks the
   assert.equal((await read()).get('i').agent, 't');
   assert.equal((await read()).get('c').agent, 'x');
 });
+
+// s1-plan-created-by: readTodoPlanCreatedBy names the plan's original creator, never a worker or a later revision.
+import { readTodoPlanCreatedBy } from '../src/todo-store.mjs';
+
+async function fixtureRoot(context) {
+  const root = await mkdtemp(path.join(tmpdir(), 'lattice-created-by-'));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '--quiet'], { cwd: root, stdio: 'pipe' });
+  await writeFile(path.join(root, 'plan.json'), JSON.stringify({
+    schema: 'lattice.plan_create_input.v5', plan_key: 'work', phases: [{ phase_id: 'p1', title: 'phase' }],
+    tasks: [{ task_id: 'a', title: 'a', phase_id: 'p1', lane: 'bot-c', design_memo: 'NO_PLAN' }], hard_dependencies: [],
+  }));
+  run(root, 'creator', ['plan', 'create', '--input', 'plan.json']);
+  return root;
+}
+
+test('the creator is the first version\'s plan_genesis, through revisions and from the cache', async (context) => {
+  const root = await fixtureRoot(context);
+  const read = async () => readTodoPlanCreatedBy({ repoRoot: root, member: (await readTodoStore({ repoRoot: root })).members[0] });
+  const first = await read();
+  assert.equal(first.agent, 'creator');
+  add(root, 'worker', 'b');
+  add(root, 'worker2', 'c');
+  assert.deepEqual(await read(), first);
+  const cacheFile = path.join(root, '.lattice/generated/store-plan-created-by/work.json');
+  assert.equal(JSON.parse(await readFile(cacheFile, 'utf8')).created_by[1], 'creator');
+  await rm(path.join(root, '.lattice/generated/store-plan-created-by'), { recursive: true });
+  add(root, 'worker3', 'd');
+  assert.deepEqual(await read(), first);
+});
+
+test('a v1 without plan_genesis, or a chain that cannot reach v1, has no creator', async (context) => {
+  const root = await fixtureRoot(context);
+  const member = (await readTodoStore({ repoRoot: root })).members[0];
+  const start = { kind: 'start', recorded_at: '2026-01-01T00:00:00.000Z', actor: { agent: 'worker' }, payload: {} };
+  assert.equal(await readTodoPlanCreatedBy({ repoRoot: root, member: { ...member, journal: { events: [start] } } }), null);
+  add(root, 'worker', 'b');
+  const revised = (await readTodoStore({ repoRoot: root })).members[0];
+  const lost = { ...revised, plan: { ...revised.plan, predecessor_plan_digest: 'f'.repeat(64) },
+    journal: { events: [{ ...revised.journal.events[0], payload: { ...revised.journal.events[0].payload, predecessor_plan_digest: 'f'.repeat(64) } }] } };
+  assert.equal(await readTodoPlanCreatedBy({ repoRoot: root, member: lost }), null);
+});

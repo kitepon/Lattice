@@ -2140,6 +2140,41 @@ export async function readTodoTaskAdded({ repoRoot = process.cwd(), member }) {
   }, 'task-added');
 }
 
+const PLAN_CREATED_BY_CACHE_DIRECTORY = '.lattice/generated/store-plan-created-by';
+const PLAN_CREATED_BY_CACHE_SCHEMA = 'lattice.todo_plan_created_by_cache.v1';
+
+/**
+ * s1-plan-created-by: who created the member's plan and when: `{at, agent}` of the first version's `plan_genesis`
+ * (`recorded_at`, `actor.agent`, null when absent), or null when that version has no `plan_genesis` (a genesis-less v1: its
+ * first event is a worker's) or the chain along `predecessor_plan_digest` cannot reach it. Never a worker's `start` and
+ * never a later revision's genesis. The creator never changes, so the derived cache
+ * `.lattice/generated/store-plan-created-by/<plan_key>.json` holds only a found answer and needs no head (a miss walks;
+ * a failed write never fails the read). Never throws. Memoized per process by the active plan.json's identity.
+ */
+export async function readTodoPlanCreatedBy({ repoRoot = process.cwd(), member }) {
+  const { plan } = member;
+  const root = path.resolve(repoRoot);
+  return memoByFileIdentity([path.resolve(root, member.descriptor.plan_ref)], async () => {
+    let genesis = taskAddedGenesis(member.journal.events[0]);
+    if (genesis === null) return null;
+    if (genesis.predecessor === null) return { at: genesis.at, agent: genesis.agent };
+    const cached = await readDerivedPlanCache(root, PLAN_CREATED_BY_CACHE_DIRECTORY, PLAN_CREATED_BY_CACHE_SCHEMA, plan.plan_key);
+    if (Array.isArray(cached?.created_by)) return { at: cached.created_by[0], agent: cached.created_by[1] };
+    try {
+      const byDigest = await retainedPlanVersions(root, plan);
+      for (let steps = 0; genesis.predecessor !== null; steps += 1) {
+        const predecessor = byDigest.get(genesis.predecessor);
+        genesis = predecessor === undefined || steps > byDigest.size ? null : await readRetainedGenesis(root, predecessor.journalRef);
+        if (genesis === null) return null;
+      }
+    } catch { return null; } // an unreadable version: the creator is unknown, never a guess
+    const created = { at: genesis.at, agent: genesis.agent };
+    await publishDerivedPlanCache(root, PLAN_CREATED_BY_CACHE_DIRECTORY, { schema: PLAN_CREATED_BY_CACHE_SCHEMA,
+      plan_key: plan.plan_key, created_by: [created.at, created.agent] }).catch(() => {});
+    return created;
+  }, 'plan-created-by');
+}
+
 /**
  * Composes the source plan's recorded task migrations back to the version whose topology the
  * connection names (u03): returns the source task id it maps to now, 'removed', or null (unknown).

@@ -9,6 +9,7 @@
     "appendTodoEvent and plan revision publication",
     "readTodoChartMeta and writeTodoChartMeta",
     "readTodoStoreForDisplay and readTodoStoreDisplaySource",
+    "readTodoPlanCreatedBy",
     "witness and task-relation artifacts"
   ],
   "uses": [],
