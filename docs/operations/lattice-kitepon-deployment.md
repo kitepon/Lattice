@@ -104,6 +104,7 @@ Cloudflare Tunnel → Docker Caddy → hub（192.168.1.2常駐、systemd）→ �
   `53943`を正とする（room内の初期申請に残る`53940`は訂正済みの旧案）。
 - `LATTICE_HUB_LISTEN=172.18.0.1`（Docker bridge gateway。Caddy containerからは`127.0.0.1`へ
   直接到達できないため、既存bridgeと同じgateway経由の構成）。
+- `LATTICE_HUB_REGISTER_FROM=private`（既定は loopback のみ。LAN・container の席が登録するため、アップグレード時に設定する）。
 - `LATTICE_HUB_ALLOWED_HOSTS=lattice.kitepon.dev`。
 - ufw: `172.18.0.1:53943`へのcontainer→host許可を追加（既存`53939`ルールと対）。
 - Caddy upstream: `172.18.0.1:53939` → `172.18.0.1:53943`へ差替（後述の是正を経て反映）。

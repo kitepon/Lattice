@@ -97,6 +97,16 @@ The hub daemon (`bin/lattice-hub.mjs`) owns one active `terminals.json` under
 | Visitor → unknown hub route, unknown project, offline project, or unreachable terminal | `Accept` containing `text/html` receives the branded hub page (`renderBridgeHubNotice`, `noindex`) with a way back to the public list and `https://kitepon.dev/`; any other client keeps the `lattice.bridge_hub_http_error.v1` JSON. The page is English (`lang="en"`, links `/en/projects/` and `https://kitepon.dev/en`) when the path is under `/en/` or the query has `lang=en` (so `/en/projects/<id>/`, which moves to `?lang=en`, stays English), else Japanese (`/projects/`, `https://kitepon.dev/`). The status (404 / 503 / 502 / 504) does not change. | None: a read-only response; the registry is not written. |
 | Expired project → ordinary heartbeat | An expired route is unknown (404) until a bridge advertises the project again. | The ordinary heartbeat restores its route without operator action. |
 
+### Registration source address
+
+`POST /__lattice/hub/register` is accepted only from loopback (the hub's own machine) by
+default; any other source address gets 403 `BRIDGE_HUB_REGISTER_SOURCE_NOT_ALLOWED` before the
+body is read, so nothing is written. `LATTICE_HUB_REGISTER_FROM` widens it: `private`
+(loopback, RFC 1918, link-local, 100.64.0.0/10, IPv6 ULA/link-local) or `any`. Any other value
+stops the hub at start (`LATTICE_HUB_REGISTER_FROM_INVALID`). The check uses the socket address,
+never a header. Operators whose seats register over a LAN must set `private` (or `any`) when
+upgrading. State: none; the setting is read once at start.
+
 ### Public and publishing hostnames
 
 `bin/lattice-hub.mjs` passes the optional comma-separated
@@ -109,4 +119,4 @@ publishing hostname is reachable over the local network.
 | Entry | Request flow | State and recovery |
 |---|---|---|
 | Public hostname | GET landing, project chart and events reach the read paths. The terminal registration path is absent. Other methods receive 405 with `Allow: GET` before the handler reads or proxies the request. | Prevents unauthenticated Internet traffic from replacing routes in the registry or invoking writes through an upstream. Viewers use the same GET URLs. |
-| Publishing hostname | Ordinary registration and heartbeat reach the existing handler. | The heartbeat writes the registry. A bridge that posts to a public hostname uses the configured local hub address to register. |
+| Publishing hostname | Ordinary registration and heartbeat reach the existing handler, but only from a permitted source address (next paragraph). | The heartbeat writes the registry. A bridge that posts to a public hostname uses the configured local hub address to register. |

@@ -8,7 +8,7 @@ import test from 'node:test';
 import { applyBridgeHubRegistration } from '../src/bridge-hub-protocol.mjs';
 import { terminalPublicLabel } from '../src/terminal-identity.mjs';
 import {
-  readBridgeHubRegistry, startBridgeHubServer, writeBridgeHubRegistry,
+  readBridgeHubRegistry, registerSourceAllowed, startBridgeHubServer, writeBridgeHubRegistry,
 } from '../src/bridge-hub-server.mjs';
 
 function terminalServer(handler) {
@@ -764,4 +764,24 @@ test('SEC-163: 登録簿の総数と1アドレスあたりの端末数に上限�
   assert.equal(over.status, 429);
   assert.equal(over.body.code, 'BRIDGE_HUB_REGISTRY_FULL');
   assert.equal((await registerTerminal(hub, { terminal_id: 't0', project_ids: ['p0'] })).status, 200);
+});
+
+test('registration source: loopback only by default, private and any are opt-in (SEC-163)', () => {
+  const cases = [
+    ['127.0.0.1', true, true, true], ['::1', true, true, true], ['::ffff:127.0.0.1', true, true, true],
+    ['192.168.1.5', false, true, true], ['10.0.0.2', false, true, true], ['172.20.0.3', false, true, true],
+    ['::ffff:172.18.0.1', false, true, true], ['fd00::1', false, true, true], ['100.64.1.1', false, true, true],
+    ['8.8.8.8', false, false, true], ['172.32.0.1', false, false, true], ['2001:db8::1', false, false, true],
+  ];
+  for (const [address, loop, priv, any] of cases) {
+    assert.equal(registerSourceAllowed('loopback', address), loop, `loopback ${address}`);
+    assert.equal(registerSourceAllowed('private', address), priv, `private ${address}`);
+    assert.equal(registerSourceAllowed('any', address), any, `any ${address}`);
+  }
+});
+
+test('an unknown registerFrom is refused at start', async () => {
+  await assert.rejects(startBridgeHubServer({
+    registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']), registerFrom: 'lan',
+  }), { code: 'BRIDGE_HUB_CONFIG_INVALID' });
 });

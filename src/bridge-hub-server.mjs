@@ -39,6 +39,23 @@ import { renderBridgeHubLanding, renderBridgeHubNotice } from './bridge-hub-land
 import { terminalPublicLabel } from './terminal-identity.mjs';
 
 const LOOPBACK = '127.0.0.1';
+
+/** Who may POST /__lattice/hub/register: 'loopback' (default), 'private' (+ private-network), 'any'. */
+const REGISTER_SOURCES = new Set(['loopback', 'private', 'any']);
+
+function sourceClass(address) {
+  const a = address.toLowerCase().replace(/^::ffff:/, '');
+  if (a === '::1' || /^127\./.test(a)) return 'loopback';
+  if (/^(10\.|192\.168\.|169\.254\.)/.test(a) || /^172\.(1[6-9]|2\d|3[01])\./.test(a)
+    || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a) || /^(f[cd]|fe[89ab])/.test(a)) return 'private';
+  return 'public';
+}
+
+export function registerSourceAllowed(mode, address) {
+  if (mode === 'any') return true;
+  const cls = sourceClass(address);
+  return cls === 'loopback' || (mode === 'private' && cls === 'private');
+}
 const HUB_HTTP_ERROR_SCHEMA = 'lattice.bridge_hub_http_error.v1';
 const HUB_REGISTRY_DOCUMENT_SCHEMA = 'lattice.bridge_hub_registry_document.v1';
 const HUB_PUBLIC_PROJECT_SCHEMA = 'lattice.bridge_hub_public_project.v1';
@@ -533,7 +550,7 @@ export async function writeBridgeHubRegistry({ env = process.env, entries }) {
 // === HTTP server ===
 
 export async function startBridgeHubServer({
-  registryStore, port = 0, allowedHosts, readOnlyHosts = new Set(), env = process.env, fetchImpl = fetch,
+  registryStore, port = 0, allowedHosts, readOnlyHosts = new Set(), registerFrom = 'loopback', env = process.env, fetchImpl = fetch,
   now = () => new Date(), ttlMs = BRIDGE_HUB_HEARTBEAT_TTL_MS, listenAddress = LOOPBACK,
   upstreamConnectTimeoutMs = UPSTREAM_CONNECT_TIMEOUT_MS, upstreamHeadersTimeoutMs = UPSTREAM_HEADERS_TIMEOUT_MS,
   secretStore: injectedSecretStore = null,
@@ -558,6 +575,9 @@ export async function startBridgeHubServer({
   // ported here.
   if (typeof listenAddress !== 'string' || isIP(listenAddress) === 0) {
     throw new BridgeHubServerError('BRIDGE_HUB_CONFIG_INVALID', 'listenAddress must be an IP literal');
+  }
+  if (!REGISTER_SOURCES.has(registerFrom)) {
+    throw new BridgeHubServerError('BRIDGE_HUB_CONFIG_INVALID', 'registerFrom must be loopback, private or any');
   }
   const normalizedAllowedHosts = new Set([...allowedHosts].map(normalizeHubAllowedHost));
   const normalizedReadOnlyHosts = new Set([...readOnlyHosts].map(normalizeHubAllowedHost));
@@ -608,6 +628,10 @@ export async function startBridgeHubServer({
     if (incoming.method !== 'POST') {
       response.setHeader('allow', 'POST');
       respondError(response, 405, 'BRIDGE_HUB_METHOD_NOT_ALLOWED');
+      return;
+    }
+    if (!registerSourceAllowed(registerFrom, incoming.socket.remoteAddress ?? '')) {
+      respondError(response, 403, 'BRIDGE_HUB_REGISTER_SOURCE_NOT_ALLOWED');
       return;
     }
     let body;
