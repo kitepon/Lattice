@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.122.3 — 2026-12-06
+
+Final phase-3 narrow-recheck fix (`SEC-163 v3`). [PR #336](https://github.com/kitepon/Lattice/pull/336)
+
+- Public hub (`SEC-163 v3`): `POST /__lattice/hub/register` now returns `403 BRIDGE_HUB_REGISTER_SOURCE_NOT_ALLOWED` before reading the body when any forwarding header (`Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP`) is present, unless `LATTICE_HUB_REGISTER_FROM=any`. Direct loopback and LAN bridges send none of these headers; operators taking registrations through a reverse proxy must set `LATTICE_HUB_REGISTER_FROM=any` and keep registration off the public side.
+- Public hub: `Object.prototype` member names as `terminal_id` (e.g. `constructor`) are handled with `Object.hasOwn` instead of throwing HTTP 500.
+
 ## 0.122.2 — 2026-12-06
 
 Security fixes from the comprehensive audit phase 3 (`SEC-163`–`SEC-169`), stale-reference chart display fix, and setup/bridge hardening. [PR #329](https://github.com/kitepon/Lattice/pull/329) · [#330](https://github.com/kitepon/Lattice/pull/330) · [#331](https://github.com/kitepon/Lattice/pull/331) · [#332](https://github.com/kitepon/Lattice/pull/332) · [#333](https://github.com/kitepon/Lattice/pull/333) · [#334](https://github.com/kitepon/Lattice/pull/334)
