@@ -14,12 +14,12 @@
  * listener, and emitting an error on it never throws.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as net from 'net';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { connectWithHello } from '../src/mcp/proxy';
+import { connectWithHello, socketOwnedByUs } from '../src/mcp/proxy';
 import { LatticeSensorPackageVersion } from '../src/mcp/version';
 
 const cleanups: Array<() => void> = [];
@@ -89,5 +89,21 @@ describe('connectWithHello — socket is never left without an error listener (#
     cleanups.push(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } });
     const result = await connectWithHello(path.join(dir, 'missing.sock'));
     expect(result).toBeNull();
+  });
+});
+
+describe('proxy attaches only to a socket its own user owns (SEC-167)', () => {
+  it.runIf(process.platform !== 'win32')('attaches to an own socket and refuses one owned by another uid', async () => {
+    const { sockPath } = await fakeDaemon(LatticeSensorPackageVersion);
+    expect(socketOwnedByUs(sockPath)).toBe(true);
+    const live = await connectWithHello(sockPath);
+    expect(live).not.toBeNull();
+    (live as net.Socket).destroy();
+
+    const real = process.getuid!();
+    const spy = vi.spyOn(process, 'getuid').mockReturnValue(real + 1);
+    cleanups.push(() => spy.mockRestore());
+    expect(socketOwnedByUs(sockPath)).toBe(false);
+    expect(await connectWithHello(sockPath)).toBeNull();
   });
 });

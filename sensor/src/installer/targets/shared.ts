@@ -10,6 +10,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { writeFileExclusiveSync } from '../../utils';
 import {
   LATTICE_SENSOR_INSTRUCTIONS_BLOCK,
   LATTICE_SENSOR_SECTION_START,
@@ -86,7 +87,7 @@ export function atomicWriteFileSync(filePath: string, content: string): void {
   }
   const tmpPath = filePath + '.tmp.' + process.pid;
   try {
-    fs.writeFileSync(tmpPath, content);
+    writeFileExclusiveSync(tmpPath, content, 0o644);
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
     try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }

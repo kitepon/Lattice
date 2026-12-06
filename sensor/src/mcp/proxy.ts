@@ -86,6 +86,19 @@ export interface ProxyResult {
  * server. (We accept the cost of two concurrent servers in this case as the
  * price of never silently running a stale daemon against newer client code.)
  */
+/**
+ * POSIX: a socket another OS user owns (a squatter in a shared tmpdir) is never attached to; the caller
+ * serves in-process instead. Windows pipes and platforms without getuid are not checked (SEC-167).
+ */
+export function socketOwnedByUs(socketPath: string): boolean {
+  if (process.platform === 'win32' || typeof process.getuid !== 'function') return true;
+  try {
+    return fs.lstatSync(socketPath).uid === process.getuid();
+  } catch {
+    return false;
+  }
+}
+
 export async function runProxy(
   socketPath: string,
   expectedVersion: string = LatticeSensorPackageVersion,
@@ -96,6 +109,7 @@ export async function runProxy(
   if (process.platform !== 'win32' && !fs.existsSync(socketPath)) {
     return { outcome: 'fallback-needed', reason: 'socket file missing' };
   }
+  if (!socketOwnedByUs(socketPath)) return { outcome: 'fallback-needed', reason: 'socket owned by another user' };
 
   const socket = net.createConnection(socketPath);
   socket.setEncoding('utf8');
@@ -154,6 +168,7 @@ export async function connectWithHello(
   expectedVersion: string = LatticeSensorPackageVersion,
 ): Promise<net.Socket | 'version-mismatch' | 'foreign-product' | null> {
   if (process.platform !== 'win32' && !fs.existsSync(socketPath)) return null;
+  if (!socketOwnedByUs(socketPath)) return null;
   const socket = net.createConnection(socketPath);
   socket.setEncoding('utf8');
   // Keep an 'error' listener attached for the socket's ENTIRE life. readHelloLine

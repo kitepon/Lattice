@@ -1211,6 +1211,9 @@ describe('FileWatcher', () => {
       }, 8000);
     };
 
+    // Linked external directories are indexed only on opt-in (SEC-166).
+    beforeEach(() => vi.stubEnv('LATTICE_SENSOR_FOLLOW_EXTERNAL_LINKS', '1'));
+
     afterEach(() => {
       cg = undefined;
       for (const watcher of watchers.splice(0)) watcher.stop();

@@ -8,7 +8,7 @@
  * - Atomic writes
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -288,7 +288,26 @@ describe('Symlink escape prevention (#527)', () => {
     }
   });
 
-  it('end-to-end (#935): indexes source reached through an in-root dir symlink to outside', async () => {
+  // SEC-166: by default the indexer applies the content sinks' containment, so a repository cannot pull
+  // outside files into the served index through a symlink.
+  it('end-to-end (SEC-166): by default a dir symlink to outside the root is not indexed', async () => {
+    fs.writeFileSync(path.join(outside, 'pkg', 'vendored.ts'), 'export function vendoredHelper() { return 1; }\n');
+    if (!link(path.join(root, 'game'), path.join(outside, 'pkg'))) return;
+    fs.writeFileSync(path.join(outside, 'pkg', 'outer.ts'), 'export function outerFn() { return 1; }\n');
+    if (!link(path.join(root, 'outer.ts'), path.join(outside, 'pkg', 'outer.ts'))) return;
+    const cg = LatticeSensor.initSync(root, { config: { include: ['**/*.ts'], exclude: [] } });
+    try {
+      await cg.indexAll();
+      const names = cg.getNodesByKind('function').map((n) => n.name);
+      expect(names).not.toContain('vendoredHelper');
+      expect(names).not.toContain('outerFn');
+    } finally {
+      cg.close();
+    }
+  });
+
+  it('end-to-end (#935, opt-in): indexes source reached through an in-root dir symlink to outside', async () => {
+    vi.stubEnv('LATTICE_SENSOR_FOLLOW_EXTERNAL_LINKS', '1');
     // The Dota custom-game layout symlinks `game/` and `content/` into an SDK
     // tree outside the repo. Before #935 the batch reader's strict symlink-escape
     // guard blocked every file under them, so nothing indexed — even though the
