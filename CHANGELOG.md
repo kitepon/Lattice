@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.122.4 — 2026-12-06
+
+Expose each plan's original creator (`created_by`) on compact/open display reads so host phase-close (`audit_pending`) prompts target the plan creator rather than a worker who revised or started first. [PR #338](https://github.com/kitepon/Lattice/pull/338) · [#339](https://github.com/kitepon/Lattice/pull/339)
+
+- Store: new `readTodoPlanCreatedBy({ repoRoot, member })` port returns `{ at, agent }` from the first version's `plan_genesis` (cached per plan under `.lattice/generated/store-plan-created-by/`), or `null` when v1 has no `plan_genesis` or the chain cannot reach v1.
+- Display read (`todo display read --compact` / `--open`): each verified member in `store.members[]` now carries `created_by: { at, agent } | null` (kept whole by `--open`; `activity.first` and unverified raw members unchanged).
+
 ## 0.122.3 — 2026-12-06
 
 Final phase-3 narrow-recheck fix (`SEC-163 v3`). [PR #336](https://github.com/kitepon/Lattice/pull/336)
