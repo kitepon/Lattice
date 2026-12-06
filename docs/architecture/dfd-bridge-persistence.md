@@ -107,8 +107,12 @@ The hub daemon (`bin/lattice-hub.mjs`) owns one active `terminals.json` under
 default; any other source address gets 403 `BRIDGE_HUB_REGISTER_SOURCE_NOT_ALLOWED` before the
 body is read, so nothing is written. `LATTICE_HUB_REGISTER_FROM` widens it: `private`
 (loopback, RFC 1918, link-local, 100.64.0.0/10, IPv6 ULA/link-local) or `any`. Any other value
-stops the hub at start (`LATTICE_HUB_REGISTER_FROM_INVALID`). The check uses the socket address,
-never a header. Operators whose seats register over a LAN must set `private` (or `any`) when
+stops the hub at start (`LATTICE_HUB_REGISTER_FROM_INVALID`). The source is the socket address;
+a header is never trusted to prove a caller is local. A same-host reverse proxy or tunnel makes
+outside callers look like loopback, so unless the setting is `any` a request carrying
+`Forwarded`, `X-Forwarded-For`, `X-Real-IP` or `CF-Connecting-IP` gets the same 403 before the body is
+read. Bridges register directly and send none of these. A hub that must take registrations through
+a proxy has to set `any` and keep the registration path off the proxy's public side. Operators whose seats register over a LAN must set `private` (or `any`) when
 upgrading. State: none; the setting is read once at start.
 
 ### Public and publishing hostnames

@@ -785,3 +785,25 @@ test('an unknown registerFrom is refused at start', async () => {
     registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']), registerFrom: 'lan',
   }), { code: 'BRIDGE_HUB_CONFIG_INVALID' });
 });
+
+test('a loopback request carrying a forwarding header is refused unless registerFrom is any (SEC-163 v3)', async (context) => {
+  for (const [mode, expected] of [['loopback', 403], ['private', 403], ['any', 200]]) {
+    const hub = await startBridgeHubServer({
+      registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']), registerFrom: mode,
+    });
+    context.after(() => hub.close());
+    for (const header of ['forwarded', 'x-forwarded-for', 'x-real-ip', 'cf-connecting-ip']) {
+      const forwarded = await registerTerminal(hub, { terminal_id: `proxied-${mode}-${header}` },
+        { headers: { [header]: 'for=203.0.113.9' } });
+      assert.equal(forwarded.status, expected, `${mode} ${header}`);
+    }
+    assert.equal((await registerTerminal(hub, { terminal_id: `direct-${mode}` })).status, 200);
+  }
+});
+
+test('an Object.prototype member name as terminal_id is an ordinary new terminal, not a 500', async (context) => {
+  const hub = await startBridgeHubServer({ registryStore: memoryRegistryStore(), allowedHosts: new Set(['127.0.0.1']) });
+  context.after(() => hub.close());
+  assert.equal((await registerTerminal(hub, { terminal_id: 'constructor' })).status, 200);
+  assert.equal((await registerTerminal(hub, { terminal_id: '__proto__' })).status, 400);
+});

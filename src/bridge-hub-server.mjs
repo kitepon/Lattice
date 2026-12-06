@@ -51,6 +51,11 @@ function sourceClass(address) {
   return 'public';
 }
 
+// A same-host reverse proxy or tunnel makes outside callers look like loopback; its forwarding headers give it away.
+const FORWARDING_HEADERS = ['forwarded', 'x-forwarded-for', 'x-real-ip', 'cf-connecting-ip'];
+const isForwarded = (headers) => FORWARDING_HEADERS.some((name) => headers[name] !== undefined);
+const own = (table, key) => (key !== null && Object.hasOwn(table, key) ? table[key] : undefined);
+
 export function registerSourceAllowed(mode, address) {
   if (mode === 'any') return true;
   const cls = sourceClass(address);
@@ -630,7 +635,8 @@ export async function startBridgeHubServer({
       respondError(response, 405, 'BRIDGE_HUB_METHOD_NOT_ALLOWED');
       return;
     }
-    if (!registerSourceAllowed(registerFrom, incoming.socket.remoteAddress ?? '')) {
+    if (!registerSourceAllowed(registerFrom, incoming.socket.remoteAddress ?? '')
+      || (registerFrom !== 'any' && isForwarded(incoming.headers))) {
       respondError(response, 403, 'BRIDGE_HUB_REGISTER_SOURCE_NOT_ALLOWED');
       return;
     }
@@ -659,14 +665,14 @@ export async function startBridgeHubServer({
         const secrets = await secretStore.read();
         const terminalId = typeof request?.terminal_id === 'string' ? request.terminal_id : null;
         const presented = incoming.headers[TERMINAL_SECRET_HEADER];
-        const known = terminalId === null ? undefined : secrets[terminalId];
+        const known = own(secrets, terminalId);
         if (known !== undefined && !secretMatches(known.secret_digest, presented)) {
           throw new BridgeHubServerError(presented === undefined ? 'BRIDGE_HUB_TERMINAL_SECRET_REQUIRED'
             : 'BRIDGE_HUB_TERMINAL_SECRET_INVALID', 'terminal secret is missing or wrong');
         }
         const proven = new Set();
         for (const [ownerId, secret] of Object.entries(parseAdoptSecrets(incoming.headers[ADOPT_SECRETS_HEADER]))) {
-          if (secrets[ownerId] !== undefined && ownerId !== terminalId && secretMatches(secrets[ownerId].secret_digest, secret)) {
+          if (own(secrets, ownerId) !== undefined && ownerId !== terminalId && secretMatches(secrets[ownerId].secret_digest, secret)) {
             proven.add(ownerId);
           }
         }
