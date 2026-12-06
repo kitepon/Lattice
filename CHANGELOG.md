@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.122.2 — 2026-12-06
+
+Security fixes from the comprehensive audit phase 3 (`SEC-163`–`SEC-169`), stale-reference chart display fix, and setup/bridge hardening. [PR #329](https://github.com/kitepon/Lattice/pull/329) · [#330](https://github.com/kitepon/Lattice/pull/330) · [#331](https://github.com/kitepon/Lattice/pull/331) · [#332](https://github.com/kitepon/Lattice/pull/332) · [#333](https://github.com/kitepon/Lattice/pull/333) · [#334](https://github.com/kitepon/Lattice/pull/334)
+
+- Public hub (`SEC-163`): issues a per-terminal registration secret once at first registration (stored 0600 by the bridge) and requires it for every later registration, heartbeat and `adopt`; caps registry total/per-terminal/per-address entries (`429 BRIDGE_HUB_REGISTRY_FULL`); caches registry parse by file identity. Upgrade bridges before the hub.
+- Public hub (`SEC-163`): `POST /__lattice/hub/register` now accepts only loopback source addresses by default (`403 BRIDGE_HUB_REGISTER_SOURCE_NOT_ALLOWED`). Operators accepting LAN or wider registrations set `LATTICE_HUB_REGISTER_FROM=private` or `any`.
+- Dashboard and bridge (`SEC-164`, `SEC-168`): dashboard checks loopback `Host` (own port) and `Origin`; Windows `POST /__lattice/shutdown` requires a per-daemon 0600 secret; bridge forwards `GET`/`HEAD` only, denies `/__lattice/*` internal paths, drops non-`public-hub` `x-lattice-surface`, and compares the bridge health instance token in constant time; English view trim is linear; `.lattice-setup.lock` records owner pid and timestamp for stale recovery.
+- Chart viewer: a verified chart with a stale `narrative_ref` renders as an unverified page with a banner instead of HTTP 500 raw JSON.
+- Store (`SEC-169`): `--commit-store` transactions hold Store write locks through rollback/commit so concurrent plain writes wait instead of being restored away.
+- Sensor (`SEC-165`, `SEC-166`, `SEC-167`): exclusive (`wx`) temp/probe/lock writes; indexing enforces realpath containment inside the project root by default (`LATTICE_SENSOR_FOLLOW_EXTERNAL_LINKS=1` opts in); MCP proxy checks socket owner uid before attaching and falls back to in-process mode otherwise.
+
 ## 0.122.1 — 2026-12-06
 
 Fixes from the comprehensive audit's phase-2 usability re-check. [PR #326](https://github.com/kitepon/Lattice/pull/326)
