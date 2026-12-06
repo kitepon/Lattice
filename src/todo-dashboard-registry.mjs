@@ -463,14 +463,14 @@ async function requestDaemonShutdown(descriptor, env = process.env) {
 }
 
 async function stopAttestedLegacyDaemon(descriptor, {
-  signalProcess = process.kill, isProcessAlive = processIsAlive, timeoutMs = 3_000,
+  signalProcess = process.kill, isProcessAlive = processIsAlive, timeoutMs = 3_000, env = process.env,
 } = {}) {
   const attestation = await daemonAttestation(descriptor);
   if (attestation !== 'legacy') {
     if (!await isProcessAlive(descriptor.pid) && attestation === null) return;
     throw dashboardError('DASHBOARD_LEGACY_ATTESTATION_LOST', 'legacy dashboard daemon attestation was lost before signal');
   }
-  if (!await requestDaemonShutdown(descriptor)) signalProcess(descriptor.pid, 'SIGTERM');
+  if (!await requestDaemonShutdown(descriptor, env)) signalProcess(descriptor.pid, 'SIGTERM');
   if (await awaitDaemonStopped(descriptor, { isProcessAlive, deadline: Date.now() + timeoutMs })) return;
   throw dashboardError('DASHBOARD_LEGACY_STOP_FAILED', 'legacy dashboard daemon did not stop');
 }
@@ -484,10 +484,10 @@ async function stopAttestedLegacyDaemon(descriptor, {
  * （版を入れ替える確証が要る）で、こちらは見送ってよい。契約が違う。
  */
 async function stopStrayDaemon(descriptor, {
-  signalProcess = process.kill, isProcessAlive = processIsAlive, timeoutMs = 3_000,
+  signalProcess = process.kill, isProcessAlive = processIsAlive, timeoutMs = 3_000, env = process.env,
 } = {}) {
   if (await daemonAttestation(descriptor) === null) return false;
-  if (!await requestDaemonShutdown(descriptor)) signalIfPresent(signalProcess, descriptor.pid, 'SIGTERM');
+  if (!await requestDaemonShutdown(descriptor, env)) signalIfPresent(signalProcess, descriptor.pid, 'SIGTERM');
   const half = Math.ceil(timeoutMs / 2);
   if (await awaitDaemonStopped(descriptor, { isProcessAlive, deadline: Date.now() + half })) return true;
   signalIfPresent(signalProcess, descriptor.pid, 'SIGKILL');
@@ -501,10 +501,10 @@ async function stopStrayDaemon(descriptor, {
  * descriptorが指すdaemon以外を掃除する。呼ぶのはdescriptorの整合が確立した後だけ——
  * 失敗経路で呼べば、可用性を守るrollback契約より先に生きたdaemonを消してしまう。
  */
-async function reapStrayDaemons(refs, keepPid, { signalProcess, isProcessAlive, timeoutMs }) {
+async function reapStrayDaemons(refs, keepPid, { signalProcess, isProcessAlive, timeoutMs, env }) {
   for (const record of await sweepDaemonRecords(refs, { isProcessAlive, keep: keepPid })) {
     if (record.pid === keepPid) continue;
-    if (await stopStrayDaemon(record, { signalProcess, isProcessAlive, timeoutMs })) {
+    if (await stopStrayDaemon(record, { signalProcess, isProcessAlive, timeoutMs, env })) {
       await rm(daemonRecordRef(refs, record.pid), { force: true });
       await rm(shutdownSecretRef(refs, record.pid), { force: true });
     }
@@ -523,14 +523,14 @@ async function adoptableDaemon(records, { attestationTimeoutMs }) {
 }
 
 async function stopSpawnedReplacement(child, descriptor, {
-  isProcessAlive = processIsAlive, timeoutMs = 3_000,
+  isProcessAlive = processIsAlive, timeoutMs = 3_000, env = process.env,
 } = {}) {
   const stopped = async () => {
     const exited = child.exitCode !== null || child.signalCode !== null
       || !await isProcessAlive(child.pid);
     return exited && await daemonAttestation(descriptor) === null;
   };
-  if (!await requestDaemonShutdown(descriptor)) child.kill('SIGTERM');
+  if (!await requestDaemonShutdown(descriptor, env)) child.kill('SIGTERM');
   let deadline = Date.now() + Math.ceil(timeoutMs / 2);
   while (Date.now() < deadline) {
     if (await stopped()) return;
@@ -591,7 +591,7 @@ export async function ensureTodoDashboardDaemon({ env = process.env, spawnDaemon
   // 掃除と孤児の始末の機会はここしかない。daemonの起動は全daemonが必ず通る一点であり、
   // 誰かがコマンドを叩くのを待つ形にすると、記録は誰にも掃除されず積み上がる。
   const reap = (keepPid) => reapStrayDaemons(refs, keepPid,
-    { signalProcess, isProcessAlive, timeoutMs: strayStopTimeoutMs });
+    { signalProcess, isProcessAlive, timeoutMs: strayStopTimeoutMs, env });
   return withLock(refs.startupLock, async () => {
     await reconcileLifecycleRuns(refs.root, observeDashboardProcess);
     const existing = await readJson(refs.descriptor, null);
@@ -664,10 +664,10 @@ export async function ensureTodoDashboardDaemon({ env = process.env, spawnDaemon
         if (legacy !== null) {
           try {
             await stopAttestedLegacyDaemon(legacy, {
-              signalProcess, isProcessAlive, timeoutMs: legacyStopTimeoutMs,
+              signalProcess, isProcessAlive, timeoutMs: legacyStopTimeoutMs, env,
             });
           } catch (error) {
-            await stopSpawnedReplacement(child, descriptor, { isProcessAlive: replacementIsProcessAlive });
+            await stopSpawnedReplacement(child, descriptor, { isProcessAlive: replacementIsProcessAlive, env });
             throw error;
           }
         }
@@ -742,7 +742,7 @@ export async function stopTodoDashboardDaemon({ env = process.env, signalProcess
     const stopped = [];
     const unresponsive = [];
     for (const record of candidates.values()) {
-      if (await stopStrayDaemon(record, { signalProcess, isProcessAlive, timeoutMs })) {
+      if (await stopStrayDaemon(record, { signalProcess, isProcessAlive, timeoutMs, env })) {
         stopped.push(record.pid);
         await rm(daemonRecordRef(refs, record.pid), { force: true });
       } else if (await isProcessAlive(record.pid)) unresponsive.push(record.pid);

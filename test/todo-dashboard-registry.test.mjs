@@ -252,7 +252,9 @@ test('通常session activityだけでdashboard daemonを起動し同じdaemonを
   assert.equal(second.port, first.port);
   assert.equal(reused.pid, daemonPid);
   if (process.platform === 'win32') {
-    const response = await fetch(`http://127.0.0.1:${descriptor.port}/__lattice/shutdown`, { method: 'POST' });
+    const secret = await readFile(path.join(runtime, 'daemons', `${descriptor.pid}.shutdown-secret`), 'utf8');
+    const response = await fetch(`http://127.0.0.1:${descriptor.port}/__lattice/shutdown`,
+      { method: 'POST', headers: { 'x-lattice-shutdown-secret': secret.trim() } });
     assert.equal(response.status, 202);
   } else {
     process.kill(daemonPid, 'SIGTERM');
