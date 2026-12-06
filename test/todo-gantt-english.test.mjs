@@ -64,3 +64,11 @@ test('F2: text an author wrote is kept unless it is exactly one of the viewer ph
   const data = '<script type="application/json" id="todo-gantt-data">{"title":"概要"}</script>';
   assert.equal(englishGanttHtml(data), data);
 });
+
+test('SEC-168: 16 KiBの空白だけの文字列でも翻訳は線形時間で終わる', () => {
+  const run = `a${' '.repeat(65_536)}b`; // the old lazy trim regex took seconds on this shape
+  const started = performance.now();
+  assert.equal(translateText(run), run);
+  assert.equal(translateText(' '.repeat(16_384) + '作業中' + ' '.repeat(16_384)), ` ${' '.repeat(16_383)}In progress${' '.repeat(16_384)}`.replace(/^ /u, ' '));
+  assert.ok(performance.now() - started < 200, 'quadratic trim would take seconds here');
+});

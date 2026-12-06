@@ -209,8 +209,11 @@ const JAPANESE = /[　-ヿ一-鿿＀-￯]/u;
 
 /** One text node or attribute value, already HTML-escaped; surrounding spaces are kept. */
 export function translateText(value) {
-  const [, lead, core, tail] = /^(\s*)([\s\S]*?)(\s*)$/u.exec(value);
+  // trim() is linear; the old lazy `(\s*)([\s\S]*?)(\s*)` regex backtracked quadratically on a long whitespace run (SEC-168).
+  const core = value.trim();
   if (!JAPANESE.test(core)) return value;
+  const lead = value.slice(0, value.length - value.trimStart().length);
+  const tail = value.slice(lead.length + core.length);
   const exact = PHRASES.get(core);
   if (exact !== undefined) return lead + exact + tail;
   for (const [pattern, english] of PATTERNS) {

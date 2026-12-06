@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
@@ -226,6 +227,31 @@ export function createTodoGanttProjectRegistry(initialProjects = []) {
   });
 }
 
+const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** Host must be a loopback name with this server's own port (the sensor viewer's rule, sensor/src/ui-server/security.ts). */
+function allowedLoopbackHost(host, ownPort) {
+  if (typeof host !== 'string') return false;
+  const match = /^(127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/iu.exec(host);
+  return match !== null && LOOPBACK_NAMES.has(match[1].toLowerCase()) && Number(match[2]) === ownPort;
+}
+
+/** No Origin is a non-browser or same-origin GET; a present Origin must itself be loopback. */
+function loopbackOrigin(origin) {
+  if (origin === undefined) return true;
+  try {
+    const { protocol, hostname } = new URL(origin);
+    return protocol === 'http:' && LOOPBACK_NAMES.has(hostname.toLowerCase());
+  } catch { return false; }
+}
+
+function constantTimeEqual(presented, expected) {
+  if (typeof presented !== 'string') return false;
+  const left = createHash('sha256').update(presented).digest();
+  const right = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(left, right);
+}
+
 function sendEvent(response, name, id, value) {
   response.write(`id: ${id}\nevent: ${name}\ndata: ${JSON.stringify(value)}\n\n`);
 }
@@ -256,8 +282,11 @@ function finishRequestFailure(response, code, path) {
 }
 
 export async function startTodoGanttDashboardServer({
-  registry, port = 0, redirectSingleProject = false, onShutdown = null,
+  registry, port = 0, redirectSingleProject = false, onShutdown = null, shutdownSecret = null,
 }) {
+  if (shutdownSecret !== null && (typeof shutdownSecret !== 'string' || shutdownSecret.length < 16)) {
+    throw new TypeError('shutdownSecret must be a string of at least 16 characters');
+  }
   if (!Number.isSafeInteger(port) || port < 0 || port > 65_535) throw new TypeError('port must be 0..65535');
   if (registry === null || typeof registry !== 'object' || typeof registry.get !== 'function'
     || typeof registry.list !== 'function') throw new TypeError('registry required');
@@ -290,7 +319,18 @@ export async function startTodoGanttDashboardServer({
       // The hub marks what it relays (bridge-hub-server.mjs); anything else is this machine's own viewer.
       const surface = { english: url.searchParams.get('lang') === 'en',
         hub: request.headers['x-lattice-surface'] === 'public-hub' };
+      // SEC-164: a rebinding page reaches this port under its own Host, and a page in the user's browser
+      // carries its own Origin. Neither is this machine's viewer, so neither reads charts or stops the daemon.
+      if (!allowedLoopbackHost(request.headers.host, actualPort)
+        || (!surface.hub && !loopbackOrigin(request.headers.origin))) {
+        sendHttpError(response, 403, 'DASHBOARD_REQUEST_FORBIDDEN', requestPath);
+        return;
+      }
       if (url.pathname === '/__lattice/shutdown' && request.method === 'POST' && onShutdown !== null) {
+        if (shutdownSecret !== null && !constantTimeEqual(request.headers['x-lattice-shutdown-secret'], shutdownSecret)) {
+          sendHttpError(response, 403, 'DASHBOARD_SHUTDOWN_FORBIDDEN', requestPath);
+          return;
+        }
         response.writeHead(202, { 'content-type': 'application/json; charset=utf-8',
           'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
         response.end(`${JSON.stringify({ schema: 'lattice.todo_dashboard_shutdown.v1', accepted: true })}\n`);

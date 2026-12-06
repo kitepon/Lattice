@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { constants as fsConstants } from 'node:fs';
@@ -121,10 +122,21 @@ function connectionTokens(headers) {
     .split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean));
 }
 
+/** Only the hub's mark survives; any other client-sent surface is dropped (a client can only ask for the more public wording). */
+function surfaceHeader(value) {
+  return value === 'public-hub' ? { 'x-lattice-surface': 'public-hub' } : {};
+}
+
+function constantTimeTokenEqual(presented, expected) {
+  if (typeof presented !== 'string') return false;
+  const left = createHash('sha256').update(presented).digest();
+  return timingSafeEqual(left, createHash('sha256').update(expected).digest());
+}
+
 function forwardHeaders(headers) {
   const nominated = connectionTokens(headers);
   return Object.fromEntries(Object.entries(headers)
-    .filter(([name, value]) => value !== undefined && name !== 'host'
+    .filter(([name, value]) => value !== undefined && name !== 'host' && name.toLowerCase() !== 'x-lattice-surface'
       && name.toLowerCase() !== 'forwarded' && name.toLowerCase() !== 'x-real-ip'
       && !name.toLowerCase().startsWith('x-forwarded-')
       && !UNTRUSTED_CLIENT_IP_HEADERS.has(name.toLowerCase())
@@ -229,7 +241,7 @@ export async function startBridgeServer({
     if (incoming.url === '/__lattice/bridge-health') {
       response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       const attested = typeof instanceToken === 'string'
-        && incoming.headers['x-lattice-bridge-instance-token'] === instanceToken;
+        && constantTimeTokenEqual(incoming.headers['x-lattice-bridge-instance-token'], instanceToken);
       // The identity fields answer "what is actually running right now", which
       // no descriptor can: the descriptor records what was configured, while a
       // daemon can outlive an npm update or keep executing a node binary its
@@ -250,8 +262,15 @@ export async function startBridgeServer({
         : { schema: 'lattice.bridge_health.v1', status: 'available' })}\n`);
       return;
     }
-    if (decodedRequestPath(incoming.url) === '/__lattice/health') {
+    // SEC-164: the bridge relays the read-only viewer. Daemon control paths (shutdown, health) are never relayed,
+    // and a state-changing method never reaches the dashboard through it.
+    if ((decodedRequestPath(incoming.url) ?? '').startsWith('/__lattice/')) {
       responseError(response, 404, 'BRIDGE_INTERNAL_PATH_DENIED');
+      return;
+    }
+    if (incoming.method !== 'GET' && incoming.method !== 'HEAD') {
+      response.setHeader('allow', 'GET, HEAD');
+      responseError(response, 405, 'BRIDGE_METHOD_NOT_ALLOWED');
       return;
     }
     let target;
@@ -263,7 +282,8 @@ export async function startBridgeServer({
     let upstreamResponse = null;
     const request = (target.protocol === 'https:' ? httpsRequest : httpRequest)(target, {
       method: incoming.method,
-      headers: { ...forwardHeaders(incoming.headers), ...forwardedHeaders(incoming, requestHost), host: target.host },
+      headers: { ...forwardHeaders(incoming.headers), ...forwardedHeaders(incoming, requestHost), host: target.host,
+        ...surfaceHeader(incoming.headers['x-lattice-surface']) },
     }, (incomingResponse) => {
       upstreamResponse = incomingResponse;
       response.writeHead(incomingResponse.statusCode ?? 502, forwardHeaders(incomingResponse.headers));

@@ -250,3 +250,20 @@ test('setupはumask077でも既存modeを保ち、並行mode変更を上書き�
     execFileSync(process.execPath, ['--input-type=module', '-e', child, path.join(home, 'settings.json')],
       { encoding: 'utf8' });
   });
+
+test('終わらないsetup錠: 死んだ持ち主・古い錠は片付けて続行し、生きた持ち主の錠はSETUP_BUSYのまま', async (t) => {
+  const { home, env } = await fixture(t);
+  await mkdir(path.join(home, '.claude'), { recursive: true });
+  const lock = path.join(home, '.claude', '.lattice-setup.lock');
+  await writeFile(lock, `${JSON.stringify({ pid: 2 ** 22 + 12345, created_at: new Date().toISOString() })}\n`);
+  const dead = await invoke(env, ['--host', 'claude']);
+  assert.notEqual(dead.value.hosts[0].mcp.code, 'SETUP_BUSY', 'a dead owner no longer blocks setup');
+  await writeFile(lock, '');
+  const { utimes } = await import('node:fs/promises');
+  const old = new Date(Date.now() - 3_600_000);
+  await utimes(lock, old, old);
+  assert.notEqual((await invoke(env, ['--host', 'claude'])).value.hosts[0].mcp.code, 'SETUP_BUSY', 'an ownerless old lock is cleared');
+  await writeFile(lock, `${JSON.stringify({ pid: process.pid, created_at: new Date().toISOString() })}\n`);
+  assert.equal((await invoke(env, ['--host', 'claude'])).value.hosts[0].mcp.code, 'SETUP_BUSY');
+  await rm(lock, { force: true });
+});

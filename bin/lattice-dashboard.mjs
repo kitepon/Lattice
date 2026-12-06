@@ -8,11 +8,13 @@ import {
   readVisibleTodoDashboardProjects,
   todoDashboardMemberNeedsVisibility,
   writeTodoDashboardDaemonRecord,
+  writeTodoDashboardShutdownSecret,
 } from '../src/todo-dashboard-registry.mjs';
 import {
   createTodoGanttProjectRegistry,
   startTodoGanttDashboardServer,
 } from '../src/todo-gantt-live.mjs';
+import { randomBytes } from 'node:crypto';
 import { dashboardLifecyclePhase } from '../src/dashboard-lifecycle-ipc.mjs';
 
 const args = process.argv.slice(2);
@@ -120,13 +122,17 @@ function exit(code) {
 
 await synchronize();
 dashboardLifecyclePhase('listen');
+// SEC-164: only a caller that can read this 0600 file (the same user) may stop the daemon over HTTP.
+const shutdownSecret = randomBytes(32).toString('hex');
 const dashboard = await startTodoGanttDashboardServer({
   registry,
   port,
+  shutdownSecret,
   onShutdown: process.platform === 'win32' ? () => {
     dashboardLifecyclePhase('shutdown_request'); exit(0);
   } : null,
 });
+await writeTodoDashboardShutdownSecret({ secret: shutdownSecret, env });
 await writeTodoDashboardDaemonRecord({ port: dashboard.port, env });
 dashboardLifecyclePhase('ready');
 serving = true;

@@ -196,7 +196,7 @@ test('通常ensureは監督側だけを失った実daemonを再利用し二重�
     assert.equal(runs.length, 1);
     assert.equal(runs[0].state, 'supervisor_lost');
     assert.equal(runs[0].observed_exit.status, 'unknown');
-    assert.equal((await readdir(path.join(root, 'daemons'))).length, 1);
+    assert.equal((await readdir(path.join(root, 'daemons'))).filter((name) => name.endsWith('.json')).length, 1);
   });
 
 test('Windows所有handleはbirth不一致を拒否し実TerminateProcess終了値を読む',

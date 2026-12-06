@@ -81,6 +81,10 @@ shortcut: no boot/login persistence on Linux (containers restart the seat's
 `setup.sh`, which re-runs `bridge reconfigure`); upgrade to a `systemd --user`
 unit when a Linux seat runs on a host with a user session manager.
 
+Bridge relay (SEC-164): the bridge relays `GET` and `HEAD` only (405 otherwise), answers 404 for every `/__lattice/` path except its own `/__lattice/bridge-health`, compares the instance token in constant time, and forwards `x-lattice-surface` only as the hub's `public-hub` mark (any other client value is dropped).
+
+Setup lock: `.lattice-setup.lock` records `{pid, created_at}`; a lock whose owner process is gone, or an ownerless one older than 10 minutes, is removed by the next setup, so a killed setup cannot block later ones.
+
 ## Public hub terminal registry
 
 The hub daemon (`bin/lattice-hub.mjs`) owns one active `terminals.json` under

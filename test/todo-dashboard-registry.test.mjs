@@ -72,7 +72,7 @@ async function plantDaemonRecord(runtime, record) {
 }
 
 async function daemonRecordNames(runtime) {
-  try { return (await readdir(path.join(runtime, 'daemons'))).sort(); } catch (error) {
+  try { return (await readdir(path.join(runtime, 'daemons'))).filter((name) => name.endsWith('.json')).sort(); } catch (error) {
     if (error?.code === 'ENOENT') return [];
     throw error;
   }
@@ -252,7 +252,9 @@ test('通常session activityだけでdashboard daemonを起動し同じdaemonを
   assert.equal(second.port, first.port);
   assert.equal(reused.pid, daemonPid);
   if (process.platform === 'win32') {
-    const response = await fetch(`http://127.0.0.1:${descriptor.port}/__lattice/shutdown`, { method: 'POST' });
+    const secret = await readFile(path.join(runtime, 'daemons', `${descriptor.pid}.shutdown-secret`), 'utf8');
+    const response = await fetch(`http://127.0.0.1:${descriptor.port}/__lattice/shutdown`,
+      { method: 'POST', headers: { 'x-lattice-shutdown-secret': secret.trim() } });
     assert.equal(response.status, 202);
   } else {
     process.kill(daemonPid, 'SIGTERM');
@@ -723,23 +725,29 @@ test('daemonは自分の記録をdescriptorと同時に置き、停止時に落�
   const descriptor = JSON.parse(await readFile(path.join(runtime, 'daemon.json'), 'utf8'));
   daemonPid = descriptor.pid;
   const recordRef = path.join(runtime, 'daemons', `${daemonPid}.json`);
+  const secretRef = path.join(runtime, 'daemons', `${daemonPid}.shutdown-secret`);
   assert.deepEqual(await daemonRecordNames(runtime), [`${daemonPid}.json`]);
   assert.deepEqual(JSON.parse(await readFile(recordRef, 'utf8')), descriptor);
+  assert.match((await readFile(secretRef, 'utf8')).trim(), /^[0-9a-f]{64}$/u);
   if (process.platform !== 'win32') {
     assert.equal((await stat(recordRef)).mode & 0o777, 0o600);
+    assert.equal((await stat(secretRef)).mode & 0o777, 0o600);
   }
 
   if (process.platform === 'win32') {
-    const response = await fetch(`http://127.0.0.1:${descriptor.port}/__lattice/shutdown`, { method: 'POST' });
+    const denied = await fetch(`http://127.0.0.1:${descriptor.port}/__lattice/shutdown`, { method: 'POST' });
+    assert.equal(denied.status, 403, 'SEC-164: no secret, no stop');
+    const response = await fetch(`http://127.0.0.1:${descriptor.port}/__lattice/shutdown`, { method: 'POST',
+      headers: { 'x-lattice-shutdown-secret': (await readFile(secretRef, 'utf8')).trim() } });
     assert.equal(response.status, 202);
   } else {
     process.kill(daemonPid, 'SIGTERM');
   }
   const deadline = Date.now() + 3_000;
-  while (Date.now() < deadline && (await daemonRecordNames(runtime)).length > 0) {
+  while (Date.now() < deadline && (await readdir(path.join(runtime, 'daemons'))).length > 0) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  assert.deepEqual(await daemonRecordNames(runtime), [], 'SIGTERMで自分の記録を落とす');
+  assert.deepEqual(await readdir(path.join(runtime, 'daemons')), [], 'SIGTERMで自分の記録と停止の鍵を落とす');
   daemonPid = null;
 });
 
