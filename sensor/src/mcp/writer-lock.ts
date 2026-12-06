@@ -16,6 +16,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { getLatticeSensorDir } from '../directory';
+import { writeFileExclusiveSync } from '../utils';
 /** Signal-0 liveness (EPERM ⇒ alive). Local copy to avoid a daemon↔writer cycle. */
 function isProcessAlive(pid: number): boolean {
   try {
@@ -64,7 +65,7 @@ export function cannotWrite(err: unknown): string | null {
 export function projectWritable(projectRoot: string): boolean {
   const probe = `${getWriterPidPath(projectRoot)}.${process.pid}.probe`;
   try {
-    fs.writeFileSync(probe, '', { mode: 0o600 });
+    writeFileExclusiveSync(probe, '');
     fs.unlinkSync(probe);
     return true;
   } catch (err) {
@@ -137,7 +138,7 @@ function acquireWriterLock(
     const tmp = `${pidPath}.${process.pid}.tmp`;
     let acquired = false;
     try {
-      fs.writeFileSync(tmp, encode(info), { mode: 0o600 });
+      writeFileExclusiveSync(tmp, encode(info));
       try {
         fs.linkSync(tmp, pidPath);
         acquired = true;
@@ -203,7 +204,7 @@ export function markWriterReady(projectRoot: string): void {
   if (!info || info.pid !== process.pid) return;
   const tmp = `${pidPath}.${process.pid}.ready.tmp`;
   try {
-    fs.writeFileSync(tmp, encode({ ...info, ready: true }), { mode: 0o600 });
+    writeFileExclusiveSync(tmp, encode({ ...info, ready: true }));
     fs.renameSync(tmp, pidPath);
   } finally {
     try { fs.unlinkSync(tmp); } catch { /* best-effort */ }

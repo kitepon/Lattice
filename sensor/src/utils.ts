@@ -616,3 +616,29 @@ export class MemoryMonitor {
     return process.memoryUsage().heapUsed;
   }
 }
+
+/**
+ * Create `filePath` exclusively (`wx`: never follows a symlink planted at the name) and write `data`.
+ * A leftover entry at the name (a stale temp file, or a planted symlink) is unlinked once, which removes the
+ * link itself and not its target, then the exclusive create is retried; a second EEXIST throws.
+ */
+export function writeFileExclusiveSync(filePath: string, data: string, mode = 0o600): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.writeFileSync(filePath, data, { flag: 'wx', mode });
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || attempt > 0) throw err;
+      fs.unlinkSync(filePath);
+    }
+  }
+}
+
+/**
+ * Whether the indexing read may follow an in-root symlink whose target leaves the project root (#935, #770).
+ * Off by default (SEC-166: a cloned repository must not pull outside files into the served index); a user who
+ * links their own directories in opts in with LATTICE_SENSOR_FOLLOW_EXTERNAL_LINKS=1.
+ */
+export function indexFollowsExternalLinks(): boolean {
+  return process.env.LATTICE_SENSOR_FOLLOW_EXTERNAL_LINKS === '1';
+}

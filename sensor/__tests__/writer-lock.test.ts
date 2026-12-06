@@ -11,6 +11,7 @@ import * as path from 'path';
 import { MCPEngine } from '../src/mcp/engine';
 import {
   decodeWriterLockInfo,
+  projectWritable,
   getWriterPidPath,
   markWriterReady,
   readWriterLock,
@@ -145,5 +146,20 @@ describe('writer lock (#1740)', () => {
     await engine.stop();
     // The holder keeps ownership: a read-only engine never releases a lock it does not hold.
     expect(fs.readFileSync(getWriterPidPath(root), 'utf8')).toBe(held);
+  });
+
+  // SEC-165: predictable temp/probe names must never be followed through a planted symlink.
+  it.runIf(process.platform !== 'win32')('does not write through a symlink planted at the temp and probe names', () => {
+    const root = makeProject();
+    const victim = path.join(root, 'victim.txt');
+    fs.writeFileSync(victim, 'untouched');
+    const pidPath = getWriterPidPath(root);
+    const names = [`${pidPath}.${process.pid}.tmp`, `${pidPath}.${process.pid}.probe`, `${pidPath}.${process.pid}.ready.tmp`];
+    for (const name of names) fs.symlinkSync(victim, name);
+    expect(projectWritable(root)).toBe(true);
+    expect(tryAcquireWriterLock(root, 'direct').kind).toBe('acquired');
+    markWriterReady(root);
+    expect(fs.readFileSync(victim, 'utf8')).toBe('untouched');
+    expect(readWriterLock(root)?.ready).toBe(true);
   });
 });
