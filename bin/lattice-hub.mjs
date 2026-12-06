@@ -49,9 +49,15 @@ if (allowedHosts.size === 0) {
 
 const readOnlyHosts = hostSet(env.LATTICE_HUB_READ_ONLY_HOSTS);
 
+// Registration comes from this machine only unless the operator widens it (SEC-163).
+const registerFrom = env.LATTICE_HUB_REGISTER_FROM || 'loopback';
+if (!['loopback', 'private', 'any'].includes(registerFrom)) {
+  fail('LATTICE_HUB_REGISTER_FROM_INVALID', 'LATTICE_HUB_REGISTER_FROM must be loopback, private or any');
+}
+
 let hub;
 try {
-  hub = await startBridgeHubServer({ port, allowedHosts, readOnlyHosts, listenAddress, env });
+  hub = await startBridgeHubServer({ port, allowedHosts, readOnlyHosts, registerFrom, listenAddress, env });
 } catch (error) {
   fail(error?.code ?? 'BRIDGE_HUB_START_FAILED', error?.message ?? 'bridge hub server failed to start');
 }
