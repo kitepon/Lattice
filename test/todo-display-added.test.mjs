@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fixtureArgv } from './support/todo-add-fixture.mjs';
+import { compactDisplayStore } from '../src/todo-store-view.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 
@@ -56,4 +57,24 @@ test('a todo add by agent X is added.agent X in the compact and open reads and i
   assert.equal(later.C.added.agent, 'bot-y');
   assert.equal(later.B.started.agent, 'bot-z');
   assert.deepEqual(activity('--compact').B.added, first);
+});
+
+// s1: created_by = the plan's creator (Store readTodoPlanCreatedBy), never a later revision's agent.
+test('created_by stays the v1 creator after a revision by another agent, in the compact and open reads', async (context) => {
+  const { ok, add } = await chart(context);
+  ok(['todo', 'start', '--plan', 'p', '--task', 'A'], 'bot-w');
+  add('B', 'bot-x');
+  for (const flag of ['--compact', '--open']) {
+    const member = ok(['todo', 'display', 'read', flag, '--json']).store.members[0];
+    assert.equal(member.created_by.agent, 'bot-creator');
+    assert.equal(typeof member.created_by.at, 'string');
+  }
+});
+
+test('compactDisplayStore: created_by is null without a creator and absent on an unverified raw member', () => {
+  const member = { plan: { plan_key: 'p' }, journal: { events: [] } };
+  const out = compactDisplayStore({ members: [member, { plan: { plan_key: 'q' } }] },
+    { createdByPlan: new Map([['p', null]]) }).members;
+  assert.equal(out[0].created_by, null);
+  assert.equal('created_by' in out[1], false);
 });

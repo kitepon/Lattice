@@ -130,14 +130,16 @@ function journalActivity(events, added = new Map()) {
  * what a chart host uses, so the size grows with tasks and live edges, never with notes, evidence or repeated events.
  * `activity` = `journalActivity`; `cross_plan_dependencies` = the live
  * `[{event_digest, from, to}]` of the member's plan-scoped chain (a removal in any member's chain drops it).
+ * `created_by` = the plan's creator `{at, agent}` or null (`readTodoPlanCreatedBy`, via `createdByPlan`).
  * A member with neither (the unverified raw read) is returned as it is.
  */
-export function compactDisplayStore(store, { addedByPlan = new Map() } = {}) {
+export function compactDisplayStore(store, { addedByPlan = new Map(), createdByPlan = new Map() } = {}) {
   const removed = new Set(store.members.flatMap((member) => (member.plan_scoped?.events ?? [])
     .filter((event) => event.kind === 'cross_plan_dependency_removed').map((event) => event.payload.target_event_digest)));
   return { ...store, members: store.members.map(({ journal, plan_scoped: planScoped, ...member }) => {
     if (journal === undefined && planScoped === undefined) return member;
     return { ...member,
+      created_by: createdByPlan.get(member.plan?.plan_key) ?? null,
       activity: journalActivity(journal?.events ?? [], addedByPlan.get(member.plan?.plan_key) ?? new Map()),
       cross_plan_dependencies: (planScoped?.events ?? [])
         .filter((event) => event.kind === 'cross_plan_dependency' && !removed.has(event.event_digest))

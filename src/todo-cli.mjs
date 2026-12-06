@@ -80,7 +80,7 @@ import {
   readTodoStructureSource,
   todoStructureSourceRef,
   resolveTodoStartRetractionBinding,
-  readTodoCarriedBlocks, readTodoTaskAdded,
+  readTodoCarriedBlocks, readTodoPlanCreatedBy, readTodoTaskAdded,
   readTodoWitnessSet,
   todoWitnessRef,
   writeTodoWitnessSet,
@@ -1308,7 +1308,8 @@ async function displayRead(repoRoot, env, { compact = false, open = false } = {}
   // trees, labels and connections are read from the full view above; only the shipped store is compacted
   // n3: who added each task (a plan revision, not a journal event), per verified member; a failed read is an empty map.
   const addedByPlan = compact || open ? await tasksAdded(repoRoot, result.store) : new Map();
-  const light = compact || open ? { ...result, schema: 'lattice.todo_display_compact_result.v1', store: result.store && compactDisplayStore(result.store, { addedByPlan }) } : result;
+  const createdByPlan = compact || open ? await plansCreatedBy(repoRoot, result.store) : new Map();
+  const light = compact || open ? { ...result, schema: 'lattice.todo_display_compact_result.v1', store: result.store && compactDisplayStore(result.store, { addedByPlan, createdByPlan }) } : result;
   if (!open) return light;
   // next_ready (open v2): `todo status`'s list from this same verified read, so a host needs no second process or Store verification.
   const nextReady = display.state === 'verified'
@@ -1323,6 +1324,15 @@ async function tasksAdded(repoRoot, store) {
   for (const member of store?.members ?? []) {
     if (member.journal === undefined) continue;
     byPlan.set(member.plan.plan_key, await readTodoTaskAdded({ repoRoot, member }).catch(() => new Map()));
+  }
+  return byPlan;
+}
+
+/** s1: `Map<plan_key, {at, agent} | null>` of the members that have a journal; the Store port never throws. */
+async function plansCreatedBy(repoRoot, store) {
+  const byPlan = new Map();
+  for (const member of store?.members ?? []) {
+    if (member.journal !== undefined) byPlan.set(member.plan.plan_key, await readTodoPlanCreatedBy({ repoRoot, member }));
   }
   return byPlan;
 }
