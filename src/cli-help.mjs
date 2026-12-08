@@ -404,6 +404,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
     + '  # ブロックは最後の手段。待っているものが自分の工程表の工程なら todo predecessor add（前工程）、それ以外で名指しや確認ができるものは todo connect condition add（他条件に接続）を使う',
   'todo unblock': 'todo unblock --plan <key> --task <id>',
   'todo retire': 'todo retire --plan <key> --task <id> --reason <text>',
+  'todo update': 'todo update --plan <key> --task <id> [--title <text>] [--design-memo <text>] --reason <text>  # pending task only; at least one of --title / --design-memo',
   'todo add': 'todo add  # retired: lattice plan backchain --template --plan <key> --json, then --draft <file> [--dry-run] --json',
   'todo done': 'todo done --plan <key> --task <id> [--message <text>] [--test-result <markdown-file>]',
   'todo reopen': 'todo reopen --plan <key> --task <id> --reason <text> [--override-reason <text>]',

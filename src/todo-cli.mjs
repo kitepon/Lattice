@@ -207,7 +207,7 @@ import {
   readTodoNoteEvents,
   readTodoPlanNotesForStatus,
 } from './todo-note-store.mjs';
-import { dependencyNoteBody } from './todo-revision-note.mjs';
+import { dependencyNoteBody, todoUpdateNoteBody } from './todo-revision-note.mjs';
 import { buildDeclarationRow, declaredPaths, proposeFromText, resolveDeclaredRanges } from './todo-declaration.mjs';
 import { anchorsOf, claimsOf, judgeTask, neededAnchors, rangeIndex, relationView } from './todo-judgment.mjs';
 import { readTodoRelationSummary, readTodoTaskRelations, transactTodoRelations } from './todo-relation-store.mjs';
@@ -316,7 +316,7 @@ function internalFailure(stderr, error) {
 const TODO_COMMAND_NAMES = Object.freeze([
   'status', 'show', 'note', 'bindings', 'display', 'independence', 'structure', 'seam-profile', 'seam-proposal',
   'verify', 'repair-eol', 'snapshot', 'gantt', 'dashboard', 'phase', 'migrate', 'start', 'block',
-  'unblock', 'retire', 'done', 'reopen', 'split', 'revise', 'revise-phase', 'revise-set',
+  'unblock', 'retire', 'done', 'reopen', 'update', 'split', 'revise', 'revise-phase', 'revise-set',
   'retract', 'dependency', 'predecessor', 'connect', 'add', 'notice', 'wait', 'blockers', 'waiters', 'compact', 'function-split',
 ]);
 
@@ -342,6 +342,7 @@ const DEPENDENCY_FLAG_SPEC = Object.freeze({
   required: ['from-plan', 'from-task', 'to-plan', 'to-task', 'reason'],
 });
 const PREDECESSOR_FLAG_SPEC = Object.freeze({ known: ['plan', 'task', 'after', 'reason'], required: ['plan', 'task', 'after', 'reason'] });
+const UPDATE_FLAG_SPEC = Object.freeze({ known: ['plan', 'task', 'title', 'design-memo', 'reason'], required: ['plan', 'task', 'reason'] });
 const CONNECT_FLAG_SPEC = Object.freeze({ known: ['plan', 'task', 'to', 'reason'], required: ['plan', 'task', 'to', 'reason'] });
 // a18: one spec per write command is both its parser and the explanation of its refusal.
 const TODO_FLAG_SPECS = Object.freeze({
@@ -353,6 +354,7 @@ const TODO_FLAG_SPECS = Object.freeze({
   done: DONE_FLAG_SPEC,
   block: REASON_FLAG_SPEC,
   retire: REASON_FLAG_SPEC,
+  update: UPDATE_FLAG_SPEC,
   retract: REASON_FLAG_SPEC,
   unblock: Object.freeze({ known: ['plan', 'task'], required: ['plan', 'task'] }),
   reopen: Object.freeze({ known: ['plan', 'task', 'reason', 'override-reason'], required: ['plan', 'task', 'reason'] }),
@@ -575,7 +577,7 @@ function supportsAtomicStoreCommit(argv) {
   if (command === 'snapshot') return argv[1] === '--rebuild';
   if (command === 'migrate') return !argv.includes('--dry-run') && !argv.includes('--schema');
   if (['revise', 'split', 'revise-set', 'revise-phase', 'start', 'retract', 'block',
-    'unblock', 'retire', 'done', 'reopen', 'add', 'function-split'].includes(command)) return true;
+    'unblock', 'retire', 'done', 'reopen', 'update', 'add', 'function-split'].includes(command)) return true;
   if (command === 'phase') return argv[1] !== 'status';
   return false;
 }
@@ -1804,6 +1806,50 @@ async function dependencyRevision({
     schema: 'lattice.todo_dependency_revision_result.v1', project_id: store.project_id,
     plan_key: planKey, operation, from, to, reason, actor: desired.actor,
     plan_version: applied.plan_version, revision_digest: applied.revision.revision_digest,
+    rebound_task_ids: applied.rebound_task_ids, ...(applied.advice === undefined ? {} : { advice: applied.advice }),
+    result_digest: '',
+  };
+  result.result_digest = todoSelfDigest(result, 'result_digest');
+  return result;
+}
+
+/**
+ * `todo update`: a pending task's title and/or design memo, through the same light revision as `todo predecessor`
+ * (every other task, edge, 接続 and in-progress actor is carried; a backchain-bound plan keeps its binding, so a later
+ * `plan backchain --draft` stays valid; the memo given is the task's own text, the generated 機能契約 is appended again).
+ */
+async function updateTask({ repoRoot, env, planKey, taskId, title, designMemo, reason }) {
+  const blank = (value) => value !== undefined && value.trim() === '';
+  if ((title === undefined && designMemo === undefined) || blank(title) || blank(designMemo)) {
+    throw new TodoStoreError('INPUT_INVALID', 'todo_update_requires_field', undefined, {
+      pointer: title === undefined ? '--design-memo' : '--title', plan_key: planKey, task_id: taskId,
+      next_action: `lattice todo update --plan ${planKey} --task ${taskId} [--title <text>] [--design-memo <text>] --reason <text>: give at least one of --title or --design-memo, non-empty.` });
+  }
+  const store = await readTodoStore({ repoRoot });
+  const member = store.members.find(({ plan }) => plan.plan_key === planKey);
+  if (member === undefined) throw new TodoStoreError('STORE_INCONSISTENT', 'plan_not_active', undefined, { plan_key: planKey });
+  if (!member.plan.tasks.some(({ task_id: id }) => id === taskId)) {
+    throw new TodoStoreError('TASK_NOT_FOUND', 'task_not_found', undefined, { requested_task_id: taskId });
+  }
+  const status = member.tasks.find(({ task_id: id }) => id === taskId)?.status;
+  if (status !== 'pending') {
+    throw new TodoStoreError('TODO_TRANSITION_REFUSED', 'todo_update_requires_pending', undefined, {
+      plan_key: planKey, task_id: taskId, status,
+      next_action: status === 'in-progress'
+        ? `${taskId} is in progress: record the change with \`lattice todo note --plan ${planKey} --task ${taskId}\`, or \`lattice todo retract --plan ${planKey} --task ${taskId} --reason <text>\` first and update it while it is pending.`
+        : `${taskId} is ${status}: only a pending task is updated (\`lattice todo show --plan ${planKey} --task ${taskId} --json\`).` });
+  }
+  const { applyPlanRevision, desiredFromPlan } = await import('./plan-revise.mjs');
+  const desired = desiredFromPlan(member.plan, { env });
+  desired.tasks = desired.tasks.map((task) => (task.task_id !== taskId ? task
+    : { ...task, ...(title === undefined ? {} : { title }), ...(designMemo === undefined ? {} : { design_memo: designMemo }) }));
+  const applied = await applyPlanRevision({ repoRoot, env, input: { schema: 'lattice.plan_revise_input.v1', desired },
+    notes: [{ task_id: taskId, body: todoUpdateNoteBody(taskId, reason) }] });
+  const result = {
+    schema: 'lattice.todo_update_result.v1', project_id: store.project_id, plan_key: planKey, task_id: taskId,
+    updated: [...(title === undefined ? [] : ['title']), ...(designMemo === undefined ? [] : ['design_memo'])],
+    reason, actor: desired.actor, unchanged: applied.revision === null,
+    plan_version: applied.plan_version, revision_digest: applied.revision?.revision_digest ?? null,
     rebound_task_ids: applied.rebound_task_ids, ...(applied.advice === undefined ? {} : { advice: applied.advice }),
     result_digest: '',
   };
@@ -5129,7 +5175,7 @@ function writesTodoStore(argv) {
     case 'connect': return second === 'condition' && ['add', 'remove', 'resolve'].includes(argv[2]);
     case 'phase': return second !== 'status';
     case 'start': case 'retract': case 'block': case 'unblock': case 'retire': case 'done':
-    case 'reopen': case 'split': case 'revise': case 'revise-phase': case 'revise-set': case 'add':
+    case 'reopen': case 'update': case 'split': case 'revise': case 'revise-phase': case 'revise-set': case 'add':
     case 'function-split':
       return true;
     default: return false;
@@ -5150,7 +5196,7 @@ async function settleRelations({ repoRoot, planKey }) {
 
 /** g4: the todo commands that write a new plan version (the plan revise command carries on its own in bin/lattice.mjs). */
 function revisesPlan(argv) {
-  return ['add', 'revise', 'revise-phase', 'revise-set', 'split', 'dependency', 'predecessor'].includes(argv[0])
+  return ['add', 'update', 'revise', 'revise-phase', 'revise-set', 'split', 'dependency', 'predecessor'].includes(argv[0])
     && !(argv[0] === 'dependency' && !['connect', 'disconnect'].includes(argv[1]))
     && !(argv[0] === 'predecessor' && !['add', 'remove'].includes(argv[1]));
 }
@@ -6146,6 +6192,12 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
       action = (repoRoot) => retireTask({
         repoRoot, env, planKey: flags.plan, taskId: flags.task, reason: flags.reason,
       });
+    }
+  } else if (argv[0] === 'update') {
+    const flags = matchFlagCommand(argv, ['update'], TODO_FLAG_SPECS.update);
+    if (flags !== null && isTodoIdentifier(flags.plan) && isTodoIdentifier(flags.task)) {
+      action = (repoRoot) => updateTask({ repoRoot, env, planKey: flags.plan, taskId: flags.task,
+        title: flags.title, designMemo: flags['design-memo'], reason: flags.reason });
     }
   } else if (argv[0] === 'unblock') {
     const flags = matchFlagCommand(argv, ['unblock'], TODO_FLAG_SPECS.unblock);

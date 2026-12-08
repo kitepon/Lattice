@@ -26,7 +26,7 @@ the rule.
 
 Write a plan (create, add and revise share one input shape: `plan revise --input` takes the same plan as `plan create`, and the `{schema, desired, continuity}` wrapper is optional, a31; a plan_key with no active plan is made with `plan create`), read state
 (`status --json`, `session-context --json`), start, note, done, block/unblock,
-predecessor add / connect condition add, retire one (`todo retire`) without restating the plan (a39). A task is added only by a goal-side draft (`plan backchain --template --plan <key> --json`, then `--draft`; [plan draft](dfd-plan-draft.md)): `todo add` is retired and refuses with `todo_add_retired` and that next_action (Owner decision C, 2026-12-05). Every other command remains but is not part of seat guidance.
+predecessor add / connect condition add, retire one (`todo retire`) or change a pending task's title / design memo (`todo update --plan <key> --task <id> [--title <text>] [--design-memo <text>] --reason <text>`, at least one field; `in-progress`, `done` and `retired` tasks are refused with `todo_update_requires_pending`) without restating the plan (a39). A task is added only by a goal-side draft (`plan backchain --template --plan <key> --json`, then `--draft`; [plan draft](dfd-plan-draft.md)): `todo add` is retired and refuses with `todo_add_retired` and that next_action (Owner decision C, 2026-12-05). Every other command remains but is not part of seat guidance.
 Flags such as `--json` never change the outcome of a write command; a flag that
 does not apply is ignored or reported by name, never a refusal of the command.
 Reads and sensor commands that only ever print JSON (`status`, `session-context`,
