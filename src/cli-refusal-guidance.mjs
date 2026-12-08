@@ -8,7 +8,7 @@ const PLACEHOLDER = /^[a-z_]+$/u;
 // a27: one placeholder per flag for every missing-flag text (plan and todo alike).
 export const FLAG_PLACEHOLDER = Object.freeze({
   input: '<file>', 'plan-input': '<file>', review: '<file>', evidence: '<file>', 'test-result': '<file>',
-  request: '<file>', reason: '<text>', 'override-reason': '<text>', message: '<text>', plan: '<key>', task: '<id>',
+  request: '<file>', reason: '<text>', title: '<text>', 'design-memo': '<text>', 'override-reason': '<text>', message: '<text>', plan: '<key>', task: '<id>',
 });
 const placeholderFor = (pointer) => FLAG_PLACEHOLDER[String(pointer).replace(/^--/u, '')] ?? '<value>';
 const EXAMPLE_TIMESTAMP = '2026-11-08T12:00:00.000Z';
