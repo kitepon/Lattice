@@ -115,7 +115,7 @@ bootstrap source作成直後、初期環境commitより前に`lattice sensor ini
 AIへの製品登録は`lattice setup [--host claude|codex|grok|cursor|all] --json`が所有する。
 MCP登録、対応製品hookの準備、設定読戻し、MCP初期化と公開toolの確認を一回で完了する。
 初回・再実行・更新は同じ入口を使い、診断は`lattice setup status --json`とする。
-Windows hookとGrok hookの未対応は機能単位で返し、対応MCPを継続する。Windows nativeのhook結果は、
+Windows hookの未対応は機能単位で返し、対応MCPを継続する。Windows nativeのhook結果は、
 未対応の理由（POSIX専用、`reason: posix_only`）と使える場所（WSL2・macOS・Linux、`supported_platforms`）を
 `message`と欄の両方で述べる。
 全体partialを成功へ丸めず、利用者設定と他登録を保持する。機能表・結果・保存契約は

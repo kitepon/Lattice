@@ -131,11 +131,12 @@ async function hooksFixture(context, host, { config, git = false, createHost = t
   const home = path.join(root, 'home');
   const stateHome = path.join(root, 'xdg-state');
   const configHome = path.join(root, 'xdg-config');
-  const configPath = host === 'claude'
-    ? path.join(home, '.claude', 'settings.json')
-    : host === 'cursor'
-      ? path.join(home, '.cursor', 'hooks.json')
-      : path.join(home, '.codex', 'hooks.json');
+  const configPath = {
+    claude: path.join(home, '.claude', 'settings.json'),
+    cursor: path.join(home, '.cursor', 'hooks.json'),
+    antigravity: path.join(home, '.gemini', 'config', 'hooks.json'),
+    grok: path.join(home, '.grok', 'hooks', 'lattice.json'),
+  }[host] ?? path.join(home, '.codex', 'hooks.json');
   await Promise.all([
     mkdir(home, { recursive: true, mode: 0o700 }),
     mkdir(stateHome, { recursive: true, mode: 0o700 }),
@@ -265,7 +266,7 @@ test('P3 C1: hooks の未知subcommandはtyped usageとして拒否される', (
   assert.equal(result.stderr, '');
   // a29: a known subcommand without --host names the flag and the full command.
   const bare = JSON.parse(runCli(['hooks', 'status']).stdout);
-  assert.deepEqual([bare.detail.pointer, bare.detail.next_action], ['--host', 'lattice hooks status --host <claude|codex|cursor>']);
+  assert.deepEqual([bare.detail.pointer, bare.detail.next_action], ['--host', 'lattice hooks status --host <claude|codex|cursor|antigravity|grok>']);
 });
 
 test('P3 実CLI: Claude/Codex/Cursorのinstall/status/uninstallとemitは隔離HOMEだけを使う', async (t) => {
@@ -354,10 +355,10 @@ test('P3 C1: install/status/uninstall/emit は --host claude|codex|cursor のみ
 test('P3 C1: hooks namespace/subcommand helpとCLI surface COMMANDSは4 subcommandの同一構文を公開する', () => {
   assert.match(runCli(['--help']).stdout, /hooks <command>/u);
   const namespace = runCli(['hooks', '--help']).stdout;
-  assert.match(namespace, /<install\|status\|uninstall\|emit> --host <claude\|codex\|cursor>/u);
+  assert.match(namespace, /<install\|status\|uninstall\|emit> --host <claude\|codex\|cursor\|antigravity\|grok>/u);
   for (const command of ['install', 'status', 'uninstall', 'emit']) {
     assert.match(runCli(['hooks', command, '--help']).stdout,
-      new RegExp(`hooks ${command} --host <claude\\|codex\\|cursor>`, 'u'));
+      new RegExp(`hooks ${command} --host <claude\\|codex\\|cursor\\|antigravity\\|grok>`, 'u'));
   }
   const surface = spawnSync(process.execPath, [SURFACE_CHECK], {
     cwd: REPO_ROOT, encoding: 'utf8', env: isolatedEnv(),
@@ -1314,3 +1315,102 @@ for (const host of ['claude', 'cursor']) {
     assert.equal(commands[2], 'last --keep');
   });
 }
+
+// Antigravity: product groups at the top level of ~/.gemini/config/hooks.json, flat PreInvocation handlers.
+const FOREIGN_ANTIGRAVITY_HOOKS = JSON.stringify({
+  'aiterm-native': { Stop: [{ type: 'command', command: 'aiterm-hook Stop', timeout: 10 }] },
+  ratchet: { PreToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: 'ratchet hook', timeout: 5 }] }] },
+  throughline: { PreInvocation: [{ type: 'command', command: 'other-product --observe', timeout: 9 }] },
+}, null, 2);
+
+test('antigravity: install/status/uninstall own only the "lattice" group and keep every other product', async (t) => {
+  const fixture = await hooksFixture(t, 'antigravity', { config: FOREIGN_ANTIGRAVITY_HOOKS, git: true });
+  const foreign = JSON.parse(FOREIGN_ANTIGRAVITY_HOOKS);
+  assert.equal(runCli(['hooks', 'install', '--host', 'antigravity'], options(fixture)).status, 0);
+  const value = await readJson(fixture.configPath);
+  const { lattice, ...rest } = value;
+  assert.deepEqual(rest, foreign);
+  assert.equal(lattice.PreInvocation.length, 1);
+  assert.deepEqual(lattice.PreInvocation[0], { type: 'command', command: lattice.PreInvocation[0].command, timeout: 5 });
+  assert.deepEqual(commandArgv(lattice.PreInvocation[0].command), await canonical('antigravity'));
+  assert.equal(JSON.parse(runCli(['hooks', 'status', '--host', 'antigravity'], options(fixture)).stdout).state, 'wired');
+  assert.equal(JSON.parse(runCli(['hooks', 'install', '--host', 'antigravity'], options(fixture)).stdout).state, 'already_wired');
+  assert.equal(runCli(['hooks', 'uninstall', '--host', 'antigravity'], options(fixture)).status, 0);
+  const after = await readJson(fixture.configPath);
+  assert.deepEqual({ ...after, lattice: undefined }, { ...foreign, lattice: undefined });
+  assert.deepEqual(after.lattice.PreInvocation, []);
+});
+
+test('antigravity: install creates the config when only the config directory exists', async (t) => {
+  const fixture = await hooksFixture(t, 'antigravity');
+  assert.equal(runCli(['hooks', 'install', '--host', 'antigravity'], options(fixture)).status, 0);
+  assert.equal((await readJson(fixture.configPath)).lattice.PreInvocation.length, 1);
+  const absent = await hooksFixture(t, 'antigravity', { createHost: false });
+  const result = runCli(['hooks', 'install', '--host', 'antigravity'], options(absent));
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stdout).code, 'HOST_NOT_PRESENT');
+});
+
+test('antigravity: emit answers the strict PreInvocationHookResult on the first model call only', async (t) => {
+  const fixture = await hooksFixture(t, 'antigravity', { config: '{}', git: true });
+  await mkdir(path.join(fixture.root, '.lattice', 'sensor'), { recursive: true });
+  const emit = (event) => runCli(['hooks', 'emit', '--host', 'antigravity'], options(fixture, { input: JSON.stringify(event) }));
+  // Follow-up model calls of the same turn stay silent.
+  assert.equal(emit({ conversationId: 'c1', cwd: fixture.root, invocationNum: 1 }).stdout, '{}\n');
+  // cwd falls back to workspacePaths[0]; conversationId is the session id.
+  const first = emit({ conversationId: 'c1', workspacePaths: [fixture.root], invocationNum: 0 });
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(first.stdout, `${JSON.stringify({
+    injectSteps: [{ systemMessage: { systemMessage: INFO } }], terminationBehavior: '',
+  })}\n`);
+  // Already shown for this conversation and repo.
+  assert.equal(emit({ conversationId: 'c1', cwd: fixture.root, invocationNum: 0 }).stdout, '{}\n');
+  // The backchain prompt arrives as lastUserInput.
+  const backchain = JSON.parse(emit({ conversationId: 'c2', cwd: fixture.root, invocationNum: 0,
+    lastUserInput: 'Latticeで工程作って' }).stdout);
+  assert.deepEqual(Object.keys(backchain), ['injectSteps', 'terminationBehavior']);
+  assert.match(backchain.injectSteps[0].systemMessage.systemMessage, /lattice plan backchain --input/u);
+  // Invalid stdin and LATTICE_HOOKS=off still answer valid JSON.
+  assert.equal(runCli(['hooks', 'emit', '--host', 'antigravity'], options(fixture, { input: 'nope' })).stdout, '{}\n');
+  assert.equal(runCli(['hooks', 'emit', '--host', 'antigravity'], options(fixture, {
+    input: '{}', extraEnv: { LATTICE_HOOKS: 'off' } })).stdout, '{}\n');
+});
+
+test('grok: install writes ~/.grok/hooks/lattice.json as a Claude-style UserPromptSubmit wrapper', async (t) => {
+  const fixture = await hooksFixture(t, 'grok', { createHost: false, git: true });
+  await mkdir(path.join(fixture.home, '.grok'), { recursive: true });
+  assert.equal(runCli(['hooks', 'install', '--host', 'grok'], options(fixture)).status, 0);
+  const value = await readJson(fixture.configPath);
+  assert.deepEqual(Object.keys(value), ['hooks']);
+  const wrapper = value.hooks.UserPromptSubmit;
+  assert.equal(wrapper.length, 1);
+  assert.deepEqual(wrapper[0].hooks[0], { type: 'command', command: wrapper[0].hooks[0].command, timeout: 5 });
+  assert.deepEqual(commandArgv(wrapper[0].hooks[0].command), await canonical('grok'));
+  assert.equal(JSON.parse(runCli(['hooks', 'status', '--host', 'grok'], options(fixture)).stdout).state, 'wired');
+  await mkdir(path.join(fixture.root, '.lattice', 'sensor'), { recursive: true });
+  const emitted = runCli(['hooks', 'emit', '--host', 'grok'], options(fixture, {
+    // grok 1.0.106 sends both camelCase and Claude-style snake_case fields.
+    input: JSON.stringify({ hookEventName: 'user_prompt_submit', sessionId: 'g1', session_id: 'g1', cwd: fixture.root,
+      prompt: 'hello', hook_event_name: 'UserPromptSubmit' }),
+  }));
+  assert.equal(JSON.parse(emitted.stdout).hookSpecificOutput.additionalContext, INFO);
+  assert.equal(runCli(['hooks', 'uninstall', '--host', 'grok'], options(fixture)).status, 0);
+  assert.deepEqual((await readJson(fixture.configPath)).hooks.UserPromptSubmit, []);
+});
+
+test('grok: refused without a grok home; host paths respect GROK_HOME', async (t) => {
+  const fixture = await hooksFixture(t, 'grok', { createHost: false });
+  const result = runCli(['hooks', 'install', '--host', 'grok'], options(fixture));
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stdout).code, 'HOST_NOT_PRESENT');
+});
+
+test('grok and claude both wired: grok runs both hook files for one prompt, the second emit stays silent', async (t) => {
+  const fixture = await hooksFixture(t, 'claude', { config: '{}', git: true });
+  await mkdir(path.join(fixture.root, '.lattice', 'sensor'), { recursive: true });
+  const input = JSON.stringify({ session_id: 'both', sessionId: 'both', cwd: fixture.root });
+  const outputs = await Promise.all(['grok', 'claude'].map((host) => runCliAsync(['hooks', 'emit', '--host', host],
+    options(fixture, { input }))));
+  assert.deepEqual(outputs.map((item) => item.status), [0, 0]);
+  assert.equal(outputs.filter((item) => item.stdout !== '').length, 1);
+});

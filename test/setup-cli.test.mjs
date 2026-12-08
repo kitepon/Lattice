@@ -59,9 +59,10 @@ test('4 AIの初回・再実行・診断が設定と他登録を保持する', a
     const hook = host === 'cursor' ? { version: 1, hooks: { beforeSubmitPrompt: [{ command: 'factory lattice-gantt' }] } }
       : { hooks: { UserPromptSubmit: [{ matcher: 'user', hooks: [{ type: 'command', command: 'factory lattice-gantt' }] }] } };
     if (host !== 'grok') await writeFile(paths.hooks, JSON.stringify(hook));
+    else await mkdir(path.dirname(paths.hooks), { recursive: true });
     const first = await invoke(env, ['--host', host, '--json']);
     assert.equal(first.value.hosts[0].mcp.state, 'verified');
-    const unsupported = host === 'grok' || process.platform === 'win32';
+    const unsupported = process.platform === 'win32';
     assert.equal(first.value.hosts[0].hooks.state, unsupported ? 'unsupported' : 'verified');
     assert.equal(first.exit, 0);
     const written = await readFile(paths.mcp, 'utf8');
@@ -71,6 +72,7 @@ test('4 AIの初回・再実行・診断が設定と他登録を保持する', a
     assert.equal(parsed[paths.format === 'json' ? 'mcpServers' : 'mcp_servers'].other.command, 'other');
     if (process.platform !== 'win32') assert.equal((await stat(paths.mcp)).mode & 0o777, 0o640);
     if (host !== 'grok') assert.match(await readFile(paths.hooks, 'utf8'), /factory lattice-gantt/u);
+    else if (!unsupported) assert.match(await readFile(paths.hooks, 'utf8'), /'emit' '--host' 'grok'/u);
     const second = await invoke(env, ['--host', host, '--json']);
     assert.equal(second.value.hosts[0].mcp.action, 'unchanged');
     assert.equal(await readFile(paths.mcp, 'utf8'), written);
@@ -87,7 +89,7 @@ test('Windows未対応hookがMCPの登録・読戻しを妨げない', async (t)
   for (const host of result.value.hosts) {
     assert.equal(host.mcp.state, 'verified');
     assert.equal(host.hooks.state, 'unsupported');
-    assert.equal(host.hooks.code, host.host === 'grok' ? 'HOST_FEATURE_UNSUPPORTED' : 'HOST_PLATFORM_UNSUPPORTED');
+    assert.equal(host.hooks.code, 'HOST_PLATFORM_UNSUPPORTED');
   }
 });
 

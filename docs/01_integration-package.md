@@ -167,7 +167,7 @@ setupはそのhookを移植・統合・削除しない。
 一回通知を維持する。AIが機能の意味を判断し、Latticeは入力契約と工程状態を所有する。
 
 正典: [設計契約r5](evidence/2026-08-01-sah-p1-design-contract.md)。公開構文は
-`lattice hooks <install|status|uninstall|emit> --host <claude|codex|cursor>`で、v1はPOSIX専用とする。
+`lattice hooks <install|status|uninstall|emit> --host <claude|codex|cursor|antigravity|grok>`で、v1はPOSIX専用とする。
 native Windowsでは`HOST_PLATFORM_UNSUPPORTED`を返し、設定やstateへ書き込まない。
 
 - `install`はClaudeの`~/.claude/settings.json`、Codexの`~/.codex/hooks.json`、またはCursorの
@@ -219,10 +219,31 @@ native Windowsでは`HOST_PLATFORM_UNSUPPORTED`を返し、設定やstateへ書�
   `INFO: このrepoにはLattice sensor index（.lattice/sensor/）があります。コード構造の調査はsensor入口（MCP: lattice_sensor_explore 等／CLI: lattice sensor）を優先できます。`
   をplain 1行、Codexは`hookSpecificOutput.hookEventName: "UserPromptSubmit"`と同じ文の
   `additionalContext`を持つ一行JSON、Cursorは`{"additional_context": <同じINFO>}`の一行JSONで返す。
+  Grokは`hookSpecificOutput`形（Codexと同じ）で返す。Antigravityは`injectSteps[0].systemMessage.systemMessage`
+  に同じ文を持つ`PreInvocationHookResult`（`terminationBehavior: ""`のほか上位keyを持たない）で返し、
+  何も通知しない時も`{}`を返す（unknown keyは出力全体を無効にするため）。
   通知stateは同じ`$XDG_STATE_HOME/lattice/hooks`配下に置き、`.shown`は7日、`.claim`は1時間を超える
   Lattice所有名だけ回収する。非git・index不在は沈黙する。不正stdin／出力失敗は`errors.log`へ記録して
   沈黙し、記録失敗時だけ一行診断へfallbackする。git／sensor／claim／shown／回収処理の判定不能は
   記録を試みたうえで常に一行診断を出す。state root自体が利用不能なら記録せず一行診断を出す。
+
+### 5.1.1 Antigravity・Grok
+
+- **Antigravity**: `~/.gemini/config/hooks.json`（`HOME`に従う）のtop-level group `"lattice"`の
+  `PreInvocation`へ、flatな`{type: "command", command, timeout: 5}`を1件だけ置く。他productのgroup
+  （`aiterm-native`・`throughline`・`ratchet`等）とforeign handlerには触れない。stdinは
+  `conversationId`（session識別子）、`cwd`（無ければ`workspacePaths[0]`）、`lastUserInput`（prompt）、
+  `invocationNum`で、`PreInvocation`はmodel呼出しごとに発火するため`invocationNum === 0`の時だけ通知する。
+  `lattice setup`はAntigravityを扱わない（MCP登録の対象外）。
+- **Grok**: `~/.grok/hooks/lattice.json`（`GROK_HOME`に従う）へClaude形の`hooks.UserPromptSubmit`
+  入れ子handlerを置く。`lattice setup --host grok`もこのhookを準備する。実機（grok 1.0.106）の確認:
+  stdinは`sessionId`/`session_id`・絶対`cwd`・`prompt`等をcamelCaseとClaude形snake_caseの両方で持つ。
+  **Grok 1.0.106は`UserPromptSubmit`の許可応答のstdout/`additionalContext`を捨てる**
+  （公式docs 10-hooks.md「UserPromptSubmit blocks, with one gap」）ため、sensor案内はまだモデルへ届かない。
+  配線は対称性のために先に置き、Grokが配送するようになった時点で効く。
+  `[compat.claude] hooks`が既定（有効）のGrokは`~/.claude/settings.json`の`UserPromptSubmit`も
+  同じ発話で発火する（実測: `hook_count=2`）。両方に配線されていても、通知は`session_id × repo`の
+  `.claim`/`.shown`で1回に畳まれ、後に走った方は沈黙する。
 
 実装・CLI helpとの一致と上記安全則は[test/hooks-cli.test.mjs](../test/hooks-cli.test.mjs)の51件で固定する。
 
