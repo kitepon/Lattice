@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.123.0 — 2026-12-08
+
+Add `lattice todo update` to update a pending task's `title` and/or `design_memo` without retiring and recreating downstream chains. [PR #343](https://github.com/kitepon/Lattice/pull/343)
+
+- Plan: `lattice todo update --plan <key> --task <id> [--title <text>] [--design-memo <text>] --reason <text> [--json]` updates a pending task in place via a light plan revision that carries other tasks, edges, connections, witness declarations, and in-progress actors.
+- Works on both plain and backchain-bound plans while preserving the binding so subsequent `plan backchain --draft` calls remain valid. Refuses non-pending tasks (`todo_update_requires_pending`), empty/missing field changes (`todo_update_requires_field`), or missing `--reason`.
+
 ## 0.122.5 — 2026-12-08
 
 Fix `.write.lock` self-contention when `plan backchain --draft` adds multiple steps declaring `owns`/`reads` in one call. [PR #341](https://github.com/kitepon/Lattice/pull/341)
