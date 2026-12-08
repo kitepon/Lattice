@@ -12,8 +12,8 @@ import { hostPaths } from './setup-hosts.mjs';
 
 const INFO = 'INFO: このrepoにはLattice sensor index（.lattice/sensor/）があります。コード構造の調査はsensor入口（MCP: lattice_sensor_explore 等／CLI: lattice sensor）を優先できます。';
 const BACKCHAIN_INFO = 'Lattice工程作成: 最終成果の目的と受入条件から必要な機能を逆算し、各機能の前提・提供元と各ToDoの必要・提供機能を定義する。未知は理由と次の問いを残す。まず lattice status --json と lattice plan backchain --schema --json を読み、repo内のauthoring JSONと機能契約を作る。lattice plan backchain --input <機能契約.json> --json が初回作成・既存storeへの追加・ゴール変更後の工程修正まで行う。AIが意味を判断し、Latticeは宣言の接続と記録を検査する。';
-const HOSTS = new Set(['claude', 'codex', 'cursor']);
-const HOST_USAGE = 'usage: lattice hooks <install|status|uninstall|emit> --host <claude|codex|cursor>';
+const HOSTS = new Set(['claude', 'codex', 'cursor', 'antigravity', 'grok']);
+const HOST_USAGE = 'usage: lattice hooks <install|status|uninstall|emit> --host <claude|codex|cursor|antigravity|grok>';
 const MAX_STDIN_BYTES = 64 * 1024;
 const SHOWN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const CLAIM_MAX_AGE_MS = 60 * 60 * 1000;
@@ -39,16 +39,23 @@ function configPath(env, host) {
 }
 
 function eventName(host) {
+  if (host === 'antigravity') return 'PreInvocation';
   return host === 'cursor' ? 'beforeSubmitPrompt' : 'UserPromptSubmit';
 }
 
+// Cursor and Antigravity list handlers directly; the others wrap them as { hooks: [handler] }.
 function isFlatHost(host) {
-  return host === 'cursor';
+  return host === 'cursor' || host === 'antigravity';
+}
+
+// Antigravity's hooks.json has no "hooks" key: each product owns a top-level group, ours is "lattice".
+function groupKey(host) {
+  return host === 'antigravity' ? 'lattice' : 'hooks';
 }
 
 function isCommandHandler(item, host) {
   if (item === null || typeof item !== 'object' || typeof item.command !== 'string') return false;
-  return isFlatHost(host) || item.type === 'command';
+  return host === 'cursor' || item.type === 'command';
 }
 
 function stateBase(env) {
@@ -331,7 +338,7 @@ async function withReceiptLock(env, host, operation) {
 }
 
 function allHandlers(value, host) {
-  const list = value?.hooks?.[eventName(host)];
+  const list = value?.[groupKey(host)]?.[eventName(host)];
   if (!Array.isArray(list)) return [];
   if (isFlatHost(host)) return list;
   return list.flatMap((wrapper) => Array.isArray(wrapper?.hooks) ? wrapper.hooks : []);
@@ -349,7 +356,7 @@ async function recoverReceipt(env, host, configTarget, testHooks) {
   }
   return withReceiptLock(env, host, async (receipt, target) => {
     await testHooks.afterReceiptLock?.({ configTarget });
-    const config = await readConfig(configTarget);
+    const config = await readConfig(configTarget, host);
     const entries = receipt.entries.flatMap((entry) => {
       if (entry.status !== 'pending') return [entry];
       return configContains(config.value, entry.argv, host) ? [{ ...entry, status: 'committed' }] : [];
@@ -385,7 +392,7 @@ async function commitPending(env, host, operationId, argv) {
   });
 }
 
-async function readConfig(target) {
+async function readConfig(target, host) {
   let info;
   try { info = await lstat(target); } catch (error) {
     if (error?.code === 'ENOENT') {
@@ -403,12 +410,13 @@ async function readConfig(target) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw Object.assign(new Error('config root is not an object'), { code: 'CONFIG_INVALID' });
   }
-  if (value.hooks !== undefined && (value.hooks === null || typeof value.hooks !== 'object'
-    || Array.isArray(value.hooks))) {
-    throw Object.assign(new Error('hooks is not an object'), { code: 'CONFIG_INVALID' });
+  const group = groupKey(host);
+  if (value[group] !== undefined && (value[group] === null || typeof value[group] !== 'object'
+    || Array.isArray(value[group]))) {
+    throw Object.assign(new Error(`${group} is not an object`), { code: 'CONFIG_INVALID' });
   }
-  for (const name of ['UserPromptSubmit', 'beforeSubmitPrompt']) {
-    if (value.hooks?.[name] !== undefined && !Array.isArray(value.hooks[name])) {
+  for (const name of host === 'antigravity' ? ['PreInvocation'] : ['UserPromptSubmit', 'beforeSubmitPrompt']) {
+    if (value[group]?.[name] !== undefined && !Array.isArray(value[group][name])) {
       throw Object.assign(new Error(`${name} is not an array`), { code: 'CONFIG_INVALID' });
     }
   }
@@ -417,24 +425,26 @@ async function readConfig(target) {
 
 function hooksList(value, host) {
   const name = eventName(host);
-  if (value.hooks === undefined) value.hooks = {};
-  if (value.hooks[name] === undefined) value.hooks[name] = [];
-  return value.hooks[name];
+  const group = groupKey(host);
+  if (value[group] === undefined) value[group] = {};
+  if (value[group][name] === undefined) value[group][name] = [];
+  return value[group][name];
 }
 
 function stripIdentity(value, identities, host) {
   let removed = 0;
   const name = eventName(host);
   const list = hooksList(value, host);
+  const group = groupKey(host);
   if (isFlatHost(host)) {
-    value.hooks[name] = list.filter((item) => {
+    value[group][name] = list.filter((item) => {
       const owned = isCommandHandler(item, host) && commandIs(item.command, identities);
       if (owned) removed += 1;
       return !owned;
     });
     return removed;
   }
-  value.hooks[name] = list.flatMap((wrapper) => {
+  value[group][name] = list.flatMap((wrapper) => {
     if (!wrapper || !Array.isArray(wrapper.hooks)) return [wrapper];
     const handlers = wrapper.hooks.filter((item) => {
       const owned = isCommandHandler(item, host) && commandIs(item.command, identities);
@@ -460,22 +470,23 @@ function replaceIdentity(value, identities, host, entry) {
     placed = true;
     return [entry];
   };
+  const group = groupKey(host);
   if (isFlatHost(host)) {
-    value.hooks[name] = list.flatMap((item) => (owned(item) ? take() : [item]));
-    if (!placed) value.hooks[name].push(entry);
+    value[group][name] = list.flatMap((item) => (owned(item) ? take() : [item]));
+    if (!placed) value[group][name].push(entry);
     return removed;
   }
-  value.hooks[name] = list.flatMap((wrapper) => {
+  value[group][name] = list.flatMap((wrapper) => {
     if (!wrapper || !Array.isArray(wrapper.hooks)) return [wrapper];
     const handlers = wrapper.hooks.flatMap((item) => (owned(item) ? take() : [item]));
     return handlers.length > 0 ? [{ ...wrapper, hooks: handlers }] : [];
   });
-  if (!placed) value.hooks[name].push({ hooks: [entry] });
+  if (!placed) value[group][name].push({ hooks: [entry] });
   return removed;
 }
 
 function hostHandler(host, command) {
-  if (host === 'claude') return { type: 'command', command, timeout: 5 };
+  if (['claude', 'grok', 'antigravity'].includes(host)) return { type: 'command', command, timeout: 5 };
   if (host === 'cursor') return { command, timeout: 5 };
   return { type: 'command', command, timeout: 5, async: false, statusMessage: null };
 }
@@ -679,7 +690,7 @@ function exactHandler(item, expected) {
 }
 
 async function hostDirectory(env, host) {
-  const directory = path.dirname(configPath(env, host));
+  const { directory } = hostPaths(host, env);
   try {
     const info = await lstat(directory);
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('not a directory');
@@ -698,9 +709,11 @@ async function mutate(host, env, stdout, uninstall, source, platform, testHooks)
     return failure(stdout, 'INSTALL_SOURCE_UNRESOLVED', 'install source cannot be resolved');
   }
   const target = configPath(env, host);
+  // Grok's hooks directory appears with its first hook file; the host itself is the grok home.
+  if (!uninstall && host === 'grok') await mkdir(path.dirname(target), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let prestate;
-    try { prestate = await readConfig(target); } catch (error) {
+    try { prestate = await readConfig(target, host); } catch (error) {
       return failure(stdout, error?.code === 'SYMLINK' ? 'CONFIG_SYMLINK_UNSUPPORTED'
         : 'CONFIG_UNREADABLE', 'configuration cannot be read');
     }
@@ -798,7 +811,7 @@ async function status(host, env, stdout, source, platform, testHooks) {
     return 1;
   }
   let config;
-  try { config = await readConfig(target); } catch {
+  try { config = await readConfig(target, host); } catch {
     writeJson(stdout, statusResult(host, target, shell(argv), 'unreadable', 0, false, 0));
     return 1;
   }
@@ -807,7 +820,7 @@ async function status(host, env, stdout, source, platform, testHooks) {
     writeJson(stdout, statusResult(host, target, shell(argv), 'unreadable', 0, false, 0));
     return 1;
   }
-  try { config = await readConfig(target); } catch {
+  try { config = await readConfig(target, host); } catch {
     writeJson(stdout, statusResult(host, target, shell(argv), 'unreadable', 0, false, 0));
     return 1;
   }
@@ -867,7 +880,7 @@ async function diagnose(state, stdout, message, diagnostic) {
 }
 
 function sessionIdFromEvent(event) {
-  for (const key of ['session_id', 'conversation_id']) {
+  for (const key of ['session_id', 'conversation_id', 'conversationId']) {
     if (typeof event?.[key] === 'string' && event[key].length > 0) return event[key];
   }
   return null;
@@ -875,8 +888,9 @@ function sessionIdFromEvent(event) {
 
 function cwdFromEvent(event) {
   if (typeof event?.cwd === 'string' && path.isAbsolute(event.cwd)) return event.cwd;
-  const root = event?.workspace_roots?.[0];
-  if (typeof root === 'string' && path.isAbsolute(root)) return root;
+  for (const root of [event?.workspace_roots?.[0], event?.workspacePaths?.[0]]) {
+    if (typeof root === 'string' && path.isAbsolute(root)) return root;
+  }
   return null;
 }
 
@@ -903,7 +917,9 @@ async function readHookInput(stdin) {
   try {
     const cwd = await realpath(cwdValue);
     if (!(await lstat(cwd)).isDirectory()) throw new Error('cwd is not a directory');
-    return { ...event, session_id: sessionId, cwd };
+    // Antigravity names the prompt lastUserInput.
+    return { ...event, prompt: typeof event.prompt === 'string' ? event.prompt : event.lastUserInput,
+      session_id: sessionId, cwd };
   } catch {
     throw new Error('hook cwd is unavailable');
   }
@@ -1002,6 +1018,10 @@ async function acquireClaim(claim) {
 
 function outputLine(host, message = INFO) {
   if (host === 'claude') return `${message}\n`;
+  // Antigravity parses PreInvocation output strictly: exactly this shape, no other top-level key.
+  if (host === 'antigravity') {
+    return `${JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: message } }], terminationBehavior: '' })}\n`;
+  }
   if (host === 'cursor') return `${JSON.stringify({ additional_context: message })}\n`;
   return `${JSON.stringify({
     hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: message },
@@ -1014,7 +1034,17 @@ async function writeOutput(stdout, line) {
   });
 }
 
+// Antigravity needs JSON on every run: a silent run answers {} and a diagnostic line never reaches it.
 async function emit(host, env, stdin, stdout, spawnImpl, gitTimeoutMs, testHooks) {
+  if (host !== 'antigravity') return emitEvent(host, env, stdin, stdout, spawnImpl, gitTimeoutMs, testHooks);
+  let written = '';
+  const code = await emitEvent(host, env, stdin, { write: (text, done) => { written += text; done?.(); return true; } },
+    spawnImpl, gitTimeoutMs, testHooks);
+  await writeOutput(stdout, written.startsWith('{') ? written : '{}\n');
+  return code;
+}
+
+async function emitEvent(host, env, stdin, stdout, spawnImpl, gitTimeoutMs, testHooks) {
   if (env.LATTICE_HOOKS === 'off') return 0;
   let event;
   try { event = await readHookInput(stdin); } catch (error) {
@@ -1026,6 +1056,8 @@ async function emit(host, env, stdin, stdout, spawnImpl, gitTimeoutMs, testHooks
     await recordOrDiagnose(state, stdout, error.message, 'cannot record invalid stdin');
     return 0;
   }
+  // PreInvocation fires before every model call; only the first of a turn may inject.
+  if (host === 'antigravity' && event.invocationNum !== 0) return 0;
   if (typeof event.prompt === 'string' && /Latticeで工程(?:を)?作って/iu.test(event.prompt)) {
     await writeOutput(stdout, outputLine(host, BACKCHAIN_INFO));
     return 0;
@@ -1124,7 +1156,7 @@ export async function runHooksCli({
     || argv[1] !== '--host' || !HOSTS.has(argv[2])) {
     const known = ['install', 'status', 'uninstall', 'emit'].includes(argv[0]);
     return failure(stdout, 'USAGE', HOST_USAGE, 2, known
-      ? { pointer: '--host', next_action: `lattice hooks ${argv[0]} --host <claude|codex|cursor>` }
+      ? { pointer: '--host', next_action: `lattice hooks ${argv[0]} --host <claude|codex|cursor|antigravity|grok>` }
       : { pointer: null, next_action: 'lattice hooks --help' });
   }
   const [command, , host] = argv;

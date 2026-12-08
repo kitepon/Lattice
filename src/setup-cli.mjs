@@ -16,7 +16,6 @@ const WINDOWS_HOOKS_UNSUPPORTED = Object.freeze({ state: 'unsupported', code: 'H
 const typed = (error) => ({ state: 'failed', code: error.code ?? 'SETUP_FAILED', message: error.message });
 
 async function hookResult(host, options, statusOnly) {
-  if (host === 'grok') return { state: 'unsupported', code: 'HOST_FEATURE_UNSUPPORTED', message: 'Grokの製品hookは未対応です' };
   if (options.platform === 'win32') return WINDOWS_HOOKS_UNSUPPORTED;
   const invoke = async (command) => {
     let output = '';
@@ -66,7 +65,7 @@ async function configureHost(host, options, statusOnly) {
     }
   } catch (error) { result.mcp = { ...typed(error), config_path: paths.mcp }; }
   try {
-    if (!statusOnly && host !== 'grok' && options.platform !== 'win32') await mkdir(paths.directory, { recursive: true });
+    if (!statusOnly && options.platform !== 'win32') await mkdir(paths.directory, { recursive: true });
     result.hooks = await hookResult(host, options, statusOnly);
   } catch (error) { result.hooks = typed(error); }
   return result;
