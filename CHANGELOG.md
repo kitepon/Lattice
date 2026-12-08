@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.124.0 — 2026-12-08
+
+Add `--host antigravity` and `--host grok` to `lattice hooks` (`install|status|uninstall|emit`) and wire `grok` hooks in `lattice setup`. [PR #345](https://github.com/kitepon/Lattice/pull/345)
+
+- Hooks (`antigravity`): `install|status|uninstall` manage top-level group `"lattice"` / flat `PreInvocation` in `~/.gemini/config/hooks.json` while preserving other product groups; `emit --host antigravity` reads `conversationId`/`cwd` (`workspacePaths[0]`)/`lastUserInput`/`invocationNum`, gates on `invocationNum === 0`, and writes strict `PreInvocationHookResult` JSON (`{}` when silent).
+- Hooks & setup (`grok`): `install|status|uninstall|emit` manage `~/.grok/hooks/lattice.json` (`GROK_HOME` respected) on `UserPromptSubmit` with Claude-style nested handlers, and `lattice setup --host grok` now wires hooks on POSIX (Windows stays `HOST_PLATFORM_UNSUPPORTED`). Note: `grok 1.0.106` currently discards stdout/`additionalContext` of allowing `UserPromptSubmit` hooks (no error/block); when `[compat.claude] hooks` is enabled and both hooks fire, existing `session_id × repo` `.claim`/`.shown` deduplication keeps sensor notices single-fire.
+
 ## 0.123.0 — 2026-12-08
 
 Add `lattice todo update` to update a pending task's `title` and/or `design_memo` without retiring and recreating downstream chains. [PR #343](https://github.com/kitepon/Lattice/pull/343)
