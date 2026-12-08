@@ -301,3 +301,26 @@ test('a task a light edit added to a bound plan (empty chain entry) can still be
   assert.equal(run(root, ['plan', 'backchain', '--draft', 'gate.json']).status, 0);
   assert.deepEqual(run(root, ['plan', 'show', 'maint']).out.hard_dependencies.map(({ from, to }) => from.task_id + '>' + to.task_id).sort(), ['gate>extra', 't05>goal']);
 });
+
+test('a draft that adds several steps declares each owns/reads cleanly (no .write.lock self-contention)', async (context) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'lattice-draft-decl-'));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  git('init', '--quiet');
+  await mkdir(path.join(root, 'src'));
+  await writeFile(path.join(root, 'src', 'a.js'), 'export function alpha() {}\nexport function beta() {}\nexport function gamma() {}\nexport function delta() {}\n');
+  git('add', '.');
+  git('-c', 'user.name=f', '-c', 'user.email=f@f', 'commit', '--quiet', '-m', 'base');
+  await writeFile(path.join(root, 'plan.json'), JSON.stringify({
+    schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
+    tasks: [{ task_id: 'W', title: 'W', phase_id: 'p', design_memo: 'NO_PLAN', lane: 'lane-a' }] }));
+  const ok = (args) => { const r = run(root, args); assert.equal(r.status, 0, JSON.stringify(r.err)); return r.out; };
+  ok(['plan', 'create', '--input', 'plan.json']);
+  ok(['todo', 'independence', 'mode', '--plan', 'dev', '--set', 'witness', '--reason', 'fixture']);
+  const names = ['alpha', 'beta', 'gamma', 'delta'];
+  await draft(root, 'rev.json', { plan_key: 'dev', steps: names.map((name, index) => ({ before: 'W',
+    task: task(`N${index}`, { phase_id: 'p', owns: [`src/a.js#${name}`], reads: ['src/a.js#alpha'] }), result: result(`N${index}`) })) });
+  const published = ok(['plan', 'backchain', '--draft', 'rev.json']);
+  assert.deepEqual(Object.keys(published.declarations).sort(), ['N0', 'N1', 'N2', 'N3']);
+  for (const [id, declaration] of Object.entries(published.declarations)) assert.equal(declaration.written, true, `${id}: ${JSON.stringify(declaration)}`);
+});

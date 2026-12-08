@@ -772,11 +772,17 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
     ? await rebindCarriedWork({ repoRoot, planKey: chain.plan_key, env,
       carriedActors: carriedStartActors(member) }) : [];
   // ADR 0204: the functions each added task changes are declared once, as `todo add` did (a failure never undoes the plan).
-  const declarations = revision === null || (draftReport?.added.length ?? 0) === 0 ? null : Object.fromEntries(await Promise.all(
-    draftReport.added.map(async ({ task_id: id, title, design_memo: memo, owns, reads }) => [id,
-      await (await import('./todo-cli.mjs')).declareOnAdd({ repoRoot, planKey: chain.plan_key, taskId: id,
+  // One at a time: every declaration writes the plan's relations store under one .write.lock, so parallel ones refuse each other.
+  let declarations = null;
+  if (revision !== null && (draftReport?.added.length ?? 0) > 0) {
+    const { declareOnAdd } = await import('./todo-cli.mjs');
+    declarations = {};
+    for (const { task_id: id, title, design_memo: memo, owns, reads } of draftReport.added) {
+      declarations[id] = await declareOnAdd({ repoRoot, planKey: chain.plan_key, taskId: id,
         flags: { title, 'design-memo': memo,
-          owns: Array.isArray(owns) ? owns.join(',') : owns, reads: Array.isArray(reads) ? reads.join(',') : reads } })])));
+          owns: Array.isArray(owns) ? owns.join(',') : owns, reads: Array.isArray(reads) ? reads.join(',') : reads } });
+    }
+  }
   const finalStore = await readTodoStore({ repoRoot });
   const finalMember = finalStore.members.find(({ plan }) => plan.plan_key === chain.plan_key);
   const result = {
