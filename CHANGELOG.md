@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.122.5 — 2026-12-08
+
+Fix `.write.lock` self-contention when `plan backchain --draft` adds multiple steps declaring `owns`/`reads` in one call. [PR #341](https://github.com/kitepon/Lattice/pull/341)
+
+- Plan: `plan backchain --draft` now runs `declareOnAdd` sequentially over newly added steps instead of `Promise.all`, preventing sibling tasks in the same call from colliding on `relations/<plan>/.write.lock` with `STORE_WRITE_CONFLICT` (`store_locked`).
+
 ## 0.122.4 — 2026-12-06
 
 Expose each plan's original creator (`created_by`) on compact/open display reads so host phase-close (`audit_pending`) prompts target the plan creator rather than a worker who revised or started first. [PR #338](https://github.com/kitepon/Lattice/pull/338) · [#339](https://github.com/kitepon/Lattice/pull/339)
