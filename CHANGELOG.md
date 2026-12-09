@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.124.1 — 2026-12-09
+
+Fix detached MCP daemon startup contention false-alarm reporting and concurrent automatic runtime-error report 429s. [PR #352](https://github.com/kitepon/Lattice/pull/352) · [#353](https://github.com/kitepon/Lattice/pull/353)
+
+- Runtime error reporting: `reportRuntimeErrors({ auto: true })` now acquires `acquireRuntimeLifecycleLock` on `runtime-errors-delivery.json.lock`, rechecks pacing under the lock, and writes `last_attempt_at` right before POST so concurrent CLI processes return `throttled` (`auto_report_in_progress`) instead of hitting BugHub's 1-req/min rate limit with HTTP 429. Manual `report` and `reporting verify` remain on-demand.
+- Sensor MCP daemon: `Daemon.start()` now returns `{ skipped }` on expected contention (occupied writer lock, active rebuild, or lost lock election before binding) after cleaning up its own lockfile, and `MCPServer.startDaemonProcess()` exits 0 instead of throwing a false HIGH `LATTICE.MCP_SERVER_FAILED` report.
+
 ## 0.124.0 — 2026-12-08
 
 Add `--host antigravity` and `--host grok` to `lattice hooks` (`install|status|uninstall|emit`) and wire `grok` hooks in `lattice setup`. [PR #345](https://github.com/kitepon/Lattice/pull/345)
