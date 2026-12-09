@@ -577,7 +577,11 @@ export class MCPServer {
       if (lock.kind === 'acquired') {
         const daemon = new Daemon(root);
         try {
-          await daemon.start();
+          const startup = await daemon.start();
+          if ('skipped' in startup) {
+            process.stderr.write(`[LatticeSensor daemon] ${startup.skipped}\n`);
+            process.exit(0);
+          }
         } catch (err) {
           if (err instanceof ProjectNotWritableError) return notWritable(err.errno);
           throw err;

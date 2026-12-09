@@ -60,6 +60,7 @@ import {
   releaseWriterLock,
   tryAcquireWriterLock,
   ProjectNotWritableError,
+  RebuildInProgressError,
   assertNoRebuild,
   writerLockHeldMessage,
 } from './writer-lock';
@@ -211,34 +212,40 @@ export class Daemon {
 
   /**
    * Bind the socket, refresh the ownership record, kick off engine init, and
-   * register signal handlers. The promise resolves once the server is listening
-   * — the daemon then sticks around until idle/shutdown.
+   * register signal handlers. The promise resolves when the server is listening
+   * or startup yields to an active writer, rebuild, or another candidate.
    */
-  async start(): Promise<DaemonStartResult> {
+  async start(): Promise<DaemonStartResult | { skipped: string }> {
     // #1740: claim the project writer lock before opening/watching so a
     // concurrent direct-mode serve --mcp cannot start a second watcher.
-    assertNoRebuild(this.projectRoot);
+    try {
+      assertNoRebuild(this.projectRoot);
+    } catch (err) {
+      this.cleanupLockfile();
+      if (err instanceof RebuildInProgressError) return { skipped: err.message };
+      throw err;
+    }
     const writer = tryAcquireWriterLock(this.projectRoot, 'daemon');
     if (writer.kind === 'taken') {
       if (writer.unwritable) {
         this.cleanupLockfile();
         throw new ProjectNotWritableError(writer.unwritable);
       }
-      const msg = writerLockHeldMessage(writer.existing, writer.pidPath);
-      process.stderr.write(`[LatticeSensor daemon] ${msg}\n`);
       this.cleanupLockfile();
-      throw new Error(msg);
+      return { skipped: writerLockHeldMessage(writer.existing, writer.pidPath) };
     }
 
     let initialLockContents: string;
     try {
       initialLockContents = fs.readFileSync(this.pidPath, 'utf8');
-      if (decodeLockInfo(initialLockContents)?.pid !== process.pid) {
-        throw new Error('daemon lock belongs to another process');
-      }
-    } catch {
+    } catch (err) {
       releaseWriterLock(this.projectRoot);
-      throw new Error('Lost daemon lock ownership before startup.');
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      return { skipped: 'Lost daemon lock ownership before startup.' };
+    }
+    if (decodeLockInfo(initialLockContents)?.pid !== process.pid) {
+      releaseWriterLock(this.projectRoot);
+      return { skipped: 'Lost daemon lock ownership before startup.' };
     }
 
     // Walk the ordered socket candidates and bind the first that works. The

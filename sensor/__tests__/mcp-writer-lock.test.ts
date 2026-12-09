@@ -4,8 +4,8 @@
  * and says so on stderr.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ChildProcessWithoutNullStreams, spawn } from 'child_process';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { ChildProcessWithoutNullStreams, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -14,6 +14,7 @@ import type { MCPEngine } from '../src/mcp/engine';
 
 import { createDatabase } from '../src/db/sqlite-adapter';
 import { getWriterPidPath } from '../src/mcp/writer-lock';
+import { getDaemonPidPath } from '../src/mcp/daemon-paths';
 import { isProcessAlive, stopDaemonAt } from '../src/mcp/daemon-registry';
 import { recordSpawns, removeSpawnLog, settleLosingCandidates } from './daemon-candidates';
 
@@ -65,6 +66,44 @@ async function stopChild(child: ChildProcessWithoutNullStreams): Promise<void> {
   }
   expect(exited(), `Child ${child.pid} did not exit`).toBe(true);
 }
+
+it.each([
+  ['writer.pid', /writer lock held by PID/],
+  ['rebuild.pid', /index rebuild is in progress/],
+] as const)('a detached daemon exits cleanly while %s is held', function detachedDaemonStartup(lockName, reason) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cg-mcp-contention-')));
+  onTestFinished(() => fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const lockPath = path.join(path.dirname(getWriterPidPath(root)), lockName);
+  const owner = JSON.stringify({ pid: process.pid, mode: 'direct', startedAt: Date.now() });
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  fs.writeFileSync(lockPath, owner);
+  const config = path.join(root, 'config', 'dotagents');
+  const state = path.join(root, 'state');
+  fs.mkdirSync(config, { recursive: true });
+  fs.writeFileSync(path.join(config, 'factory-reporter.json'), JSON.stringify({
+    schema_version: '1.0', host: { id: 'mcp-fixture', profile: 'server' },
+    collection: { enabled: true }, reporting: { enabled: false },
+  }));
+  const launcher = path.resolve(__dirname, '../../bin/lattice-mcp.mjs');
+  const result = spawnSync(process.execPath, [launcher, 'serve', '--mcp', '--path', root], {
+    cwd: root, encoding: 'utf8', timeout: 15_000,
+    env: {
+      ...process.env,
+      HOME: root, USERPROFILE: root, LOCALAPPDATA: path.join(root, 'local'),
+      XDG_CONFIG_HOME: path.dirname(config), XDG_STATE_HOME: state,
+      LATTICE_SENSOR_DAEMON_INTERNAL: '1', LATTICE_SENSOR_ALLOW_UNSAFE_NODE: '1',
+      LATTICE_RUNTIME_ERROR_REPORTING: '0',
+    },
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.stderr).toMatch(reason);
+  expect(result.stderr).not.toContain('MCP_STARTUP_FAILED');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe('');
+  expect(fs.existsSync(path.join(state, 'lattice', 'runtime-errors.json'))).toBe(false);
+  expect(fs.existsSync(getDaemonPidPath(root))).toBe(false);
+  expect(fs.readFileSync(lockPath, 'utf8')).toBe(owner);
+});
 
 describe('issue #1740 — direct-mode writer lock', () => {
   let tempDir: string;
