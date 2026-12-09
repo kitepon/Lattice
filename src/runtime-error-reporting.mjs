@@ -5,7 +5,9 @@ import {
 } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+
+import { acquireRuntimeLifecycleLock } from './runtime-lifecycle-lock.mjs';
 
 import {
   REPORTING_CONFIG_SCHEMA,
@@ -201,7 +203,7 @@ function throttleReason(options, delivery, highWatermark) {
   if (delivery.last_attempt_at === null) return null;
   const elapsed = nowMs(options) - Date.parse(delivery.last_attempt_at);
   if (elapsed < MIN_ATTEMPT_INTERVAL_MS) return 'attempted_within_a_minute';
-  if (delivery.last_outcome !== 'delivered' && delivery.attempted_through === highWatermark
+  if (delivery.last_outcome !== null && delivery.last_outcome !== 'delivered' && delivery.attempted_through === highWatermark
     && elapsed < RETRY_INTERVAL_MS) return 'same_report_retried_within_an_hour';
   return null;
 }
@@ -294,7 +296,7 @@ function parseJson(text) {
  * 報告を1通、署名して送り、受領を確かめる。`accepted`を返すのは、200・`accepted: true`・`report_id`一致・
  * 応答のES256署名一致がそろった時だけ。署名できなければ送らない。戻り値に署名・key_id・宛先は入れない。
  */
-async function sendReport(config, snapshot, options) {
+async function sendReport(config, snapshot, options, beforePost) {
   const now = nowMs(options);
   const ts = Math.floor(now / 1000);
   // `observed_at`は、載せる記録のどの時刻よりも前にしない（BugHubは観測より後の記録を断る）。秒へ切り捨てると、
@@ -309,7 +311,9 @@ async function sendReport(config, snapshot, options) {
   const signed = await signWithSigner(config.signer, reportSigningText(ts, bodyBytes), options);
   if (signed.sig === undefined) return { outcome: signed.outcome, reason: signed.reason, http_status: null };
 
-  const response = await post(new URL(options.url ?? config.url ?? DEFAULT_INTAKE_URL), {
+  const url = new URL(options.url ?? config.url ?? DEFAULT_INTAKE_URL);
+  beforePost?.();
+  const response = await post(url, {
     'Content-Type': 'application/json',
     'Content-Length': String(bodyBytes.length),
     Authorization: `BugHub-ES256 key_id=${config.signer.key_id}, ts=${ts}, sig=${signed.sig.toString('base64')}`,
@@ -353,11 +357,35 @@ export async function reportRuntimeErrors(options = {}) {
   if (sent.runtime_errors + sent.resolutions === 0) {
     return result('nothing_pending', { acknowledged_through: pending.cursor.acknowledged_through });
   }
-  if (options.auto === true) {
-    const reason = throttleReason(options, delivery, pending.cursor.high_watermark);
-    if (reason !== null) return result('throttled', { reason });
-  }
+  if (options.auto !== true) return deliverRuntimeErrors(config, pending, sent, options);
+  const reason = throttleReason(options, delivery, pending.cursor.high_watermark);
+  if (reason !== null) return result('throttled', { reason });
+  return claimAutoReport(config, pending, sent, options);
+}
 
+async function claimAutoReport(config, pending, sent, options) {
+  let lock;
+  try {
+    const path = deliveryStatePath(options);
+    ensureSafeDir(dirname(path));
+    const requestId = randomUUID();
+    lock = await acquireRuntimeLifecycleLock({ lockPath: resolve(`${path}.lock`),
+      sessionNonceDigest: sha256Hex(requestId), operation: 'runtime-error-report', requestId });
+    const reason = throttleReason(options, readDelivery(options), pending.cursor.high_watermark);
+    if (reason !== null) return result('throttled', { reason });
+    return await deliverRuntimeErrors(config, pending, sent, options, () => {
+      writeDelivery(options, { schema: DELIVERY_SCHEMA, last_attempt_at: new Date(nowMs(options)).toISOString(),
+        last_outcome: null, attempted_through: pending.cursor.high_watermark });
+    });
+  } catch (error) {
+    if (error?.code === 'RUN_BUSY') return result('throttled', { reason: 'auto_report_in_progress' });
+    return result('store_unavailable');
+  } finally {
+    await lock?.release().catch(() => {});
+  }
+}
+
+async function deliverRuntimeErrors(config, pending, sent, options, beforePost) {
   const finish = (outcome, extra = {}) => {
     try {
       writeDelivery(options, { schema: DELIVERY_SCHEMA, last_attempt_at: new Date(nowMs(options)).toISOString(),
@@ -366,7 +394,7 @@ export async function reportRuntimeErrors(options = {}) {
     return result(outcome, { sent, acknowledged_through: pending.cursor.acknowledged_through, ...extra });
   };
 
-  const answer = await sendReport(config, pending, options);
+  const answer = await sendReport(config, pending, options, beforePost);
   if (answer.outcome === 'too_large') return result('rejected', { reason: 'report_too_large', sent });
   if (answer.outcome !== 'accepted') return finish(answer.outcome, { reason: answer.reason, http_status: answer.http_status });
   try {

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import nodeTest from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import {
   recordRuntimeError,
@@ -96,7 +97,7 @@ async function startIntake(respond) {
   const server = http.createServer((request, response) => {
     const chunks = [];
     request.on('data', (chunk) => chunks.push(chunk));
-    request.on('end', () => {
+    request.on('end', async () => {
       const bytes = Buffer.concat(chunks);
       const entry = { method: request.method, url: request.url, headers: request.headers, bytes,
         body: JSON.parse(bytes.toString('utf8')) };
@@ -105,7 +106,7 @@ async function startIntake(respond) {
         && verify('sha256', Buffer.from(reportSigningText(header[2], bytes), 'utf8'),
           { key: createPublicKey(productPublicPem), dsaEncoding: 'ieee-p1363' }, Buffer.from(header[3], 'base64'));
       requests.push(entry);
-      const answer = entry.authValid ? respond(entry, requests.length) : { status: 401, body: { error: 'unauthorized' } };
+      const answer = entry.authValid ? await respond(entry, requests.length) : { status: 401, body: { error: 'unauthorized' } };
       if (answer === null) return; // 応答しない（時間切れの試験）
       // 署名受領の試験を、同期store確認の間にidleになるsocketの再利用から切り離す。
       // 実HTTPは通すが、fixtureの接続寿命を成功条件へ混ぜない。
@@ -532,6 +533,76 @@ nodeTest('自動送信は1分に1回まで、同じ中身の送り直しは1時�
       context.mock.restoreAll();
       await rm(workspace.root, { recursive: true, force: true });
     }
+  }
+});
+
+nodeTest('concurrent auto reports share one in-flight HTTP attempt across processes', { timeout: 30_000 }, async () => {
+  const arrived = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const intake = await startIntake(async (entry, count) => {
+    if (count === 1) {
+      arrived.resolve();
+      await release.promise;
+    }
+    return signedReceipt(entry);
+  });
+  const workspace = await makeWorkspace(intake.url);
+  const options = { ...workspace.options, auto: true, timeoutMs: 20_000, now: '2026-10-03T09:00:00.000Z' };
+  const moduleUrl = new URL('../src/runtime-error-reporting.mjs', import.meta.url).href;
+  const childReport = `import { reportRuntimeErrors } from ${JSON.stringify(moduleUrl)};
+    console.log(JSON.stringify(await reportRuntimeErrors(JSON.parse(process.argv[1]))));`;
+  fail(workspace.options, 'run.list', 'ENOENT');
+  const first = reportRuntimeErrors(options);
+  try {
+    await Promise.race([arrived.promise, first.then(() => assert.fail('first auto report did not reach the intake'))]);
+    const results = await Promise.all([options, options, { ...options, now: '2026-10-03T09:01:01.000Z' }]
+      .map(async (concurrentOptions) => {
+        const { stdout } = await promisify(execFile)(process.execPath,
+          ['--input-type=module', '-e', childReport, JSON.stringify(concurrentOptions)], { timeout: 10_000 });
+        const { outcome, reason } = JSON.parse(stdout);
+        return [outcome, reason];
+      }));
+    assert.equal(intake.requests.length, 1);
+    assert.deepEqual(results, [
+      ['throttled', 'attempted_within_a_minute'],
+      ['throttled', 'attempted_within_a_minute'],
+      ['throttled', 'auto_report_in_progress'],
+    ]);
+    assert.equal(runtimeErrorAutoReportDue(options), false);
+  } finally {
+    release.resolve();
+    try {
+      assert.equal((await first).outcome, 'delivered');
+    } finally {
+      await intake.close();
+      await rm(workspace.root, { recursive: true, force: true });
+    }
+  }
+});
+
+nodeTest('auto reporting recovers an abandoned pre-POST claim after one minute', async () => {
+  const intake = await startIntake(signedReceipt);
+  const workspace = await makeWorkspace(intake.url);
+  try {
+    fail(workspace.options, 'run.list', 'ENOENT');
+    const delivery = path.join(path.dirname(workspace.options.storePath), 'runtime-errors-delivery.json');
+    const lock = `${delivery}.lock`;
+    const claimedAt = '2026-10-03T09:00:00.000Z';
+    await writeFile(delivery, JSON.stringify({ schema: 'lattice.runtime_error_delivery.v1', last_attempt_at: claimedAt,
+      last_outcome: null, attempted_through: runtimeErrorsDiagnostics(workspace.options).high_watermark }), { mode: 0o600 });
+    await writeFile(lock, '', { mode: 0o600, flag: 'wx' });
+    const staleTime = new Date(Date.now() - 61_000);
+    await utimes(lock, staleTime, staleTime);
+    const options = { ...workspace.options, auto: true };
+    assert.equal((await reportRuntimeErrors({ ...options, now: '2026-10-03T09:00:59.000Z' })).outcome, 'throttled');
+    assert.equal(intake.requests.length, 0);
+    const retry = { ...options, now: '2026-10-03T09:01:01.000Z' };
+    assert.equal(runtimeErrorAutoReportDue(retry), true);
+    assert.equal((await reportRuntimeErrors(retry)).outcome, 'delivered');
+    assert.equal(intake.requests.length, 1);
+  } finally {
+    await intake.close();
+    await rm(workspace.root, { recursive: true, force: true });
   }
 });
 
