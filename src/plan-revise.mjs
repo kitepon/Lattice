@@ -1,3 +1,4 @@
+import { publication, planEffects, scoped } from './plan-operation.mjs';
 import { readFile } from 'node:fs/promises';
 import { planEditAdvice } from './plan-edit-advice.mjs';
 import path from 'node:path';
@@ -120,12 +121,15 @@ export async function appendRevisionHistoryNotes({ repoRoot, revision, notes, ac
     // One lock, one chain read and one write for all K notes (perf F5); the port reports what reached disk.
     if (pending.length > 0) {
       await appendTodoNotes({
+        ...publication('history'),
         repoRoot, projectId: revision.project_id, planKey, planVersion,
         notes: pending.map((note) => ({ taskId: note.scope === 'task' ? note.task_id : null,
           actor, recordedAt: new Date().toISOString(), body: note.body })),
       });
     }
   } catch (error) {
+    if (scoped()) throw new TodoStoreError('PLAN_HISTORY_NOTE_PENDING', 'history_note_append_failed', undefined,
+      { revision_applied: true, revision_digest: revision.revision_digest, plan_version: planVersion });
     const written = new Set(error.durable_indices ?? []);
     pending = pending.filter((_, index) => !written.has(index));
     const wrapped = error instanceof TodoStoreError ? error
@@ -387,15 +391,17 @@ export async function applyPlanRevision({
   let applied = null;
   let reboundTaskIds = [];
   if (!dryRun) {
+    const notes = unchanged ? [] : [
+      ...planRevisionHistoryNotes({ previousPlan: member.plan, successorPlan: revision.desired_plan, continuity }),
+      ...extraNotes.map(({ task_id: taskId, body: text }) => ({ scope: 'plan', task_id: taskId, body: text })),
+    ];
+    planEffects({ member, revision, unchanged, notes, declarations: touches });
     if (!unchanged) {
-      applied = await applyPhaseTodoRevision({ repoRoot,
+      applied = await applyPhaseTodoRevision({ ...publication('plan'), repoRoot,
         writer: createTodoStoreWriter({ caller: 'g5-authoring' }), revision,
         actor: desired.actor, recordedAt: desired.recorded_at,
       });
-      await appendRevisionHistoryNotes({ repoRoot, revision, actor: desired.actor,
-        notes: [...planRevisionHistoryNotes({ previousPlan: member.plan,
-          successorPlan: revision.desired_plan, continuity }),
-        ...extraNotes.map(({ task_id: taskId, body: text }) => ({ scope: 'plan', task_id: taskId, body: text }))] });
+      await appendRevisionHistoryNotes({ repoRoot, revision, actor: desired.actor, notes });
     }
     try {
       reboundTaskIds = await rebindCarriedWork({ repoRoot, planKey: revision.plan_key, env,

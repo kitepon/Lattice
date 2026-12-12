@@ -1,3 +1,4 @@
+import { publication, planEffects, pendingRebinds } from './plan-operation.mjs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -618,10 +619,7 @@ export async function rebindCarriedWork({ repoRoot, planKey, env,
   // perf-rebind: one store read for every carried task (was 5 full passes per task through rebindStart).
   const store = await readTodoStore({ repoRoot });
   const member = store.members.find(({ plan }) => plan.plan_key === planKey);
-  const rebound = member.tasks.filter(({ status, task_id: taskId }) => status === 'in-progress'
-    && !member.journal.events.some((event) => event.kind === 'start'
-      && event.task_id === taskId && event.payload?.start_mode !== 'historical_import'))
-    .map(({ task_id: taskId }) => taskId);
+  const rebound = pendingRebinds(member);
   const { rebindCarriedStarts } = await import('./todo-cli.mjs');
   await rebindCarriedStarts({ repoRoot, env, store, planKey, reason,
     tasks: rebound.map((taskId) => ({ task_id: taskId, actor: carriedActors.get(taskId) ?? null })),
@@ -638,7 +636,7 @@ export async function rebindCarriedWork({ repoRoot, planKey, env,
 const draftOutput = async (report, repoRoot) => (report === null ? {} : { draft: report.summary, draft_findings: report.findings,
   finding_handoff: await findingHandoff({ repoRoot, planKey: report.summary.plan_key, findings: report.findings }) });
 
-export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, stdout, dryRun = false, env = process.env }) {
+export async function runPlanBackchain({ cwd, inputValue = null, inputRef = null, draftRef = null, stdout, dryRun = false, env = process.env }) {
   const repoRoot = gitRoot(cwd);
   const loadStore = async () => {
     try {
@@ -654,7 +652,7 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
   let store;
   let draftReport = null;
   // The seat's structured-input route passes JSON through --input: a draft is recognized by its schema.
-  let given = draftRef !== null ? await readAuthoringJsonFile(repoRoot, draftRef, { invalidCode: 'PLAN_BACKCHAIN_INVALID' }) : null;
+  let given = inputValue ?? (draftRef !== null ? await readAuthoringJsonFile(repoRoot, draftRef, { invalidCode: 'PLAN_BACKCHAIN_INVALID' }) : null);
   if (given === null) {
     given = await readAuthoringJsonFile(repoRoot, inputRef, { invalidCode: 'PLAN_BACKCHAIN_INVALID' });
     if (given?.schema === 'lattice.plan_draft.v1') draftRef = inputRef; else draftRef = null;
@@ -723,6 +721,10 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
     stdout.write(`${JSON.stringify(checked)}\n`);
     return 0;
   }
+  const addedTasks = revision ? draftReport?.added ?? [] : [];
+  const noted = addedTasks.filter(({ reason }) => reason !== null);
+  if (unchanged || revision || store) planEffects({ member, revision, unchanged, notes: noted,
+    declarations: addedTasks.filter((row) => row.owns != null || row.reads != null) });
   let created;
   let effectiveChain = chain;
   if (unchanged) {
@@ -733,12 +735,12 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
       plan_digest: member.plan.plan_digest };
   } else if (revision !== null) {
     created = await applyPhaseTodoRevision({
+      ...publication('plan'),
       repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
       revision, actor: authoring.actor, recordedAt: new Date().toISOString(),
     });
     effectiveChain = revision.backchain;
     // The reason of each added task is recorded as the plan note the retired `todo add` wrote (todo-revision-note).
-    const noted = (draftReport?.added ?? []).filter(({ reason }) => reason !== null);
     if (noted.length > 0) {
       const { todoAddNoteBody } = await import('./todo-revision-note.mjs');
       await (await import('./plan-revise.mjs')).appendRevisionHistoryNotes({ repoRoot, revision, actor: authoring.actor,
@@ -756,6 +758,7 @@ export async function runPlanBackchain({ cwd, inputRef = null, draftRef = null, 
       ...planSeed(amended, null), plan_version: chain.plan_version,
     });
     const addedStore = await appendAuthoredTodoPlan({
+      ...publication('plan'),
       repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
       plan, genesis: { actor: authoring.actor, recorded_at: authoring.recorded_at,
         provenance: null }, featureChain: chain,

@@ -379,7 +379,7 @@ export async function resolveAuthoringInputPath(repoRoot, inputRef, {
 
 export async function readAuthoringJsonFile(repoRoot, inputRef, {
   invalidCode = 'INVALID_JSON',
-  inlineFlag = null,
+  inlineFlag = null, raw = false,
 } = {}) {
   const located = await resolveAuthoringInputPath(repoRoot, inputRef, { inlineFlag, allowOutsideRepo: true });
   const bytes = await readFile(located.absolute);
@@ -388,7 +388,7 @@ export async function readAuthoringJsonFile(repoRoot, inputRef, {
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { fail(invalidCode, 'invalid_utf8'); }
   const parsed = parseAuthoringJson(text, { invalidCode });
-  return repairAuthoringArtifact(parsed);
+  return raw ? parsed : repairAuthoringArtifact(parsed);
 }
 
 export function parseFlagMap(argv) {

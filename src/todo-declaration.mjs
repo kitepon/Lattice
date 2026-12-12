@@ -191,7 +191,7 @@ const isPathList = (list) => list === undefined || (Array.isArray(list) && list.
  * Returns the input as v5 without `touches`, so the stored plan and its digest are the v5 ones, plus the claims to declare
  * (`{task_id, owns[], reads[]}`; a task whose lists are both empty claims nothing and is left out). `pointer` prefixes a refusal.
  */
-export function splitTouches(input, pointer = '') {
+export function splitTouches(input, pointer = '', includeEmpty = false) {
   if (input?.schema !== 'lattice.plan_create_input.v6' || !Array.isArray(input.tasks)) return { input, touches: [] };
   const touches = [];
   const tasks = input.tasks.map((task, index) => {
@@ -205,7 +205,7 @@ export function splitTouches(input, pointer = '') {
       });
     }
     const { owns = [], reads = [] } = claim;
-    if (owns.length + reads.length > 0) touches.push({ task_id: rest.task_id, owns, reads });
+    if (owns.length + reads.length > 0 || (includeEmpty && (claim.owns || claim.reads))) touches.push({ task_id: rest.task_id, owns, reads });
     return rest;
   });
   return { input: { ...input, schema: 'lattice.plan_create_input.v5', tasks }, touches };

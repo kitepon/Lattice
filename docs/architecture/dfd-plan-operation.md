@@ -1,6 +1,7 @@
 # L20 public Plan CLI and receipt lookup
 
-Design target. [Function map](function-map.md) assigns Plan the CLI and
+The public entry in `bin/lattice.mjs` sends scoped calls to `plan-operation-cli.mjs` before ordinary dispatch.
+`plan-operation.mjs` carries the winning handle and resolved text through the async call tree. [Function map](function-map.md) assigns Plan the CLI and
 [Store](dfd-store-operation.md) all durable operation state and proof.
 The external parent owns occurrence identity, dispatch fencing and reconciliation.
 
