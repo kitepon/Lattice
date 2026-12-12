@@ -36,6 +36,8 @@ export const TODO_CONNECTION_SCHEDULE_ID = /^[!-~]{1,128}$/u;
 /** 調整方式。witness=独立性を宣言し検証して並列する／conversation=会話で調整する。 */
 // ADR 0200: `enforced` is witness coordination plus the gates that stop skipped steps.
 export const TODO_COORDINATION_MODES = Object.freeze(['witness', 'conversation', 'enforced']);
+export const TODO_TASK_KINDS = Object.freeze(['task', 'bug']);
+export const isTodoTaskKind = (value) => typeof value === 'string' && TODO_TASK_KINDS.includes(value);
 export const TODO_NOTE_EVENT_SCHEMA = 'lattice.todo_note_event.v1';
 /**
  * plan単位のnote event。工程レベルの義務(順序制約・一度きりの観測が在ること)は特定のtaskに
@@ -416,10 +418,13 @@ function taskV5(value) {
 }
 
 function taskV6(value) {
+  const hasKind = value !== null && typeof value === 'object' && Object.hasOwn(value, 'kind');
   return exactRecord(value, [
     'task_id', 'title', 'lane', 'design_memo', 'narrative_ref', 'narrative_anchor',
     'compile_binding', 'parent_task_id', 'phase_id',
-  ]) && isTodoIdentifier(value.task_id) && nullableText(value.title) && isTodoIdentifier(value.lane)
+    ...(hasKind ? ['kind'] : []),
+  ]) && (!hasKind || value.kind === 'bug')
+    && isTodoIdentifier(value.task_id) && nullableText(value.title) && isTodoIdentifier(value.lane)
     && isTodoDesignMemo(value.design_memo)
     && (value.narrative_ref === null || isTodoRef(value.narrative_ref))
     && (value.narrative_anchor === null || (validateTodoNarrativeAnchor(value.narrative_anchor)
@@ -431,9 +436,11 @@ function taskV6(value) {
 
 function taskV8(value) {
   const { done_condition: doneCondition, ...rest } = value ?? {};
+  const hasKind = value !== null && typeof value === 'object' && Object.hasOwn(value, 'kind');
   return exactRecord(value, [
     'task_id', 'title', 'lane', 'design_memo', 'narrative_ref', 'narrative_anchor',
     'compile_binding', 'parent_task_id', 'phase_id', 'done_condition',
+    ...(hasKind ? ['kind'] : []),
   ]) && taskV6(rest) && (doneCondition === null || isTodoDesignMemo(doneCondition));
 }
 
@@ -450,9 +457,11 @@ const functionSplit = (value) => exactRecord(value, ['path', 'symbol', 'start_li
 
 function taskV9(value) {
   const { function_split: split, ...rest } = value ?? {};
+  const hasKind = value !== null && typeof value === 'object' && Object.hasOwn(value, 'kind');
   return exactRecord(value, [
     'task_id', 'title', 'lane', 'design_memo', 'narrative_ref', 'narrative_anchor',
     'compile_binding', 'parent_task_id', 'phase_id', 'done_condition', 'function_split',
+    ...(hasKind ? ['kind'] : []),
   ]) && taskV8(rest) && (split === null || functionSplit(split));
 }
 
