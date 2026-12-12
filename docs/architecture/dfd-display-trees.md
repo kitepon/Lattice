@@ -15,7 +15,7 @@ trees itself. Contract agreed with Flora and accepted by Snow White on 2026-11-1
 | Plan `displayRead` (todo-cli) | envelope + `projectTodoTrees` | `lattice.todo_display_read_result.v1` gains top-level `trees` beside `external_tasks` (additive); no `store` = `trees: []` | — |
 | Plan `resolveProjectState` (project-cli) | full verified Store read → `projectTodoTrees` → `openDisplayResult({trees}).trees` (K3) | `status.active_plans` and embedded session status: one `{plan_key, plan_version}` per plan represented in any open tree, sorted by key, versions from the same read, independent of bounded `todo.member_heads` | existing invalid/uninitialized status keeps an empty list |
 
-This read owns no state. A plan leaves the list when its last open tree closes, including across plan boundaries.
+The same keys seed the [seat open-work summary](seat-contract.md#turn-start-read-a3-snow-2026-11-08). This read owns no state. A plan leaves the list when its last open tree closes, including across plan boundaries.
 Phase audit and dispatch still drive `next_action` independently.
 
 ## Tree rule

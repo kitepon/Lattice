@@ -156,5 +156,10 @@ test('監査が着けばno_ready_taskへ戻る', async (context) => {
   assert.equal(display.status, 0, display.stdout + display.stderr);
   const keys = new Set(JSON.parse(display.stdout).trees.flatMap(tree => tree.tasks.map(task => task.plan_key)));
   assert.deepEqual([...keys], ['open']);
+  const session = JSON.parse(run(root, ['session-context', '--json']).stdout);
+  assert.deepEqual(session.todo.member_heads.map(head => head.plan_key), ['open']);
+  assert.deepEqual(session.open_plans, [
+    { plan_key: 'open', open_count: 2, startable_ids: ['T1', 'T2'], in_progress_ids: [] },
+  ]);
   assert.deepEqual(discovery().active_plans, [...keys].map(key => ({ plan_key: key, plan_version: 'v1' })));
 });

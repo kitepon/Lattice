@@ -57,15 +57,25 @@ seat anonymous; nothing refuses. A malformed non-empty id is named in
 
 `lattice session-context --json` is the one read a seat makes at the start of a
 turn (one process, one store read, ADR 0131). Schema `lattice.session_context.v2`
-= v1 plus one object `turn`. Lattice records and shows; `turn` chooses and
+= v1 plus `turn` and the additive `open_plans` summary. Lattice records and shows; `turn` chooses and
 assigns nothing.
 
 | Field | Value |
 |---|---|
+| `open_plans` | Every [K3 open plan](dfd-display-trees.md), sorted by key. Each row has `plan_key`, `open_count` (unfinished tasks including blocked), `startable_ids` and `in_progress_ids` in task order across seats. No list or byte cuts. Empty on missing or invalid Store. |
 | `turn.actor` | `{host, session, agent}` the CLI would write with now (`resolveTodoActor(env)`: `LATTICE_TODO_ACTOR_*`, else the seat defaults). |
 | `turn.startable` | `todo.next_ready` as is (`plan_key, task_id, label, done_condition`). |
 | `turn.own` | This seat's in-progress and blocked tasks: a task whose status is `in-progress` or `blocked` and whose latest `start` event in its plan's current journal was recorded with `actor.agent === turn.actor.agent`. Entry `{plan_key, task_id, label, status, started_at, blocked_reason, done_condition}`, sorted by plan_key then task_id. Done tasks are history and stay in `todo status`/`todo show`. A carried task whose start lies in a predecessor version appears after its rebind start (blocked carried tasks without one are not listed). The rebind start that `plan revise`, `todo dependency connect/disconnect` or `plan backchain` records keeps the actor of the start it carries, so a revision by another seat never moves the task out of its starter's `turn.own` (a16). |
 | `turn.warning` | Present only when the store is missing or unreadable: `{reason}` (the status reason). `startable` and `own` are then `[]`; the read never refuses. |
+
+`resolveProjectState` seeds the project status projection from the same K3 keys as
+`status.active_plans`. Before output cuts, `projectTodoStatus` counts unfinished graph
+nodes and groups the sorted ready and active IDs. A plan with only finished tasks
+linked to another plan’s open work retains its K3 row with zero local work. Only
+plans with local work contribute `todo.member_heads`, `coordination` and `plan_notes`
+to the project read before detail truncation. Audit and finalization remain visible.
+The last tree closing removes the summary row. This projection writes no state.
+Standalone `lattice todo status --json` retains historical metadata.
 
 `lattice status --json` keeps `lattice.project_status.v1` exactly; when a store
 exists and work is active (`active_run_present`) its `next_action.command` is

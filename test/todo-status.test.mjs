@@ -328,7 +328,16 @@ test('list上限2000とconsumer capture上限64 KiBは、出力呼び出しで�
   assert.equal(validateTodoStatusResult(listCut), true);
 
   // 上限内のlistでもbyte上限を超えるなら最長のlistを半分にして収める。
-  const byteCut = projectTodoStatus(syntheticReadModel(TODO_STATUS_LIST_LIMIT), { parallelCandidates: [], planNotes: [] });
+  const model = syntheticReadModel(TODO_STATUS_LIST_LIMIT);
+  const openPlans = new Map(model.members.map(({ plan }) => [plan.plan_key, {
+    plan_key: plan.plan_key, open_count: 0, startable_ids: [], in_progress_ids: [],
+  }]));
+  const byteCut = projectTodoStatus(model, { parallelCandidates: [], planNotes: [] }, openPlans);
+  for (const member of model.members) {
+    const row = openPlans.get(member.plan.plan_key);
+    assert.equal(row.open_count, member.tasks.length);
+    assert.deepEqual(row.in_progress_ids, member.tasks.map(task => task.task_id));
+  }
   assert.ok(Buffer.byteLength(`${JSON.stringify(byteCut)}\n`) <= TODO_STATUS_CAPTURE_LIMIT);
   assert.deepEqual(byteCut.truncated, [{
     list: 'active_set', total: TODO_STATUS_LIST_LIMIT, shown: byteCut.active_set.length,
