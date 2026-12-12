@@ -13,6 +13,10 @@ trees itself. Contract agreed with Flora and accepted by Snow White on 2026-11-1
 | Store `readTodoStoreForDisplay({repoRoot})` | the chart's Store | envelope `{state, store, ...}` (unchanged) | an inconsistency is a state; `unavailable` has `store: null` |
 | Plan `projectTodoTrees(store)` (`src/todo-trees.mjs`, pure) | `store.members` of the envelope (verified, unverified raw, or last_verified checkpoint: the members that were read) | `[{tree_id, tasks:[{plan_key, task_id}], total, finished}]` | never throws; union-find with path halving, so a 10,000-task chain costs ~10 ms (perf F7); a missing list reads as empty; an edge whose endpoint is not a task of this chart, or a malformed edge/event, is skipped and the rest is still drawn |
 | Plan `displayRead` (todo-cli) | envelope + `projectTodoTrees` | `lattice.todo_display_read_result.v1` gains top-level `trees` beside `external_tasks` (additive); no `store` = `trees: []` | — |
+| Plan `resolveProjectState` (project-cli) | full verified Store read → `projectTodoTrees` → `openDisplayResult({trees}).trees` (K3) | `status.active_plans` and embedded session status: one `{plan_key, plan_version}` per plan represented in any open tree, sorted by key, versions from the same read, independent of bounded `todo.member_heads` | existing invalid/uninitialized status keeps an empty list |
+
+This read owns no state. A plan leaves the list when its last open tree closes, including across plan boundaries.
+Phase audit and dispatch still drive `next_action` independently.
 
 ## Tree rule
 
