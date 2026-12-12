@@ -3,7 +3,7 @@
 - 状態: 採択（2026-07-30）
 - 関連: [ADR 0147](0147-audit-is-on-by-default.md)（終端監査は既定でON——本ADRはその欠陥を直す）、
   [ADR 0062](0062-decouple-phase-audit-from-task-scheduling.md)（Phase監査順とToDo schedulingの分離）
-- 計画: [docs/plan_audit-baseline.md](../plan_audit-baseline.md)
+- 計画: [docs/plan_audit-baseline.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_audit-baseline.md)
 
 ## 文脈
 

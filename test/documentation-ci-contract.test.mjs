@@ -35,7 +35,7 @@ test('Markdown-only変更は製品所有の文書gateを必ず実行する', asy
   );
   assert.match(reusable, /run:\s+\$\{\{ inputs\.documentation-command \}\}/u);
   assert.match(verifier, /listProductDocumentation\(ROOT\)/u);
-  assert.match(verifier, /product Markdown files including root evidence\/docs archive\/evidence/u);
+  assert.match(verifier, /product Markdown files including linked evidence/u);
   assert.match(verifier, /immutable raw\/artifact snapshots excluded/u);
   assert.doesNotMatch(verifier, /entry\.name === 'archive'|entry\.name === 'evidence'/u);
   const packedVerifier = await readFile(

@@ -23,10 +23,7 @@ seam-refactorを施し、再解析後に全planを新versionへコンパイル�
 ## 文書の寿命と単独運用
 
 - 現行文書、進行中plan、履歴、証拠の地図は[docs/README.md](docs/README.md)を正とする。
-- 完了、撤回、置換済みのplanは全文を`docs/archive/`へ移す。immutableなstore・ADR・証拠が旧pathを
-  参照する場合だけ、旧pathに履歴stubを残す。stubとarchive本文を現行契約として読まない。
-- 同じ意味の現行文書を増やさない。恒久契約は既存の製品契約、統合契約、設計仕様へ統合してから
-  計画文書をarchiveへ移す。
+- Keep active contracts in their canonical documents. Remove completed, withdrawn and superseded plans after integrating any durable requirements. Resolve dated paths in immutable records at the recorded Git revision.
 - Latticeのsource、install、設定、state、schema、migration、診断、復旧、更新、releaseは
   このrepoだけを正本とする。dotagentsは任意の工場統合、host配線、互換性確認を統括するが、
   Latticeの制御者でも実行条件でもない。

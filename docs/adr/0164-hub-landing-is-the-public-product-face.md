@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-08-10
-- Extends: [plan_bridge-hub-landing.md](../plan_bridge-hub-landing.md)（campaign計画正本）
+- Extends: [plan_bridge-hub-landing.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_bridge-hub-landing.md)（campaign計画正本）
 - Supersedes: room 2474の「hub一覧はtodo-gantt-live.mjsのdashboardHtmlと見た目一致を保つ」制約
   （`plan_bridge-hub.md`非目標の見た目維持解釈を含む）
 

@@ -1,0 +1,18 @@
+{
+  "title": "Documentation verification",
+  "owner": "Snow White",
+  "botId": "bot-fc291ae4",
+  "scope": "Product documentation index, link verification and packaging contract.",
+  "external": false,
+  "provides": [
+    "npm run check:docs"
+  ],
+  "uses": [],
+  "source": [
+    "scripts/verify-docs.mjs",
+    "scripts/verify-packed-markdown.mjs",
+    "scripts/markdown-link-targets.mjs",
+    "test/documentation-ci-contract.test.mjs",
+    "test/markdown-link-targets.test.mjs"
+  ]
+}

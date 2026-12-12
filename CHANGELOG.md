@@ -2844,8 +2844,8 @@ worktree外の一般的な書き込み（`/tmp`、home、ネットワーク）�
   原理的に得られず、埋め合わせは実行段階の境界検知が持つ。**二段構えが設計であって、
   静的側の不備ではない。**
 
-**実測**（[実行記録](docs/evidence/2026-07-27-rt-005-closed-loop-accepted.md)・
-[着地](docs/evidence/2026-07-27-rt-006-landed.md)・[競合消滅](docs/evidence/2026-07-27-rt-007-version-barrier.md)）:
+**実測**（[実行記録](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/evidence/2026-07-27-rt-005-closed-loop-accepted.md)・
+[着地](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/evidence/2026-07-27-rt-006-landed.md)・[競合消滅](docs/evidence/2026-07-27-rt-007-version-barrier.md)）:
 このrepoの実conflictで`src/todo-gantt-html.mjs`（626行）が四面へ分かれ、五条件をすべて満たして
 着地した。再indexして再compileすると**競合は1件から0件へ**、提案対象そのものが消えた。
 

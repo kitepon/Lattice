@@ -10,7 +10,7 @@
 
 ### 1. plan_lattice_ganttの残checkbox 8件の裁定
 
-[docs/plan_lattice_gantt.md](plan_lattice_gantt.md)に未消化checkboxが8件残っているが、
+[docs/plan_lattice_gantt.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_lattice_gantt.md)に未消化checkboxが8件残っているが、
 対応するstore plan（`phase-control-live-gantt`）は35 task全done。8件はcutover前の古い記述で、
 storeに存在しない。中身は「authoring CLI実装」「SessionStart hook接続」「cutover gate」など、
 **現在は実在する機能**が多く、別campaignで実現済みなのに文書だけ残った疑いが濃い。
@@ -74,7 +74,7 @@ Spotter併載端末で提案が二重になることは許容し、住み分け�
 
 ### 7. 宣言の膨張を観測してAIへ分割を促す（完了済み）
 
-実装、release、終端監査まで完了。構想と受入条件は[完了履歴](archive/plan_todo-scope-expansion.md)を参照する。
+実装、release、終端監査まで完了。構想と受入条件は[完了履歴](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_todo-scope-expansion.md)を参照する。
 
 ## 工程
 

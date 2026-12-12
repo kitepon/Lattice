@@ -87,7 +87,7 @@ GitHub Releaseは
 
 ## 2026-08-10 v0.53.0・bridge hub配備（サーバー側手順1〜6）
 
-`docs/plan_bridge-hub.md`の設計どおり、配信元を単一Mac固定から複数端末を集約するhubへ切り替える
+[ADR 0162](../adr/0162-bridge-hub-registration-protocol.md)の設計どおり、配信元を単一Mac固定から複数端末を集約するhubへ切り替える
 配備を開始した。本節はサーバー側手順（1〜6、bellがH操作として実行）の記録。Mac側手順（7〜8、
 逆トンネル退役とbridge reconfigure）はオーナー実施待ちで別途追記する。
 
@@ -151,7 +151,7 @@ Mac側の工程が出続けている事実から発覚し、`docker restart cadd
 
 ## 2026-08-10 v0.56.0・公開面の製品ページ化
 
-`docs/plan_bridge-hub-landing.md`とADR 0164に従い、hubの公開面を製品紹介ページへ作り替えた。
+[ADR 0164](../adr/0164-hub-landing-is-the-public-product-face.md)に従い、hubの公開面を製品紹介ページへ作り替えた。
 配線（Cloudflare Tunnel → Caddy → hub → 各端末bridge）は変更していない。
 
 - 対象commit `46a93bf`（`origin/main`の祖先）。npm `@quolu/lattice@0.56.0`。

@@ -23,4 +23,4 @@ CIが済ませており再実行しない。[流れ](../../docs/architecture/dfd
 
 2026-09-05に初回設定を完了し、[GitHub workflow](https://github.com/kitepon/Lattice/actions/runs/33970191336)から
 0.68.1を追加の本人認証なしで公開した。registryのprovenanceも確認済み。
-詳細は[修理・公開の証拠](../../docs/evidence/2026-09-05-dashboard-delivery-repair.md)を参照する。
+詳細は[修理・公開の証拠](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/evidence/2026-09-05-dashboard-delivery-repair.md)を参照する。

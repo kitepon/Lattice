@@ -5,8 +5,8 @@
 - Owners: Lattice
 - Extends: ADR 0047、ADR 0127、ADR 0147、ADR 0156、ADR 0160
 - Reaffirms: ADR 0049、ADR 0062、ADR 0063、ADR 0148、ADR 0158、ADR 0159
-- 計画正本: [plan_todo-logical-structure-graph.md](../plan_todo-logical-structure-graph.md)
-- 詳細構想: [design_todo-logical-structure-graph.md](../design_todo-logical-structure-graph.md)
+- 計画正本: [plan_todo-logical-structure-graph.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_todo-logical-structure-graph.md)
+- 詳細構想: [design_todo-logical-structure-graph.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/design_todo-logical-structure-graph.md)
 - Characterization: [2026-08-11-todo-structure-reuse-baseline.md](../evidence/2026-08-11-todo-structure-reuse-baseline.md)
 
 ## Context
