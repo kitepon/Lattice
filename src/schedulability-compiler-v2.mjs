@@ -1,7 +1,8 @@
 const GRAPH_SCHEMA = 'lattice.normalized_boundary_graph.v2';
 const PLAN_SCHEMA = 'lattice.plan_graph.v2';
+// Protects the CPU: the exact minimum-wave search is exponential in todos; above this only verdicts are computed (omitWavesOverLimit).
 const MAX_TODOS = 8;
-const MAX_INPUT_TODOS = 256;
+// Protects the CPU: bounds the exponential search; on exhaustion the caller gets SEARCH_BUDGET_EXHAUSTED, not a hang.
 const DEFAULT_MAX_SEARCH_STATES = 2_000_000;
 const IDENTIFIER = /^[0-9A-Za-z](?:[0-9A-Za-z._-]{0,127})$/;
 
@@ -97,7 +98,7 @@ function normalizeGraph(value) {
   }
 
   assertArray(value.todos, 'todos');
-  if (value.todos.length < 1 || value.todos.length > MAX_INPUT_TODOS
+  if (value.todos.length < 1
     || !value.todos.every(identifier)
     || new Set(value.todos).size !== value.todos.length) {
     fail('todosがbounded unique identifier arrayではない');
@@ -106,8 +107,7 @@ function normalizeGraph(value) {
   const todoSet = new Set(todos);
 
   if (!Number.isSafeInteger(value.capacity)
-    || value.capacity < 1
-    || value.capacity > MAX_INPUT_TODOS) {
+    || value.capacity < 1) {
     fail('capacityがbounded positive integerではない');
   }
 

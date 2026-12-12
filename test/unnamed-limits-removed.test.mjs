@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { compileSchedulabilityGraphV2 } from '../src/schedulability-compiler-v2.mjs';
+import { verifySchedulabilityPlanV2 } from '../src/schedulability-verifier-v2.mjs';
 import { validateBridgeHubRegistrationRequest } from '../src/bridge-hub-protocol.mjs';
 import { validateAdapterRegistry } from '../src/runtime-controller-protocol.mjs';
 import { canonicalizeArtifact, digestArtifact } from '../src/artifact-contracts.mjs';
@@ -122,4 +124,15 @@ test('io_warning_observed list past the old 256 validates with its digest', () =
   const base = { warning_kind: 'io_overlap_warning', todo_ids: todoIds, path: 'a.txt', probe_outcome: 'observed' };
   assert.equal(validateRuntimeControlEventPayload('io_warning_observed', { ...base,
     warning_digest: digestArtifact({ warning_kind: base.warning_kind, todo_ids: todoIds, path: base.path }) }), true);
+});
+
+test('schedulability compile and verify have no input todo or capacity cap (was 256)', () => {
+  const todos = ids(300);
+  const graph = { schema_version: 'lattice.normalized_boundary_graph.v2', todos, conflicts: [], precedences: [], unknowns: [], capacity: 300 };
+  // Past 8 todos only verdicts are computed (CPU guard); the point is that 300 is no longer refused at input.
+  const compiled = compileSchedulabilityGraphV2(graph, { omitWavesOverLimit: true });
+  assert.equal(compiled.outcome, 'compiled');
+  assert.equal(compiled.plan, null);
+  assert.equal(compileSchedulabilityGraphV2(graph).code, 'NODE_LIMIT_EXCEEDED');
+  assert.doesNotThrow(() => verifySchedulabilityPlanV2(graph, { schema_version: 'lattice.plan_graph.v2', waves: [{ todo_ids: todos }], minimum_feasible_waves: 1 }));
 });

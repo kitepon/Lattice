@@ -47,6 +47,8 @@
     "src/runtime-scripted-adapter-controller.mjs",
     "src/runtime-seam-resolve.mjs",
     "src/runtime-seam-treatment.mjs",
-    "src/runtime-work-order-controller.mjs"
+    "src/runtime-work-order-controller.mjs",
+    "src/schedulability-compiler-v2.mjs",
+    "src/schedulability-verifier-v2.mjs"
   ]
 }
