@@ -27,7 +27,8 @@ Plan → readTodoOperation(scope) → receipt. All three are async Store exports
   identifiers with roles, including both edge ends and final decision task
   where applicable. Validate against actual write inputs. Reject divergent
   lists, unknown IDs and reuse before writing. Serialize calls on the handle.
-  Batch publications bind every affected entry in the same transaction.
+  For appendTodoNotes replace effectId with effectIds aligned to input
+  indices, one unique ID per note. A batch is not one atomic effect.
   Return existing writer results. Keep the original caller's success or error.
 * finishTodoOperation(handle, outcome) consumes the handle after all writes
   settle. Outcomes committed, refused, noop or incomplete. Return the durable
@@ -44,13 +45,41 @@ Plan → readTodoOperation(scope) → receipt. All three are async Store exports
   Diagnostics and evidence contain no argv, answer, decision body, response,
   temporary input path or raw exception.
 
+## Git transaction boundary
+
+Plan checks the resolved atomicCommit mode before admission, notice reads
+or action dispatch. A scoped L20 mutation combined with --commit-store
+returns a typed unsupported combination without creating a binding,
+entering commitTodoStoreMutation or writing anything. Store accepts no
+operation context inside that wrapper. An existing binding stays unchanged.
+Ordinary unscoped Git calls retain their current backup, commit and rollback
+behavior. The wrapper saves only .lattice/todo and can restore it after
+action succeeds when index finalization fails. Its inner writes therefore
+cannot serve as L20 proof.
+
+Serialize scoped publications and ordinary Git backup-through-finalization
+(including restore) on the same project transaction lock, outside the
+replaceable root, before domain locks. Settle outstanding scoped slots before
+taking a Git backup. Thus an unrelated rollback cannot erase an intervening
+scoped write. Observation during an unstable restore returns unknown.
+
+## Public projection
+
+Every receipt returned by admit, finish or read uses the public schema.
+The following durable states remain internal. Project in_flight, incomplete,
+missing, expired, unavailable, mismatched or unverifiable proof to unknown.
+Preserve verified completed entries and the verified primary even for unknown.
+Expose only the original verified invocationId and fingerprint or null.
+A conflicting admission returns collision without changing subsequent reads.
+Keep terminal refused and successful noop distinct. Only a verified primary
+and exact coverage of the nonempty frozen required set permit committed.
+
 ## Durable transitions
 
 Store owns a canonical self-digested v1 record per SHA-256 of the canonical
 JSON tuple [projectId, actor, operationId] under .lattice/operations/ outside
 the replaceable todo root. Verify tuple, schema, digest and effect membership
-on every read. Retain with project data across restart, backup, Store Git
-publication and compaction. Exclude locks and temporaries. No TTL or key reuse.
+on every read. Retain with project data across restart, backup and compaction. Exclude locks and temporaries. No TTL or key reuse.
 Register readers and durable path selection before enabling scoped writers.
 All writers sharing that root must participate in pending recovery first.
 
@@ -108,6 +137,14 @@ receipt write required for visibility.
 | [Create](dfd-plan-create.md), [revision](dfd-plan-revise.md) and backchain | Initial root activation or manifest CAS selecting the member. Include planKey, planVersion, plan_digest and revision_digest when present. Staged or renamed member files alone prove nothing. Verify the selected lineage and final decision task. |
 | [Declaration](dfd-witness-declare.md) | Witness replacement. Bind plan, task, version and exact artifact digest. Preserve the folded proof before the next replacement. |
 
+For each scope in appendTodoNotes, prepare and fold separately for each
+physical active-file replacement. A pre-rotation flush credits only buffered
+indices, sealing existing bytes credits none, the new active file credits
+the rotating note, and the final flush credits only its remaining indices.
+Bind each index to its own sequence and digest. Failure between scopes or
+flushes leaves all other indices unproved. Reconstruct from durable proofs
+even when the process never returned durable_indices.
+
 [Compaction](dfd-store-version-compact.md) first settles pending journal and
 manifest proofs. Verify historical versions via retained successor anchors,
 compact differences and plain or gzip journals. Keep original logical digests
@@ -125,3 +162,10 @@ reversal, compacted revision, replaced declaration, and backchain interrupted
 between primary, history, individual rebinds and declarations. Expect only
 verified effects, no duplicate mutations and no terminal refusal after a
 publication. Check sealed refusal, noop, foreign scope and corrupt proof.
+
+Reject scoped Git mode before admission and verify zero effects and no new
+receipt. Inject ordinary Git index failure after action, observe during and
+after rollback, and race a scoped writer against restore. No rolled-back
+write may appear committed. Interrupt note batches at each rotation and
+scope boundary. Check public unknown with exactly the proven indices and
+original binding until full coverage, plus distinct collision and noop.
