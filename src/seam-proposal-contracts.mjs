@@ -11,7 +11,6 @@ import {
   TODO_INDEPENDENCE_CONFLICT_KINDS,
   TODO_INDEPENDENCE_COVERAGE,
   TODO_INDEPENDENCE_SCHEMA,
-  TODO_INDEPENDENCE_TASK_LIMIT,
   isGitSha,
   severabilityOfConflictKind,
 } from './todo-independence-contracts.mjs';
@@ -129,7 +128,7 @@ function surfaceEntry(value, taskIds, { proposed }) {
     || !boundedText(value.target)
     || !isTodoIdentifier(value.role)
     || !boundedList(value.owner_task_ids, isTodoIdentifier, {
-      max: proposed ? 1 : TODO_INDEPENDENCE_TASK_LIMIT,
+      max: proposed ? 1 : Infinity,
     })
     || !strictlySorted(value.owner_task_ids)
     || !value.owner_task_ids.every((taskId) => taskIds.has(taskId))) return false;
@@ -274,7 +273,7 @@ function decisionEntry(value) {
   ])
     || !isTodoIdentifier(value.component_id)
     || !boundedList(value.task_ids, isTodoIdentifier, {
-      min: 2, max: TODO_INDEPENDENCE_TASK_LIMIT,
+      min: 2,
     })
     || !strictlySorted(value.task_ids)
     || !SEAM_PROPOSAL_VERDICTS.includes(value.verdict)
@@ -351,7 +350,7 @@ function projectionComponent(value) {
     || !isTodoIdentifier(value.component_id)
     || !SEAM_PROPOSAL_VERDICTS.includes(value.verdict)
     || !boundedList(value.task_ids, isTodoIdentifier, {
-      min: 2, max: TODO_INDEPENDENCE_TASK_LIMIT,
+      min: 2,
     })
     || !strictlySorted(value.task_ids)
     || !boundedList(value.reasons, reasonEntry)

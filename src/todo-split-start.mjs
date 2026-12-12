@@ -4,7 +4,6 @@
 import { createHash } from 'node:crypto';
 
 import { relationView } from './todo-judgment.mjs';
-import { TODO_SPLIT_MAX_MEMBERS } from './todo-contracts.mjs';
 
 const compare = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 const FINISHED = new Set(['done', 'retired']);
@@ -73,7 +72,6 @@ export function planSplitHold({ member, taskId, read }) {
     if (existing !== undefined) {
       const mark = marks.get(existing.task_id) ?? existing.function_split;
       if (!mark.members.includes(taskId)) {
-        if (mark.members.length >= TODO_SPLIT_MAX_MEMBERS) continue;
         marks.set(existing.task_id, { ...mark, members: [...mark.members, taskId].sort(compare) });
         notes.push({ task_id: existing.task_id, body: `split ${existing.task_id}: ${taskId} started on ${found.path}#${found.symbol} and joins the split` });
       }

@@ -65,7 +65,7 @@ export function validateTodoSplitProposal(value) {
       || !boundedText(value.residual.title) || !isTodoIdentifier(value.residual.lane)
       || !isTodoDesignMemo(value.residual.design_memo)
       || !Array.isArray(value.evidence_digests) || value.evidence_digests.length < 1
-      || value.evidence_digests.length > 512 || !value.evidence_digests.every(isTodoDigest)
+      || !value.evidence_digests.every(isTodoDigest)
       || new Set(value.evidence_digests).size !== value.evidence_digests.length
       || !Array.isArray(value.extracted_tasks) || value.extracted_tasks.length < 1
       || value.extracted_tasks.length > 511) return false;

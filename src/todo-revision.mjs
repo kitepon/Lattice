@@ -244,7 +244,7 @@ function validRuntimeTaskMigration(value) {
       || successorTail.some((id, targetIndex) => targetIndex > 0
         && compareText(successorTail[targetIndex - 1], id) >= 0)
       || !boundedText(entry.reason) || !Array.isArray(entry.evidence_digests)
-      || entry.evidence_digests.length < 1 || entry.evidence_digests.length > 512
+      || entry.evidence_digests.length < 1
       || !entry.evidence_digests.every(isTodoDigest)
       || new Set(entry.evidence_digests).size !== entry.evidence_digests.length
       || entry.evidence_digests.some((digest, digestIndex) => digestIndex > 0
@@ -324,7 +324,6 @@ export function validatePhaseTodoRevision(value) {
       || value.backchain.plan_version !== value.desired_plan.plan_version
       || (value.backchain.continuity !== undefined
         && (!Array.isArray(value.backchain.continuity)
-          || value.backchain.continuity.length > 512
           || !value.backchain.continuity.every((entry) => exactRecord(entry,
             ['task_id', 'policy', 'reason']) && isTodoIdentifier(entry.task_id)
             && ['carry', 'reset', 'retire'].includes(entry.policy)
@@ -583,7 +582,7 @@ function explainRuntimeTaskMigration(value, taskMigration, desiredPlan, at = '/r
     }
     if (!boundedText(entry.reason)) return reject('invalid_text', `${entryAt}/reason`);
     if (!Array.isArray(entry.evidence_digests) || entry.evidence_digests.length === 0
-      || entry.evidence_digests.length > 512 || !entry.evidence_digests.every(isTodoDigest)) {
+      || !entry.evidence_digests.every(isTodoDigest)) {
       return reject('invalid_evidence_digests', `${entryAt}/evidence_digests`);
     }
     if (new Set(entry.evidence_digests).size !== entry.evidence_digests.length) {
@@ -957,7 +956,7 @@ export function explainTodoRevisionSet(value) {
     const keyCheck = explainKeys(value, ['schema', 'project_id', 'revisions', 'revision_set_digest'], '');
     if (!keyCheck.valid) return keyCheck;
     if (!isTodoIdentifier(value.project_id)) return reject('invalid_identifier', '/project_id');
-    if (!Array.isArray(value.revisions) || value.revisions.length < 2 || value.revisions.length > 64) {
+    if (!Array.isArray(value.revisions) || value.revisions.length < 2) {
       return reject('bounded_collection_violation', '/revisions');
     }
     for (const [index, revision] of value.revisions.entries()) {
@@ -1018,7 +1017,6 @@ export function validateTodoRevisionSet(value) {
       && isTodoIdentifier(value.project_id)
       && Array.isArray(value.revisions)
       && value.revisions.length >= 2
-      && value.revisions.length <= 64
       && value.revisions.every((revision) => (
         (validateTodoRevision(revision)
           && (setV2 || setV3 || revision.schema === 'lattice.todo_revision.v1'))

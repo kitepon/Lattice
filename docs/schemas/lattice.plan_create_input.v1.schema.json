@@ -14,7 +14,7 @@
     "plan_version": { "$ref": "#/$defs/identifier" },
     "actor": { "$ref": "#/$defs/actor" },
     "recorded_at": { "$ref": "#/$defs/strictTimestamp" },
-    "tasks": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/task" } },
+    "tasks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/task" } },
     "hard_dependencies": { "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/edge" } },
     "joins": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/join" } },
     "input_digest": { "$ref": "#/$defs/digest" }
@@ -50,7 +50,7 @@
     },
     "join": {
       "type": "object", "additionalProperties": false, "required": ["id", "after", "before"],
-      "properties": { "id": { "$ref": "#/$defs/identifier" }, "after": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/nodeRef" } }, "before": { "$ref": "#/$defs/nodeRef" } }
+      "properties": { "id": { "$ref": "#/$defs/identifier" }, "after": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/nodeRef" } }, "before": { "$ref": "#/$defs/nodeRef" } }
     }
   }
 }

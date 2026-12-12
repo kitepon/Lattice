@@ -39,7 +39,6 @@
     "tasks": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 512,
       "items": {
         "$ref": "#/$defs/task"
       },
@@ -48,7 +47,6 @@
     "phases": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 512,
       "items": {
         "$ref": "#/$defs/phase"
       },
@@ -336,7 +334,6 @@
         "after": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 512,
           "items": {
             "$ref": "#/$defs/nodeRef"
           },

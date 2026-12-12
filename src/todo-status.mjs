@@ -35,12 +35,12 @@ export const TODO_STATUS_SCHEMA = 'lattice.todo_status_result.v10';
 /** v10: `active_set[].connections` and `connection_pending[]` carry the one `connections` list: open 他条件に接続 and 優先接続 entries. */
 /** v9 (u03 A77): `truncated: [{list, total, shown}]` records every cut of an output list. */
 /** v8: cross_plan_findingsは件数だけ全数、本文は先頭からこの件数まで（statusを止めない）。 */
-export const TODO_STATUS_FINDING_LIMIT = 32;
+export const TODO_STATUS_FINDING_LIMIT = 32; // protects: printed output size; `total` stays exact
 export const TODO_DISPATCH_FRONTIER_SCHEMA = 'lattice.todo_dispatch_frontier.v1';
-export const TODO_STATUS_LIST_LIMIT = 2_000;
+export const TODO_STATUS_LIST_LIMIT = 2_000; // protects: printed output size only (cut + recorded in `truncated`, never a refusal)
 export const TODO_STATUS_LABEL_LIMIT = 160;
 export const TODO_STATUS_REASON_LIMIT = 512;
-export const TODO_STATUS_CAPTURE_LIMIT = 64 * 1_024;
+export const TODO_STATUS_CAPTURE_LIMIT = 64 * 1_024; // protects: the consumer capture buffer (output is halved to fit, never refused)
 
 export class TodoStatusProjectionError extends Error {
   constructor(code, reason, detail = {}) {
@@ -107,16 +107,6 @@ function refKey(ref) {
 function compareTaskEntries(left, right) {
   return left.plan_key < right.plan_key ? -1 : left.plan_key > right.plan_key ? 1
     : left.task_id < right.task_id ? -1 : left.task_id > right.task_id ? 1 : 0;
-}
-
-function enforceListLimit(name, value) {
-  if (value.length > TODO_STATUS_LIST_LIMIT) {
-    fail('TODO_SCALE_EXCEEDED', 'todo_status_list_limit_exceeded', {
-      list: name,
-      count: value.length,
-      limit: TODO_STATUS_LIST_LIMIT,
-    });
-  }
 }
 
 function taskEntry(value) {
@@ -307,7 +297,7 @@ function memberHead(value) {
 }
 
 function boundedList(value, validator) {
-  return Array.isArray(value) && value.length <= TODO_STATUS_LIST_LIMIT && value.every(validator);
+  return Array.isArray(value) && value.every(validator);
 }
 
 function dispatchFrontier(projectId, nextReady) {
@@ -587,7 +577,6 @@ export function computeReadyFrontier(readModel) {
     .map((node) => ({ plan_key: node.plan_key, task_id: node.task_id, label: node.label,
       done_condition: node.done_condition }));
   ready.sort(compareTaskEntries);
-  enforceListLimit('next_ready', ready);
   return ready;
 }
 
@@ -636,8 +625,9 @@ export function projectTodoStatus(readModel, options = undefined) {
   // (never printed) keep full lists and the list limit as before.
   const output = options !== TODO_STATUS_DISPATCH_ONLY;
   const truncated = new Map();
+  // protects: the printed status size (output only); the dispatch-only read never cuts or refuses.
   const cut = (name, value, limit) => {
-    if (value.length <= limit) return value;
+    if (!output || value.length <= limit) return value;
     const entry = truncated.get(name) ?? { list: name, total: 0, shown: 0 };
     truncated.set(name, entry);
     return value.slice(0, limit);
@@ -670,7 +660,6 @@ export function projectTodoStatus(readModel, options = undefined) {
           return { plan_key: predecessor.plan_key, task_id: predecessor.task_id };
         })
         .sort(compareTaskEntries);
-      if (!output) enforceListLimit('active_set.unmet_dependencies', unmetDependencies);
       const shownDependencies = cut('active_set.unmet_dependencies', unmetDependencies, TODO_STATUS_LIST_LIMIT);
       if (shownDependencies !== unmetDependencies) {
         const entry = truncated.get('active_set.unmet_dependencies');
@@ -700,8 +689,7 @@ export function projectTodoStatus(readModel, options = undefined) {
   };
   const totals = Object.fromEntries(Object.entries(lists).map(([name, value]) => [name, value.length]));
   for (const [name, value] of Object.entries(lists)) {
-    if (output) lists[name] = cut(name, value, TODO_STATUS_LIST_LIMIT);
-    else enforceListLimit(name, value);
+    lists[name] = cut(name, value, TODO_STATUS_LIST_LIMIT);
   }
   const findings = readModel.cross_plan_findings ?? [];
   const build = () => {
@@ -797,11 +785,6 @@ export function projectTodoBindings(readModel, { requestedPlanKey = null } = {})
         task_id: task.task_id,
         compile_binding: task.compile_binding,
       });
-      if (bindings.length > TODO_STATUS_LIST_LIMIT) {
-        fail('TODO_SCALE_EXCEEDED', 'todo_binding_projection_limit_exceeded', {
-          binding_limit: TODO_STATUS_LIST_LIMIT,
-        });
-      }
     }
   }
   if (!matchedPlan) fail('TODO_STATUS_INVALID_INPUT', 'todo_binding_plan_not_found');

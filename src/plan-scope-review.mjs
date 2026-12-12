@@ -21,7 +21,7 @@ const TODO_EXTRACTION_SCHEMAS = new Set([
   'lattice.todo_extraction.v3',
   'lattice.todo_extraction.v4',
 ]);
-const MAX_INPUT_BYTES = 8_388_608;
+const MAX_INPUT_BYTES = 8_388_608; // protects: reading an unbounded input file into memory
 const JUDGMENTS = new Set(['required', 'out_of_scope']);
 
 function boundedText(value) {

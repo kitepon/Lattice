@@ -22,11 +22,11 @@
     ] },
     "runtime_task_migration": { "$ref": "#/$defs/runtimeTaskMigration" },
     "task_migration": {
-      "type": "array", "minItems": 1, "maxItems": 512,
+      "type": "array", "minItems": 1,
       "items": { "$ref": "#/$defs/taskMigrationEntry" }
     },
     "phase_migration": {
-      "type": "array", "minItems": 1, "maxItems": 512,
+      "type": "array", "minItems": 1,
       "items": { "$ref": "#/$defs/phaseMigrationEntry" }
     },
     "source_inventory": { "$ref": "#/$defs/sourceInventory" },
@@ -104,7 +104,7 @@
       "type": "object", "additionalProperties": false, "required": ["id", "after", "before"],
       "properties": {
         "id": { "$ref": "#/$defs/identifier" },
-        "after": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/nodeRef" } },
+        "after": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/nodeRef" } },
         "before": { "$ref": "#/$defs/nodeRef" }
       }
     },
@@ -208,10 +208,10 @@
         "plan_key": { "$ref": "#/$defs/identifier" },
         "plan_version": { "$ref": "#/$defs/identifier" },
         "predecessor_plan_digest": { "$ref": "#/$defs/nullableDigest" },
-        "tasks": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/taskV4" } },
+        "tasks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/taskV4" } },
         "hard_dependencies": { "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/edge" } },
         "joins": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/join" } },
-        "phases": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/phase" } },
+        "phases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/phase" } },
         "phase_accept_dependencies": {
           "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/phaseAcceptDependency" }
         },
@@ -232,10 +232,10 @@
         "plan_key": { "$ref": "#/$defs/identifier" },
         "plan_version": { "$ref": "#/$defs/identifier" },
         "predecessor_plan_digest": { "$ref": "#/$defs/nullableDigest" },
-        "tasks": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/taskV6" } },
+        "tasks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/taskV6" } },
         "hard_dependencies": { "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/edge" } },
         "joins": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/join" } },
-        "phases": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/phase" } },
+        "phases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/phase" } },
         "phase_accept_dependencies": {
           "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/phaseAcceptDependency" }
         },
@@ -274,12 +274,12 @@
         "predecessor_task_id": { "$ref": "#/$defs/identifier" },
         "disposition": { "enum": ["carry", "stay", "replace", "split", "retire"] },
         "successor_task_ids": {
-          "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/identifier" }, "uniqueItems": true,
+          "type": "array", "items": { "$ref": "#/$defs/identifier" }, "uniqueItems": true,
           "$comment": "carry/stayは要素1つでpredecessor_task_idと同一、retireは空、replace/splitは1つ以上（runtime cross-check）。全entry合算で重複禁止。"
         },
         "reason": { "$ref": "#/$defs/text" },
         "evidence_digests": {
-          "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/digest" },
+          "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/digest" },
           "uniqueItems": true
         }
       }
@@ -290,7 +290,7 @@
       "properties": {
         "schema": { "const": "lattice.runtime_task_migration.v1" },
         "entries": {
-          "type": "array", "minItems": 1, "maxItems": 512,
+          "type": "array", "minItems": 1,
           "items": { "$ref": "#/$defs/runtimeTaskMigrationEntry" }
         },
         "migration_digest": { "$ref": "#/$defs/digest" }
@@ -320,7 +320,7 @@
       "$comment": "activeはdesired_plan.tasksと同じ順序・同じtask_id集合でなければならず、各entryのsource_refはそのtaskのnarrative_refと一致する必要がある（revise-phase v3固有のrequireNarrativeRef、runtime cross-check）。",
       "properties": {
         "active": {
-          "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/sourceInventoryActiveEntry" }
+          "type": "array", "items": { "$ref": "#/$defs/sourceInventoryActiveEntry" }
         },
         "excluded_tombstones": {
           "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/sourceInventoryTombstone" }
@@ -351,7 +351,7 @@
           "$comment": "#L<line>付きのsourceLineRef形にはなり得ない（runtime cross-check）。"
         },
         "operations": {
-          "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/sourceCutoverOperation" }
+          "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/sourceCutoverOperation" }
         },
         "batch_digest": { "$ref": "#/$defs/digest" }
       }

@@ -304,18 +304,15 @@ function syntheticStatusResult(activeCount) {
   return result;
 }
 
-test('list上限2000とconsumer capture上限64 KiBは、出力呼び出しでは切り詰めて記録しdispatch専用ではfail closedのまま', () => {
-  // consumer側の検証器は2001件のlistを受理しない（検証側の上限は不変）。
+test('list上限2000とconsumer capture上限64 KiBは、出力呼び出しでだけ切り詰めて記録し、検証器とdispatch専用は件数で拒否しない', () => {
+  // 件数の拒否は無い（増え続けるlistで status が永久に落ちない）。
   assert.equal(validateTodoStatusResult(syntheticStatusResult(TODO_STATUS_LIST_LIMIT)), true);
-  assert.equal(validateTodoStatusResult(syntheticStatusResult(TODO_STATUS_LIST_LIMIT + 1)), false);
+  assert.equal(validateTodoStatusResult(syntheticStatusResult(TODO_STATUS_LIST_LIMIT + 1)), true);
 
-  // dispatch専用（出力しない呼び出し）は切らず、上限超過は従来どおりTODO_SCALE_EXCEEDED。
-  assert.throws(() => projectTodoStatus(syntheticReadModel(TODO_STATUS_LIST_LIMIT + 1), TODO_STATUS_DISPATCH_ONLY),
-    (error) => error instanceof TodoStatusProjectionError
-      && error.code === 'TODO_SCALE_EXCEEDED'
-      && error.detail.list === 'active_set'
-      && error.detail.count === 2_001
-      && error.detail.limit === 2_000);
+  // dispatch専用（出力しない呼び出し）は切らず、2001件でも拒否しない。
+  const beyond = projectTodoStatus(syntheticReadModel(TODO_STATUS_LIST_LIMIT + 1), TODO_STATUS_DISPATCH_ONLY);
+  assert.equal(beyond.active_set.length, TODO_STATUS_LIST_LIMIT + 1);
+  assert.deepEqual(beyond.truncated, []);
   const uncut = projectTodoStatus(syntheticReadModel(TODO_STATUS_LIST_LIMIT), TODO_STATUS_DISPATCH_ONLY);
   assert.equal(uncut.active_set.length, TODO_STATUS_LIST_LIMIT);
   assert.deepEqual(uncut.truncated, []);

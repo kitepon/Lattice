@@ -29,7 +29,6 @@
     },
     "continuity": {
       "type": "array",
-      "maxItems": 512,
       "description": "任意の上書き。entryを書いたtaskだけが対象で、順序は問わない。desiredに在るtaskの既定はcarry（進行中・完了を含む状態を保ち、文面・終了条件・依存・joinの改訂を受け付ける）で、resetを書けばpendingへ戻す。desiredに無いtaskは常にretireになる（desiredの在不在がentryに優先する）。reasonを省くと `computed <policy>` が入る。読めないentry（旧planに無いtask_id、重複、未知のpolicy）は拒否する。",
       "items": {
         "type": "object",

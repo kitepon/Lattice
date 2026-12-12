@@ -66,9 +66,8 @@ function sourceLocation(value) {
     'parent_task_id', 'checkbox_state',
   ]) && isTodoRef(value.origin_plan_ref) && Number.isSafeInteger(value.origin_line) && value.origin_line >= 1
     && COMMIT_OID.test(value.source_commit)
-    && Array.isArray(value.heading_path) && value.heading_path.length <= 32
-    && value.heading_path.every((part) => boundedText(part, 1_024))
-    && Number.isSafeInteger(value.markdown_depth) && value.markdown_depth >= 0 && value.markdown_depth <= 64
+    && Array.isArray(value.heading_path)    && value.heading_path.every((part) => boundedText(part, 1_024))
+    && Number.isSafeInteger(value.markdown_depth) && value.markdown_depth >= 0
     && (value.parent_task_id === null || isTodoIdentifier(value.parent_task_id))
     && CHECKBOX_STATES.has(value.checkbox_state);
 }
@@ -78,10 +77,8 @@ function migrationContext(value) {
     'external_canonical_ref', 'carry_over_ref', 'h_required', 'condition', 'evidence_refs', 'notes',
   ]) && nullableText(value.external_canonical_ref) && nullableText(value.carry_over_ref)
     && typeof value.h_required === 'boolean' && nullableText(value.condition)
-    && Array.isArray(value.evidence_refs) && value.evidence_refs.length <= 64
-    && value.evidence_refs.every((entry) => boundedText(entry, 4_096))
-    && Array.isArray(value.notes) && value.notes.length <= 64
-    && value.notes.every((entry) => boundedText(entry, 4_096));
+    && Array.isArray(value.evidence_refs)    && value.evidence_refs.every((entry) => boundedText(entry, 4_096))
+    && Array.isArray(value.notes)    && value.notes.every((entry) => boundedText(entry, 4_096));
 }
 
 function completion(value) {
