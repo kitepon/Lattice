@@ -10,7 +10,7 @@ flow in [dfd-function-split](dfd-function-split.md), roles in [function-map](fun
 | State | Where | Shape | Writer | Readers |
 |---|---|---|---|---|
 | The mark | `function_split` on a task of plan `lattice.todo_plan.v9` | `null`, or `{path, symbol, start_line, end_line, members}`: `members` sorted unique task ids of the plan, 2..64, S not among them; the range is a snapshot of the start, never refreshed | any revision that carries a v9 desired plan (`applyPhaseTodoRevision`, `createSuccessorTodoPlan`); the caller decides the value | everything that already reads the plan (labels, show, status): no new file |
-| The record | `.lattice/todo/splits/<plan_key>/<task_id>.json` | `lattice.todo_split_record.v1`, one canonical JSON line ≤ 64 KiB: `{schema, plan_key, task_id, attempt, map (≤ 64, sorted by task_id), commit, base, outcome, conditions {behaviour, tests, fresh, overlap, parallel: {passed, detail ≤ 2 KiB}}, recorded_at, actor}`; `accepted` only when all five passed | `recordTodoSplit` (writer caller `todo-splits`) | `readTodoSplit`: `function-split verify`, `todo done S`, `todo show S`; never listed |
+| The record | `.lattice/todo/splits/<plan_key>/<task_id>.json` | `lattice.todo_split_record.v1`, one canonical JSON line (no byte limit in the Store; the contract validator bounds `map` and `detail`): `{schema, plan_key, task_id, attempt, map (≤ 64, sorted by task_id), commit, base, outcome, conditions {behaviour, tests, fresh, overlap, parallel: {passed, detail ≤ 2 KiB}}, recorded_at, actor}`; `accepted` only when all five passed | `recordTodoSplit` (writer caller `todo-splits`) | `readTodoSplit`: `function-split verify`, `todo done S`, `todo show S`; never listed |
 
 ## Plan schema
 
@@ -27,7 +27,7 @@ Registered in `NEWEST_KNOWN_TODO_SCHEMA` (`todo_plan` 9, `todo_split_record` 1).
 |---|---|---|---|
 | Takes `splits/<plan_key>/.write.lock` (held only for this write, never across the verify run; taken before the Store read; never call while holding the Todo Store lock) | | | `STORE_WRITE_CONFLICT/store_locked` after `LOCK_WAIT_MS`; the caller retries |
 | Checks against the plan | the Store: S is a task of the plan, has a mark, is not done or retired; every `map` entry names a member | refuses otherwise | no mark: `TypeError` (a caller bug); finished: `STORE_WRITE_CONFLICT/split_task_finished` |
-| Builds and validates | previous record (`attempt`) | `{...record, schema, plan_key, task_id, attempt: previous + 1}`; invalid or over 64 KiB: `TypeError`, never truncated | |
+| Builds and validates | previous record (`attempt`) | `{...record, schema, plan_key, task_id, attempt: previous + 1}`; invalid: `TypeError`, never truncated | |
 | Writes | | `atomicWrite` replaces the file whole | a crash leaves the old or the new file, never half |
 
 A rejected outcome is written first and Plan's revision retires S afterwards; a crash between leaves a rejected record and an open S, and

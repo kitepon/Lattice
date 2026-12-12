@@ -31,7 +31,6 @@ import { revisionRecordTaskIds } from './todo-revision-note.mjs';
 const NOTE_ROOT_REF = '.lattice/todo/notes';
 const SEALED_NAME = /^(\d{12})-(\d{12})-([0-9a-f]{64})-([0-9a-f]{64})\.jsonl$/u;
 const ZERO_DIGEST = '0'.repeat(64);
-const MAX_SEGMENTS = 4_096;
 
 export class TodoNoteStoreError extends Error {
   constructor(code, reason, detail = {}) {
@@ -90,6 +89,7 @@ function chainRefs(repoRoot, planKey, scope) {
 async function readOptionalBounded(ref, { missing = false } = {}) {
   try {
     const metadata = await stat(ref);
+    // Protects the note log: a segment is sealed at journalSegmentBytes, so a larger file is not one this Store wrote.
     if (!metadata.isFile() || metadata.size > TODO_LIMITS.journalSegmentBytes) {
       fail('NOTE_LOG_CORRUPT', 'note_segment_invalid', { ref });
     }
@@ -121,7 +121,7 @@ function parseCanonicalSegment(bytes, ref) {
 async function sealedFiles(ref) {
   try {
     const names = await readdir(ref);
-    if (names.length > MAX_SEGMENTS || names.some((name) => !SEALED_NAME.test(name))) {
+    if (names.some((name) => !SEALED_NAME.test(name))) {
       fail('NOTE_LOG_CORRUPT', 'note_sealed_inventory_invalid', { ref });
     }
     return names.sort();
@@ -638,7 +638,7 @@ async function readCanonicalJson(ref, { missing = false } = {}) {
   let bytes;
   try {
     const metadata = await stat(ref);
-    if (!metadata.isFile() || metadata.size > TODO_LIMITS.snapshotBytes) {
+    if (!metadata.isFile()) {
       fail('NOTE_PROJECTION_INVALID', 'note_projection_artifact_invalid', { ref });
     }
     bytes = normalizeCheckoutEol(await readFile(ref));

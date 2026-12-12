@@ -77,20 +77,17 @@ Store `carriedPlanScopedChain` (private, all five writers above):
 
 Coordination declaration travels with the plan (m1, 2026-11-20). `carriedPlanScopedChain` also writes the predecessor's effective coordination (`previous.coordination`: its own declaration, else the inherited one) as one `coordination_mode` event with the original actor, `declared_at` and reason before the carried connections. The successor's own chain then holds the declaration, so `inheritedTodoCoordination` ends at the version itself and a read no longer opens the retained predecessors ([version compact](dfd-store-version-compact.md)). `projectTodoCoordination` is unchanged (the last `coordination_mode` event wins); an older CLI reads the event as before.
 
-Oversize genesis segment (g1, 2026-11-20, production outage). A revision's
+Oversize genesis segment (g1, 2026-11-20, production outage; size cap removed 2026-12-12). A revision's
 `plan_genesis` (sequence 0) is one line whose `state_migration` carries every
-task, so it grows with the plan; ADR 0201 bounds a plan by `snapshotBytes`
-(8 MiB), not by tasks. `bellteam-dev-added` (1,383 tasks) wrote a genesis of
-1,049,569 B, past `journalSegmentBytes`; the writer did not check, and every
-reader then refused the active file as `STORE_CORRUPT/journal_segment_limit_exceeded`
-(no sealing can split one event). The rule: a lifecycle segment (active, sealed
-or `active.jsonl.gz`) that is exactly one line, a sequence-0 `plan_genesis`, may
-reach `snapshotBytes`; every other segment stays within `journalSegmentBytes`.
+task, so it grows with the plan and has no size limit. `bellteam-dev-added` (1,383 tasks) wrote a genesis of
+1,049,569 B, past `journalSegmentBytes`; every reader then refused the active file as
+`STORE_CORRUPT/journal_segment_limit_exceeded` (no sealing can split one event). The rule: a lifecycle segment
+(active, sealed or `active.jsonl.gz`) that is exactly one line, a sequence-0 `plan_genesis`, may exceed
+`journalSegmentBytes`; every other segment stays within it. Nothing refuses a larger genesis.
 
 | Step / owner | Input and decision | Output / failure and exit |
 |---|---|---|
-| Store `buildRevisionGenesis` / `buildPhaseRevisionGenesis` (every revision writer, before any file is written) | the built genesis line > `snapshotBytes` | Refuses `STORE_WRITE_REFUSED/revision_genesis_exceeds_limit{bytes, limit}`, nothing applied, so the Store is never left unreadable. Exit: retire finished tasks or split the plan. |
-| Store `parseJournalSegment` / `readJournal` (gzip `maxOutputLength`) / display `rawLastEventDigest` | segment bytes > 1 MiB | Accepted only when `isOversizeGenesisSegment` (one trailing newline, `kind: plan_genesis`, `sequence: 0`, ≤ `snapshotBytes`); otherwise `STORE_CORRUPT/journal_segment_limit_exceeded` as before. |
+| Store `parseJournalSegment` / `readJournal` / display `rawLastEventDigest` | segment bytes > 1 MiB | Accepted only when `isOversizeGenesisSegment` (one trailing newline, `kind: plan_genesis`, `sequence: 0`); otherwise `STORE_CORRUPT/journal_segment_limit_exceeded`. |
 | Store `appendTodoEvent` (next event on that version) | active (the oversize genesis) + event > 1 MiB | Existing seal rule: the genesis alone becomes `journal/sealed/000000000000-000000000000-…` and the event starts a new active. No store file is rewritten to recover an already written oversize genesis. |
 
 Older CLIs keep the 1 MiB read limit and still refuse such a version; seats read it with the release that carries this rule.

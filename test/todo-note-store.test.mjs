@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { withStoreLock } from '../src/store-lock.mjs';
+import { canonicalizeTodoArtifact, todoSelfDigest } from '../src/todo-contracts.mjs';
 
 import {
   TodoNoteStoreError,
@@ -151,4 +152,25 @@ test('note sealing crash replays an exact duplicate active segment once before a
   const second = await appendTodoNote(input(repoRoot, { body: 'After sealing recovery.' }));
   assert.equal(second.sequence, 2);
   assert.deepEqual((await readTodoNoteEvents({ repoRoot, planKey: 'plan-a' })).events, [first, second]);
+});
+
+test('a note chain of any number of sealed segments is read: segments only accumulate', async (t) => {
+  const { repoRoot } = await fixture(t);
+  const first = await appendTodoNote(input(repoRoot));
+  const sealed = path.join(repoRoot, '.lattice/todo/notes/plan-a/sealed');
+  await rm(path.join(repoRoot, '.lattice/todo/notes/plan-a/active.jsonl'), { force: true });
+  await mkdir(sealed, { recursive: true });
+  let previous = first;
+  let previousSegment = '0'.repeat(64);
+  const count = 4_100;
+  for (let sequence = 1; sequence <= count; sequence += 1) {
+    const event = sequence === 1 ? first : { ...first, sequence, previous_digest: previous.event_digest, event_digest: '' };
+    if (sequence > 1) event.event_digest = todoSelfDigest(event, 'event_digest');
+    const bytes = Buffer.from(`${canonicalizeTodoArtifact(event)}\n`, 'utf8');
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    await writeFile(path.join(sealed, `${String(sequence).padStart(12, '0')}-${String(sequence).padStart(12, '0')}-${previousSegment}-${digest}.jsonl`), bytes);
+    previous = event;
+    previousSegment = digest;
+  }
+  assert.equal((await readTodoNoteEvents({ repoRoot, planKey: 'plan-a' })).events.length, count);
 });

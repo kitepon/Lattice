@@ -37,7 +37,7 @@ function fail(code, message, detail = {}) {
   throw new TodoStoreGitTransactionError(code, message, detail);
 }
 
-async function git(repoRoot, args, { env = process.env, allowExitCodes = [0], maxBuffer = 16 * 1024 * 1024 } = {}) {
+async function git(repoRoot, args, { env = process.env, allowExitCodes = [0], maxBuffer = Infinity } = {}) {
   try {
     const result = await execFileAsync('git', args, {
       cwd: repoRoot,
@@ -190,7 +190,7 @@ async function prepareSharedIndex({ repoRoot, commitSha, env }) {
  */
 async function saveStoreLocal({ repoRoot, backupStore, privateIndex, env }) {
   const tracked = new Set(fields((await git(repoRoot, ['ls-files', '-z', '--', STORE_REF],
-    { env, maxBuffer: 1024 * 1024 * 1024 })).stdout));
+    { env })).stdout));
   const dirs = [STORE_REF];
   const files = [];
   const walk = async (relative) => {
@@ -246,7 +246,7 @@ async function restoreStore({ repoRoot, saved, headBefore, env }) {
   try {
     await git(repoRoot, ['read-tree', headBefore], { env: privateEnv });
     const paths = fields((await git(repoRoot, ['ls-tree', '-r', '-z', '--name-only', headBefore, '--', STORE_REF],
-      { env, maxBuffer: 1024 * 1024 * 1024 })).stdout);
+      { env })).stdout);
     for (let start = 0; start < paths.length; start += 500) {
       await git(repoRoot, ['checkout-index', '--force', '--', ...paths.slice(start, start + 500)], { env: privateEnv });
     }

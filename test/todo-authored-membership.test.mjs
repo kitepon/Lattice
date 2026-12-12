@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -158,6 +158,16 @@ test('a failure before the manifest is written unpublishes the renamed bytes so 
   await assert.rejects(lstat(path.join(root, '.lattice/todo/plans/second')), { code: 'ENOENT' });
   assert.equal((await readTodoStore({ repoRoot: root })).members.length, 1);
   assert.equal((await appendAuthoredTodoPlan(request(root))).members.length, 2);
+});
+
+test('a plan larger than 8 MiB is created and read back: a plan only grows', async (t) => {
+  const root = await fixture(t, false);
+  const tasks = Array.from({ length: 9_000 }, (_, index) => ({ task_id: `task-${String(index).padStart(5, '0')}`, title: 'Task', lane: 'main',
+    narrative_ref: null, narrative_anchor: null, compile_binding: null, parent_task_id: null,
+    design_memo: 'x'.repeat(1_000), phase_id: 'phase' }));
+  await initializeAuthoredTodoStore(initial(root, { plan: plan('main', { tasks }) }));
+  assert.ok((await stat(path.join(root, '.lattice/todo/plans/main/v1/plan.json'))).size > 8_388_608);
+  assert.equal((await readTodoStore({ repoRoot: root })).members[0].tasks.length, 9_000);
 });
 
 for (const imported of [false, true]) {

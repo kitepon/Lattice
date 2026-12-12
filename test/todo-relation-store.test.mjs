@@ -240,3 +240,12 @@ test('a4c: a relation written to one task only is completed, and a full history 
   assert.deepEqual(sealed, ['log-1.jsonl']);
   assert.equal((await readFile(path.join(relDir(root), 'log.jsonl'), 'utf8')).trim().split('\n').length, 1);
 });
+
+test('the open relations of one task are read at any file size: they only accumulate', async (t) => {
+  const root = await workspace(t);
+  const relations = Array.from({ length: 4_500 }, (_, index) => ({ task_a: 'A', task_b: 'B',
+    path: `src/${String(index).padStart(5, '0')}${'x'.repeat(1_000)}.mjs`, overlaps: overlap('f') }));
+  await transact(root, () => ({ relations, headSha: 'sha1', unresolvedCount: 0, computedAt: NOW }));
+  assert.ok((await stat(path.join(root, '.lattice/todo/relations/main/open/A.json'))).size > 4_194_304);
+  assert.equal((await readTodoTaskRelations({ repoRoot: root, planKey: 'main', taskId: 'A' })).open.length, 4_500);
+});

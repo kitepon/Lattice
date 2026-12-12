@@ -13,8 +13,9 @@ import {
 } from './todo-store.mjs';
 
 const ROOT_REF = '.lattice/todo/relations';
-const TASK_FILE_MAX_BYTES = 4_194_304;
+// Rotation size of the append-only history log, so one file never grows without end.
 const LOG_SEGMENT_BYTES = 4_194_304;
+// Protects the summary read: it is a fixed-shape record of counts and a head sha, so a larger file is not one this Store wrote.
 const SUMMARY_MAX_BYTES = 65_536;
 const FINISHED = new Set(['done', 'retired']);
 
@@ -30,8 +31,8 @@ function planKeyOf(planKey) {
   return planKey;
 }
 
-/** A file under the relation directory: missing = null; a symlink, non-file or oversize file is invalid. */
-async function readBounded(repoRoot, ref, maxBytes) {
+/** A file under the relation directory: missing = null; a symlink, non-file or (when `maxBytes` is given) oversize file is invalid. */
+async function readBounded(repoRoot, ref, maxBytes = Infinity) {
   const absolute = path.resolve(repoRoot, ref);
   try {
     const state = await lstat(absolute);
@@ -64,7 +65,7 @@ async function readTaskFile(repoRoot, planKey, taskId) {
   const ref = refs(planKey).task(taskId);
   const about = (event) => validateTodoRelationEvent(event) && event.kind === 'relation'
     && (event.task_a === taskId || event.task_b === taskId);
-  return parseLines(await readBounded(repoRoot, ref, TASK_FILE_MAX_BYTES), ref, about, 'todo_relation_event');
+  return parseLines(await readBounded(repoRoot, ref), ref, about, 'todo_relation_event');
 }
 
 /**

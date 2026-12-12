@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { LOCK_WAIT_MS, StoreLockError, withStoreLock } from './store-lock.mjs';
 import {
-  TODO_LIMITS, TODO_NOTICE_ACKS_SCHEMA, TODO_NOTICE_WAITS_SCHEMA, canonicalizeTodoArtifact, digestTodoArtifact, exactRecord,
+  TODO_NOTICE_ACKS_SCHEMA, TODO_NOTICE_WAITS_SCHEMA, canonicalizeTodoArtifact, digestTodoArtifact, exactRecord,
   isStrictTodoTimestamp, isTodoDigest, isTodoIdentifier, todoSelfDigest,
 } from './todo-contracts.mjs';
 import { TodoStoreError, atomicWrite, rejectNewerTodoSchema } from './todo-store.mjs';
@@ -116,7 +116,6 @@ async function readNoticeFile(repoRoot, ref, kind) {
   try {
     const state = await lstat(path.resolve(repoRoot, ref));
     if (!state.isFile()) corrupt('not_file');
-    if (state.size > TODO_LIMITS.journalSegmentBytes) corrupt('too_large');
     bytes = await readFile(path.resolve(repoRoot, ref), 'utf8');
   } catch (error) {
     if (error instanceof TodoStoreError) throw error;
