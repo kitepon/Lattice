@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.126.0 — 2026-12-12
+
+Recover a lost reply without repeating the write. When a host passes `LATTICE_OPERATION_ID` and `LATTICE_INVOCATION_ID` to a note, lifecycle, predecessor, `plan create` or `plan backchain` command, Lattice records the outcome once per operation. A repeat with the same input returns the recorded result without writing again; different input returns `collision`. `lattice todo operation show --json` reads `lattice.operation_receipt.v1` (committed, refused, noop or unknown) without writing, and the proof survives restart, revision and compaction. Charts reached through a symlinked path work the same. [Store #366](https://github.com/kitepon/Lattice/pull/366) · [#368](https://github.com/kitepon/Lattice/pull/368) · [Plan #367](https://github.com/kitepon/Lattice/pull/367) · [#370](https://github.com/kitepon/Lattice/pull/370)
+
+`status.active_plans` lists every open plan, the same set the open chart view shows, instead of every registered plan cut to a fixed count. `session-context` adds `open_plans` with each open plan's open task count, startable and in-progress task IDs, uncut; its bounded `todo` lists no longer spend space on finished plans. [#371](https://github.com/kitepon/Lattice/pull/371) · [#372](https://github.com/kitepon/Lattice/pull/372)
+
 ## 0.125.0 — 2026-12-12
 
 Mark a task with `kind: "bug"` in plan creation, revision or a backchain draft. Plan and task details, open charts and closed history preserve this classification. Omitting `kind`, setting it to `null` or choosing `"task"` keeps the existing task shape and digests. [PR #364](https://github.com/kitepon/Lattice/pull/364)
