@@ -4,7 +4,7 @@
 - Date: 2026-08-11
 - Extends: [0157 — dashboard daemons are discoverable by record](0157-dashboard-daemons-are-discoverable-by-record.md)、
   [0163 — persisted launchers bake verified stable aliases](0163-persisted-launchers-bake-verified-stable-aliases.md)
-- 計画正本: [plan_bridge-persistence-recovery.md](../plan_bridge-persistence-recovery.md)
+- 計画正本: [plan_bridge-persistence-recovery.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_bridge-persistence-recovery.md)
 
 ## Context
 

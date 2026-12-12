@@ -4,7 +4,7 @@
 - Date: 2026-08-12
 - Owners: Lattice
 - Implements: ADR 0168
-- 計画正本: [plan_todo-logical-structure-graph.md](../plan_todo-logical-structure-graph.md)
+- 計画正本: [plan_todo-logical-structure-graph.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_todo-logical-structure-graph.md)
 - 公開証跡: [2026-08-12-v0.58.0-todo-structure-release.md](../evidence/2026-08-12-v0.58.0-todo-structure-release.md)
 
 ## Context

@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-08-10
-- Extends: [plan_bridge-hub.md](../plan_bridge-hub.md)（本戦役の設計裁定文書）
+- Extends: [plan_bridge-hub.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_bridge-hub.md)（本戦役の設計裁定文書）
 - Preserves: `src/bridge-registrar.mjs`（送信元アドレス導出の安全思想）、
   `src/todo-dashboard-registry.mjs`（project_id衝突とadoptの型）
 

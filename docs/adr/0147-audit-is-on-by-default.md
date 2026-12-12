@@ -5,7 +5,7 @@
   schedulingの分離）、[ADR 0063](0063-ready-frontier-dispatch-contract.md)（並列dispatch
   gate——規則でなく機構で守る先例）、[ADR 0146](0146-the-certainty-gate-classifies-handoff.md)
   （手渡しの分類、未知は安全側へ倒す思想の同型）
-- 計画: [docs/plan_phase-audit-and-cli-discovery.md](../plan_phase-audit-and-cli-discovery.md)
+- 計画: [docs/plan_phase-audit-and-cli-discovery.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_phase-audit-and-cli-discovery.md)
 
 ## 文脈
 

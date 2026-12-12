@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-07-18
 - 位置づけ: Phase LG（dotagents親裁定 2026-07-18・queue 23）のG1契約裁定。
-  [実装計画](../plan_lattice_gantt.md)の論点①〜⑦を閉じ、G2以降の実装契約を確定する
+  [実装計画](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_lattice_gantt.md)の論点①〜⑦を閉じ、G2以降の実装契約を確定する
 - 前提: [ADR 0044](0044-rc3-runtime-contract.md)（CLI surface規約・exact-key規律・in-place拡張禁止）、
   [ADR 0052](0052-cli-error-v2-and-doctor-retirement.md)（`cli_error.v2`）、
   [00_product-contract.md](../00_product-contract.md)（versioned JSON・fail closed）、

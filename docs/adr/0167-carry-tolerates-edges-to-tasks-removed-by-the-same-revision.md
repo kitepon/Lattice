@@ -3,7 +3,7 @@
 - Status: Accepted（2026-08-11、実コード反証を通過。必須条件をDecision 5へ取り込んだ）
 - Date: 2026-08-11
 - Extends: [0166 — 復旧経路は、復旧対象の状態に拒否されてはならない](0166-recovery-paths-must-not-refuse-the-state-they-repair.md)
-- 計画正本: [plan_bridge-persistence-recovery.md](../plan_bridge-persistence-recovery.md)
+- 計画正本: [plan_bridge-persistence-recovery.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_bridge-persistence-recovery.md)
 
 ## Context
 

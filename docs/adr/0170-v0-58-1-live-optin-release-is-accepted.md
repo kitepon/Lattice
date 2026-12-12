@@ -4,7 +4,7 @@
 - Date: 2026-08-12
 - Owners: Lattice
 - Implements: ADR 0168
-- 計画: [plan_todo-structure-live-optin-release.md](../plan_todo-structure-live-optin-release.md)
+- 計画: [plan_todo-structure-live-optin-release.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_todo-structure-live-optin-release.md)
 - 証跡: [2026-08-12-v0.58.1-live-optin-release.md](../evidence/2026-08-12-v0.58.1-live-optin-release.md)
 
 ## Context

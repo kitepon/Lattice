@@ -45,3 +45,12 @@ macOSで工場のスクリプトが失敗すると、そのjobだけが失敗す
 同じ規則で再試行できる。`main`のCIは「PRの試験済みmerge木と同一」（絞った試験でも全部の試験でも、3つのOSが緑ならよい）の省略（`scripts/ci-main-coverage.mjs`）で
 成功してよく、木の同一性は満たされる。流れと状態遷移は
 [release publication flow](architecture/dfd-release-publish.md)が正本である。
+
+## Documentation verification
+
+The release coordinator owns the [documentation module](architecture/modules/documentation/module.json).
+CI classification sends documentation changes to `npm run check:docs`.
+The verifier reads release metadata, the live document index and Markdown links.
+Missing local targets, unindexed top-level documents or inconsistent versions fail the check.
+The packed Markdown check verifies references in the distribution. Both checks are read-only.
+Retired documents are available through Git history. Historical paths in immutable records refer to the recorded revision.

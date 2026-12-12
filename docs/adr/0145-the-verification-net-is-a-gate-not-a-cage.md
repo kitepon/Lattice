@@ -4,7 +4,7 @@
 - 関連: [ADR 0138](0138-transform-acceptance-five-conditions.md)（五条件）、
   [ADR 0143](0143-io-sentinel-is-an-early-warning-not-a-finding.md)・
   [ADR 0144](0144-prediction-excess-is-not-a-conflict.md)（境界は予測であって制約ではない）
-- 計画: [docs/plan_seam-cost.md](../plan_seam-cost.md)
+- 計画: [docs/plan_seam-cost.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_seam-cost.md)
 
 ## 文脈
 

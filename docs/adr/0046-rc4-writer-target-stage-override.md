@@ -5,7 +5,7 @@
 - 前提Decision: [ADR 0044](0044-rc3-runtime-contract.md) Decision 9.5、[ADR 0045](0045-rc3-phase-gate-support.md)
 - 親裁定: dotagents `docs/plan_lattice-factory-integration.md`（2026-07-17オーナー裁定。Latticeは
   dotagents統括の直轄コア製品となり、本ADRは同一統括による裁定である）
-- 対象plan: [plan_lattice_rc4_dotagents_dogfood.md](../plan_lattice_rc4_dotagents_dogfood.md)
+- 対象plan: [plan_lattice_rc4_dotagents_dogfood.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_lattice_rc4_dotagents_dogfood.md)
   （本ADRのcommitをもって同planの契約を不変化する）
 
 ## Context

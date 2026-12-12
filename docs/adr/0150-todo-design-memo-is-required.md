@@ -4,7 +4,7 @@
 - Date: 2026-08-01
 - Supersedes in part: [ADR 0067](0067-right-pane-shows-the-store-and-orders-by-activity.md) Decision 1、
   [ADR 0149](0149-task-notes-are-a-third-layer.md) Decision 8
-- Plan: [AIが壊さず使えるToDo authoringと設計メモ表示](../plan_ai-safe-todo-authoring.md)
+- Plan: [AIが壊さず使えるToDo authoringと設計メモ表示](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_ai-safe-todo-authoring.md)
 
 ## Context
 

@@ -3,7 +3,7 @@
 - Status: Accepted（不変Decision）
 - Date: 2026-08-02
 - Control: `sensor-awareness-hooks-20260801`（dotagents orchestrate control store）
-- 起票: backlog `bk-006`（2026-08-01オーナーGO）／散文plan: [plan_sensor-awareness-hooks.md](../plan_sensor-awareness-hooks.md)
+- 起票: backlog `bk-006`（2026-08-01オーナーGO）／散文plan: [plan_sensor-awareness-hooks.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_sensor-awareness-hooks.md)
 
 ## Decision
 

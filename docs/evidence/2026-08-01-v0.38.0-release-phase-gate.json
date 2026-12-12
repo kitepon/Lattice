@@ -1,8 +1,0 @@
-{
-  "cwd": "/Users/kite/Developer/Lattice",
-  "control_id": "todo-task-notes-release-20260801",
-  "actor_id": "codex-parent-release-20260801",
-  "expected_revision": 0,
-  "risk": "high",
-  "behavior_lane": "behavior-change"
-}

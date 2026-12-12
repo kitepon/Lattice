@@ -1,5 +1,7 @@
 # Function and ownership map
 
+The [documentation check](../ci-contract.md#documentation-verification) belongs to the release coordinator.
+
 Baseline: 0.79.5, commit `047139e5`. This is the canonical implementation map;
 [product contract](../00_product-contract.md) owns public behavior. The
 [start data flow](dfd-todo-start.md) composes the lifecycle connections below.

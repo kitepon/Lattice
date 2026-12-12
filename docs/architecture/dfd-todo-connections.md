@@ -1,7 +1,7 @@
 # Data flow: 接続 (他条件に接続) — Store and readiness
 
-Plan lattice-connect-block-20261115, task b1-store-readiness (Ludmila). Spec: Owner via Trony
-(`bot-7b140b27/docs/lattice-connect-spec-20261115.md`); contract: `bot-fc291ae4/docs/lattice-connect-block-20261115.md`.
+[CLI and display contract](dfd-connect.md)
+
 Words: 前工程 = a task on the same chart (unchanged). 接続 = a condition outside the task's own chart: a task on another
 chart, or a BellTeam schedule. ブロック replaces 止め. A 接続 is never called a 前工程.
 Alice (CLI, b2) calls the Store functions named here; BellTeam reaches Lattice only through that CLI.

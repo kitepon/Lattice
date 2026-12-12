@@ -4,7 +4,7 @@
 - 関連: [ADR 0053](0053-todo-store-and-gantt-surface.md)（lifecycle journalとsnapshotの正本規律）、
   [ADR 0128](0128-todo-independence-operational-wiring.md)（着手時advisory）、
   [ADR 0131](0131-session-context-single-store-read.md)（Ganttの単一store read）
-- 計画: [docs/plan_todo-task-notes.md](../plan_todo-task-notes.md)
+- 計画: [docs/plan_todo-task-notes.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_todo-task-notes.md)
 
 > 追補（2026-08-01）: [ADR 0150](0150-todo-design-memo-is-required.md)が初期設計メモを
 > ToDo本体へ追加し、ローカル／公開の動的右ペインへ表示する契約を加えた。[ADR 0151](0151-dashboard-is-the-only-operational-gantt.md)は

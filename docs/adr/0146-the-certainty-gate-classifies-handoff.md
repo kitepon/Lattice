@@ -3,7 +3,7 @@
 - 状態: 採択（2026-07-28）
 - 関連: [ADR 0138](0138-transform-acceptance-five-conditions.md)（五条件）、
   [ADR 0145](0145-the-verification-net-is-a-gate-not-a-cage.md)（検証網）
-- 計画: [docs/plan_seam-cost.md](../plan_seam-cost.md)
+- 計画: [docs/plan_seam-cost.md](https://github.com/kitepon/Lattice/blob/3cf648edf5ee13df9cd1d7a434ef0a00ac953bff/docs/archive/plan_seam-cost.md)
 
 ## 文脈
 

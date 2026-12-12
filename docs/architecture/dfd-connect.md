@@ -1,7 +1,7 @@
 # 前工程, 他条件に接続, 優先接続 and ブロック (CLI, wording, screens)
 
-Chart: lattice / lattice-connect-block-20261115. Owner spec: Quo via Trony, 2026-11-15. Contract:
-`/srv/bellteam/bots/bot-fc291ae4/docs/lattice-connect-block-20261115.md` (revision 4 and its additions).
+[Store and readiness](dfd-todo-connections.md)
+
 The [function map](function-map.md) is the canonical implementation map; this file owns the data flow of the four words.
 
 ## Words (one concept, one word)

@@ -38,22 +38,15 @@ Latticeの文書は、現行契約、現在の計画・構想、履歴、証拠�
 Lattice storeで判定する。
 
 - [`plan_backlog.md`](plan_backlog.md): 保守・裁定待ちbacklog
-- [`plan_rebuilt-from-minimal-plans-20260813.md`](plan_rebuilt-from-minimal-plans-20260813.md):
-  完了済みの`minimal-plan-repairs-20260813`の散文正本
 
 ## 履歴
 
-- [`archive/`](archive/): 完了、撤回、置換済みのplan、handoff、authoring、rollout記録の全文
-- [`archive/plan_backward-feature-authoring.md`](archive/plan_backward-feature-authoring.md): 機能逆算工程の完了済み計画
-- top-levelの「履歴参照stub」: store、ADR、証拠、CHANGELOGに固定された旧pathを保つ短い案内。
-  stubは現行契約でも進行中planでもない
-- [`../CHANGELOG.md`](../CHANGELOG.md): release履歴
-
-`archive/`とstub本文の「現行」「TODO」「未実装」は記録時点の語であり、現在の実装へ読み替えない。
+- [Release history](../CHANGELOG.md)
+- Use Git history for retired documents. Resolve historical citations against the revision that recorded them.
 
 ## 証拠
 
-- `evidence/`: 実行時点の入力、結果、旧名称を含み得る監査証拠
+- `evidence/`: Evidence referenced by decisions, operational contracts and their supporting records
 - `rag/`: external specification、調査、実験のdated snapshot
 - `.lattice/`: repo内の工程store、migration入力、生成artifact。工程を読む正規入口はCLIであり、
   JSONを手で状態更新しない
