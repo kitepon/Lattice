@@ -66,10 +66,9 @@ export const TODO_SPLIT_CONDITIONS = Object.freeze(['behaviour', 'tests', 'fresh
  */
 export const TODO_NOTE_CONTEXT_SCHEMA = 'lattice.todo_note_context.v2';
 export const TODO_LIMITS = Object.freeze({
-  // ADR 0201: no count caps on a plan's tasks, edges, joins or phases; its size is bounded by bytes (snapshotBytes).
+  // ADR 0201: no count caps on a plan's tasks, edges, joins or phases; its size is bounded by the authoring input bytes and one journal event.
   // The note context is bounded by noteContextBytes alone (an entry count would only make a healthy store fail validation).
   journalSegmentBytes: 1_048_576,
-  snapshotBytes: 8_388_608,
   narrativeSectionBytes: 262_144,
   noteBodyBytes: 16_384,
   noteContextBytes: 65_536, // protects: size of the context a task start/status returns (output), cut with overflow_count, never refused
