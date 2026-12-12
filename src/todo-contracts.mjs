@@ -884,12 +884,12 @@ export function validateTodoManifest(value) {
     const manifestV2 = value?.schema === 'lattice.todo_manifest.v2';
     return exactRecord(value, ['schema', 'project_id', 'repositories', 'members', 'manifest_digest'])
       && (manifestV1 || manifestV2) && isTodoIdentifier(value.project_id)
-      && Array.isArray(value.repositories) && value.repositories.length > 0 && value.repositories.length <= 256
+      && Array.isArray(value.repositories) && value.repositories.length > 0
       && value.repositories.every((repo) => exactRecord(repo, ['repo_id', 'path'])
         && isTodoIdentifier(repo.repo_id) && (repo.path === '.' || isTodoRef(repo.path)))
       && new Set(value.repositories.map(({ repo_id }) => repo_id)).size === value.repositories.length
       && value.repositories.every((repo, index) => index === 0 || value.repositories[index - 1].repo_id < repo.repo_id)
-      && Array.isArray(value.members) && value.members.length > 0 && value.members.length <= 256
+      && Array.isArray(value.members) && value.members.length > 0
       && value.members.every((member) => exactRecord(member, [
         'plan_key', 'active_plan_version', 'plan_ref', 'journal_ref', 'snapshot_ref',
         'topology_digest', 'journal_head_digest', ...(manifestV2 ? ['active_revision_digest'] : []),
