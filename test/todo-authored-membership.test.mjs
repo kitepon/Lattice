@@ -150,6 +150,16 @@ for (const stage of ['staging_fsynced', 'pre_activation_renamed', 'manifest_acti
   });
 }
 
+test('a failure before the manifest is written unpublishes the renamed bytes so the same key can retry', async (t) => {
+  const root = await fixture(t);
+  await assert.rejects(appendAuthoredTodoPlan(request(root, {
+    onProtocolStage(value) { if (value === 'manifest_built') throw new Error('refused'); },
+  })), /refused/u);
+  await assert.rejects(lstat(path.join(root, '.lattice/todo/plans/second')), { code: 'ENOENT' });
+  assert.equal((await readTodoStore({ repoRoot: root })).members.length, 1);
+  assert.equal((await appendAuthoredTodoPlan(request(root))).members.length, 2);
+});
+
 for (const imported of [false, true]) {
   for (const stage of ['staging_fsynced', 'pre_activation_renamed']) {
     test(`${imported ? 'imported' : 'authored'} unknown unpublished bytes are preserved: ${stage}`, async (t) => {

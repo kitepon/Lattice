@@ -4142,7 +4142,16 @@ async function appendPlanMembership(repoRoot, options, authored) {
       currentManifest.members.push(descriptor);
       currentManifest.members.sort((left, right) => left.plan_key < right.plan_key ? -1 : left.plan_key > right.plan_key ? 1 : 0);
       currentManifest.manifest_digest = todoSelfDigest(currentManifest, 'manifest_digest');
-      if (!validateTodoManifest(currentManifest)) throw new TypeError('import activation manifest invalid');
+      try {
+        if (!validateTodoManifest(currentManifest)) throw new TypeError('import activation manifest invalid');
+        await protocolStage(options, 'manifest_built');
+      } catch (error) {
+        // Nothing is activated yet: unpublish the renamed bytes so a retry with the same key is not a revision conflict.
+        await rm(finalBaseAbsolute, { recursive: true, force: true });
+        await rm(transactionAbsolute, { recursive: true, force: true });
+        await rmdir(path.dirname(finalBaseAbsolute)).catch(() => {});
+        throw error;
+      }
       await atomicWrite(path.resolve(repoRoot, MANIFEST_REF), canonicalLine(currentManifest));
       await protocolStage(options, 'manifest_activated');
 
