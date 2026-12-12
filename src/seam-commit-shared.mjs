@@ -10,7 +10,7 @@ export const SEAM_REF_PREFIX = 'refs/lattice/seam';
 
 export async function git(args, cwd) {
   const { stdout } = await execFileAsync('git', args, {
-    cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+    cwd, encoding: 'utf8', maxBuffer: Infinity,
   });
   return stdout;
 }

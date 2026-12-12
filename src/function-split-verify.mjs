@@ -22,8 +22,8 @@ import { resolveAnchors } from './sensor-resolve.mjs';
 import { invokeSensorCli } from './sensor-runtime.mjs';
 
 const execFileAsync = promisify(execFile);
-const LIST_CAP = 64; // the splits record caps lists at 64 (ADR 0205 §2)
-const DETAIL_CAP = 2048;
+const LIST_CAP = 64; // protects the split record: Store refuses an over-bound record (ADR 0205 §2), so the verifier clips to Store's bound
+const DETAIL_CAP = 2048; // same Store record bound, for detail text
 const JS_TS = /\.(?:mjs|cjs|js|jsx|ts|tsx|mts|cts)$/u;
 const NODE_RUNNABLE = /\.(?:mjs|cjs|js)$/u;
 const TEST_FILE = /(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/u;
@@ -40,7 +40,7 @@ class InputError extends Error {
 }
 
 const git = async (repoRoot, args, options = {}) => (await execFileAsync('git', args, {
-  cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options,
+  cwd: repoRoot, encoding: 'utf8', maxBuffer: Infinity, ...options,
 })).stdout;
 
 const safePath = (value) => typeof value === 'string' && value !== '' && !path.isAbsolute(value)
@@ -137,7 +137,7 @@ function fileNodes(worktreePath, file) {
   const result = invokeSensorCli(
     (command, args, options) => spawnSync(command, args, options),
     ['file-nodes', file, '--path', '.'],
-    { cwd: worktreePath, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+    { cwd: worktreePath, encoding: 'utf8', maxBuffer: Infinity },
   );
   if (result.status !== 0) return null;
   try { return JSON.parse(result.stdout)?.nodes ?? null; } catch { return null; }
@@ -147,7 +147,7 @@ function affectedTests(worktreePath, files) {
   const result = invokeSensorCli(
     (command, args, options) => spawnSync(command, args, options),
     ['affected', ...files, '--path', '.', '--json'],
-    { cwd: worktreePath, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+    { cwd: worktreePath, encoding: 'utf8', maxBuffer: Infinity },
   );
   if (result.status !== 0) return null;
   try { return JSON.parse(result.stdout)?.affectedTests ?? null; } catch { return null; }

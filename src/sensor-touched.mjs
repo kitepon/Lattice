@@ -8,7 +8,7 @@ const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u;
 
 function gitText(repoRoot, args) {
   const result = gitSpawnSync(['-c', 'core.quotepath=off', ...args], {
-    cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024,
+    cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: Infinity,
   });
   if (result.error !== undefined || result.status !== 0) {
     throw new SensorResolveError('TOUCHED_GIT_FAILED', `git ${args[0]} failed`, { stderr: result.stderr?.trim() ?? result.error?.message });

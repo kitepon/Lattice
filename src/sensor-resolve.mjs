@@ -25,7 +25,6 @@ export function parseAnchor(text) {
 
 // An identifier a person means as code: camelCase, snake_case, a Capitalised.dotted chain, or one in backticks / followed by `(`.
 const CODE_TOKEN = /`([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)`|\b([A-Za-z_$][\w$]*)\(|\b([A-Z][\w$]*\.[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*|[A-Za-z_$][\w$]*[_][\w$]*|[a-z][a-z0-9]*[A-Z][\w$]*|[A-Z][a-z0-9]+[A-Z][\w$]*)\b/gu;
-const MAX_NAMES = 30;
 
 /** Identifier candidates in a task's title / design memo, in order of appearance, last dotted part only. */
 export function identifiersFromText(...texts) {
@@ -36,7 +35,6 @@ export function identifiersFromText(...texts) {
       const raw = match[1] ?? match[2] ?? match[3];
       const name = raw.split('.').at(-1);
       if (name.length >= 3) names.add(name);
-      if (names.size >= MAX_NAMES) return [...names];
     }
   }
   return [...names];
