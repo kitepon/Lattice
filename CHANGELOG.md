@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.124.3 — 2026-12-12
+
+Large charts can keep growing without hitting fixed collection counts in CodeGraph, runtime, display and plan validation. Store reads now accept larger plans, snapshots and manifests. Authoring input and journal event byte limits still apply.
+
+[CodeGraph #358](https://github.com/kitepon/Lattice/pull/358) · [Runtime and display #359](https://github.com/kitepon/Lattice/pull/359) · [Store #360](https://github.com/kitepon/Lattice/pull/360) · [Plan #361](https://github.com/kitepon/Lattice/pull/361)
+
 ## 0.124.2 — 2026-12-12
 
 Fix `plan create` failing permanently on charts that already hold 256 plans, and leftover plan files after a failed activation. [PR #355](https://github.com/kitepon/Lattice/pull/355) · [#356](https://github.com/kitepon/Lattice/pull/356)
