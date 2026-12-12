@@ -1340,7 +1340,6 @@ async function plansCreatedBy(repoRoot, store) {
 }
 
 const HISTORY_DEFAULT_LIMIT = 50;
-const HISTORY_MAX_LIMIT = 500;
 
 /** `todo display history`: the display envelope plus one page of the tasks of closed trees (newest finish first). */
 async function displayHistory(repoRoot, { limit, before }) {
@@ -1357,7 +1356,7 @@ function historyFlags(argv) {
   if (flags === null || (flags.limit !== undefined && !/^[1-9][0-9]*$/.test(flags.limit))) return null;
   const before = flags.before === undefined ? null : decodeHistoryCursor(flags.before);
   return flags.before !== undefined && before === null ? null
-    : { limit: Math.min(flags.limit === undefined ? HISTORY_DEFAULT_LIMIT : Number(flags.limit), HISTORY_MAX_LIMIT), before };
+    : { limit: flags.limit === undefined ? HISTORY_DEFAULT_LIMIT : Number(flags.limit), before };
 }
 
 /** 接続: `[{plan_key, task_id, connections}]` for every task that has any (the one list: 他条件に接続 and 優先接続). */
@@ -2486,7 +2485,7 @@ function extractionFreshnessViolations(repoRoot, extraction) {
     // source_reachability_unreadableへ誤変換される。
     // Blobs anchored by 0.105 and earlier live under refs/lattice/evidence/*; they are not a reachable source.
     reachable = new Set(gitSync(['rev-list', '--objects', '--exclude=refs/lattice/evidence/*', '--all'], {
-      cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 134_217_728,
+      cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: Infinity,
     }).split('\n').filter(Boolean).map((line) => line.split(' ')[0]));
   } catch {
     return [{ code: 'source_reachability_unreadable', path: '/tasks', task_ids: [],
@@ -2507,7 +2506,7 @@ function extractionFreshnessViolations(repoRoot, extraction) {
     let markdown;
     try {
       markdown = gitSync(['show', `${source.source_commit}:${source.origin_plan_ref}`], {
-        cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 8_388_608,
+        cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: Infinity,
       });
     } catch {
       violations.push({ code: 'source_path_unreadable', path: `${at}/origin_plan_ref`,

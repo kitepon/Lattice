@@ -128,3 +128,6 @@ publishing hostname is reachable over the local network.
 |---|---|---|
 | Public hostname | GET landing, project chart and events reach the read paths. The terminal registration path is absent. Other methods receive 405 with `Allow: GET` before the handler reads or proxies the request. | Prevents unauthenticated Internet traffic from replacing routes in the registry or invoking writes through an upstream. Viewers use the same GET URLs. |
 | Publishing hostname | Ordinary registration and heartbeat reach the existing handler, but only from a permitted source address (next paragraph). | The heartbeat writes the registry. A bridge that posts to a public hostname uses the configured local hub address to register. |
+
+Allowed-host count and project ids per hub registration have no cap (were 32 and 256). The hub's registry caps (4096 entries, 256 terminals,
+16 per address) stay: they protect the registry file from unauthenticated registration floods and leave by TTL expiry.

@@ -21,8 +21,6 @@ const EVENT_FIELDS = Object.freeze([
 ]);
 const TEMPLATE_FIELDS = Object.freeze(['run_id', 'kind', 'session_nonce_digest', 'payload']);
 const TIMED_TEMPLATE_FIELDS = Object.freeze([...TEMPLATE_FIELDS, 'recorded_at']);
-const MAX_EVENTS = 100_000;
-const MAX_REQUESTS = 100_000;
 
 // factoryを作り直しても同一process内の同じrunは必ず一列に並ぶ。
 const mutationQueues = new Map();
@@ -163,6 +161,7 @@ export function validateRuntimeControlEventPayload(kind, value) {
   if (kind === 'io_warning_observed') {
     return exact(value, ['warning_kind', 'todo_ids', 'path', 'probe_outcome', 'warning_digest'])
       && ['io_overlap_warning', 'io_undeclared_write_warning'].includes(value.warning_kind)
+      // The digest below is canonicalized by artifact-contracts, which throws past 256 items per collection.
       && Array.isArray(value.todo_ids) && value.todo_ids.length >= 1 && value.todo_ids.length <= 256
       && value.todo_ids.every(identifier)
       && value.todo_ids.every((id, index) => index === 0 || value.todo_ids[index - 1] < id)
@@ -177,7 +176,7 @@ export function validateRuntimeControlEventPayload(kind, value) {
   // 判定と実行が食い違ったままになる。
   if (kind === 'workers_resumed') {
     return exact(value, ['resumed_todo_ids', 'skipped_count'])
-      && Array.isArray(value.resumed_todo_ids) && value.resumed_todo_ids.length <= 4096
+      && Array.isArray(value.resumed_todo_ids)
       && value.resumed_todo_ids.every(identifier)
       && value.resumed_todo_ids.every((id, index) => index === 0
         || value.resumed_todo_ids[index - 1] < id)
@@ -188,11 +187,11 @@ export function validateRuntimeControlEventPayload(kind, value) {
   // 誰を止めたかが残っていなければ、後から何が捨てられたか説明できない。
   if (kind === 'worker_processes_terminated') {
     // signal_unavailable_pids (u03 C25): alive but not re-authenticated, so not signalled.
-    const pidList = (pids) => Array.isArray(pids) && pids.length > 0 && pids.length <= 4096
+    const pidList = (pids) => Array.isArray(pids) && pids.length > 0
       && pids.every((pid, index) => Number.isSafeInteger(pid) && pid > 0
         && (index === 0 || pids[index - 1] < pid));
     // kept_worktrees (R2k): per tree, index.lock recovery and paths written after the last checkpoint.
-    const textList = (items) => Array.isArray(items) && items.length <= 4096
+    const textList = (items) => Array.isArray(items)
       && items.every((item) => typeof item === 'string' && item.length > 0);
     const keptWorktree = (entry) => plain(entry)
       && (exact(entry, ['todo_ids', 'worktree_path', 'index_lock', 'unobserved_paths'])
@@ -207,10 +206,9 @@ export function validateRuntimeControlEventPayload(kind, value) {
       'skipped_count'].includes(key));
     return exact(value, ['reason', 'terminated_pids', 'skipped_count', ...optional])
       && optional.every((key) => (key === 'signal_unavailable_pids' && pidList(value[key]))
-        || (key === 'kept_worktrees' && Array.isArray(value[key]) && value[key].length > 0
-          && value[key].length <= 4096 && value[key].every(keptWorktree)))
+        || (key === 'kept_worktrees' && Array.isArray(value[key]) && value[key].length > 0 && value[key].every(keptWorktree)))
       && typeof value.reason === 'string' && value.reason.length > 0
-      && Array.isArray(value.terminated_pids) && value.terminated_pids.length <= 4096
+      && Array.isArray(value.terminated_pids)
       && value.terminated_pids.every((pid) => Number.isSafeInteger(pid) && pid > 0)
       && value.terminated_pids.every((pid, index) => index === 0
         || value.terminated_pids[index - 1] < pid)
@@ -235,7 +233,7 @@ export function validateRuntimeControlEventPayload(kind, value) {
 }
 
 export function validateRuntimeControlJournal(value, expectedRunId = null) {
-  if (!Array.isArray(value) || value.length > MAX_EVENTS) return false;
+  if (!Array.isArray(value)) return false;
   return value.every((event, index) => (
     exact(event, EVENT_FIELDS)
     && event.schema === 'lattice.runtime_control_event.v1'
@@ -266,7 +264,7 @@ export function validateRuntimeControlRequestLedger(value, expectedRunId = null)
     || value.schema !== 'lattice.runtime_control_request_ledger.v1'
     || !identifier(value.run_id)
     || (expectedRunId !== null && value.run_id !== expectedRunId)
-    || !Array.isArray(value.entries) || value.entries.length > MAX_REQUESTS
+    || !Array.isArray(value.entries)
     || !value.entries.every((entry) => validLedgerEntry(entry, value.run_id))
     || !value.entries.every((entry, index) => index === 0
       || value.entries[index - 1].request_id < entry.request_id)
@@ -452,7 +450,6 @@ export function createRuntimeControlStore({ runDir, runId, clock = () => new Dat
         await fsyncDirectory(normalizedRunDir);
         return tail.event_digest;
       }
-      if (events.length >= MAX_EVENTS) fail('CONTROL_STORE_LIMIT', 'control event上限超過');
       const event = buildEvent(template, events, recordedAt, runId);
       const next = [...events, event];
       await replaceCanonical({
@@ -478,7 +475,6 @@ export function createRuntimeControlStore({ runDir, runId, clock = () => new Dat
         await fsyncDirectory(normalizedRunDir);
         return publicLedgerResult(existing);
       }
-      if (ledger.entries.length >= MAX_REQUESTS) fail('CONTROL_STORE_LIMIT', 'request ledger上限超過');
       const entry = { request_id: request.request_id, request_digest: request.request_digest,
         intent_digest: logicalIntentDigest(request),
         state: 'in_progress', response: null };

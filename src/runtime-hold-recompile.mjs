@@ -95,7 +95,7 @@ export function validateRuntimeTaskMigration(value, { predecessorTaskIds = null,
   successorTaskIds = null } = {}) {
   if (!exactRecord(value, ['schema', 'entries', 'migration_digest'])
     || value.schema !== 'lattice.runtime_task_migration.v1'
-    || !Array.isArray(value.entries) || value.entries.length > 10_000
+    || !Array.isArray(value.entries)
     || !selfDigestValid(value, 'migration_digest')) return false;
   const predecessor = [];
   const successorOwners = new Map();

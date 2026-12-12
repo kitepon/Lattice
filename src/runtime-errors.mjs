@@ -31,7 +31,6 @@ const DIAGNOSTICS_SCHEMA = 'lattice.runtime_error_diagnostics.v1';
 export const REPORTING_CONFIG_SCHEMA = 'lattice.runtime_error_reporting_config.v1';
 const PRODUCT = 'lattice';
 const STATE_VERSION = '1.0';
-const MAX_RECORDS = 256;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const LOCK_STALE_MS = 60_000;
 const LOCK_RETRY_MS = 100;
@@ -307,7 +306,7 @@ function validate(store) {
   if (!plain(store) || !exact(store, ['schema', 'next_sequence', 'acknowledged_through', 'records'])) throw Error('state_invalid');
   if (store.schema !== RUNTIME_ERRORS_SCHEMA || !Number.isSafeInteger(store.next_sequence) || store.next_sequence < 1
     || !Number.isSafeInteger(store.acknowledged_through) || store.acknowledged_through < 0 || store.acknowledged_through >= store.next_sequence
-    || !Array.isArray(store.records) || store.records.length > MAX_RECORDS) throw Error('state_invalid');
+    || !Array.isArray(store.records)) throw Error('state_invalid');
   const seen = new Set();
   let previous = 0;
   for (const record of store.records) {
@@ -401,11 +400,11 @@ function optionsFor(options) {
 }
 
 function requireCursor(value) { if (!Number.isSafeInteger(value) || value < 0) throw Error('invalid_cursor'); }
-function requireLimit(value) { if (!Number.isSafeInteger(value) || value < 1 || value > MAX_RECORDS) throw Error('invalid_limit'); }
+function requireLimit(value) { if (!Number.isSafeInteger(value) || value < 1) throw Error('invalid_limit'); }
 
 function snapshot(options = {}) {
   const afterCursor = options.afterCursor ?? 0;
-  const limit = options.limit ?? MAX_RECORDS;
+  const limit = options.limit ?? Number.MAX_SAFE_INTEGER;
   requireCursor(afterCursor);
   requireLimit(limit);
   const enabled = collectionEnabled(options);
@@ -432,7 +431,7 @@ function snapshot(options = {}) {
   };
 }
 
-export function runtimeErrorsSnapshot(afterCursor = 0, limit = MAX_RECORDS, options = {}) {
+export function runtimeErrorsSnapshot(afterCursor = 0, limit = Number.MAX_SAFE_INTEGER, options = {}) {
   return snapshot({ ...options, afterCursor, limit });
 }
 
@@ -487,7 +486,6 @@ export function recordRuntimeError(code, options = {}) {
       existing.resolved_at = null;
       existing.reason_code = null;
     } else {
-      if (store.records.length >= MAX_RECORDS) throw Error('store_overflow');
       store.records.push({
         product: PRODUCT, product_version: version, component: definition.component, error_code: code,
         message_template: definition.template, severity: severityOf(code, safeContext), fingerprint: key,

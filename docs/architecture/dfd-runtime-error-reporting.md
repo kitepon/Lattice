@@ -46,3 +46,9 @@ The auto child holds the delivery lock through the result and releases it on exi
 | `signer_refused`, `signer_failed` | not signed, not sent | pending | pacing retries it like a failed send; the total sent later may be larger |
 | `rejected` | BugHub answered 4xx (or the report is too large) | pending | pacing; the operator reads `reason` |
 | `unconfirmed` | no answer, 5xx, or a receipt that does not verify | pending | pacing; BugHub does not count the same total twice |
+
+## Limits (Owner ruling 2026-12-12)
+
+The local error store has no record cap (it was 256 and threw `store_overflow`, losing reports); records are deduplicated by fingerprint
+and expire by retention. `runtimeErrorsSnapshot` has no default limit. One report still carries at most 256 records (BugHub per-request
+intake); the rest go in the next report.

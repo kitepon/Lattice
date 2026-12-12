@@ -128,7 +128,7 @@ export async function canonicalRepositoryFingerprint(repoRoot) {
     ['for-each-ref', '--format=%(refname) %(objectname)'],
   ]) {
     const { stdout } = await execFileAsync('git', args, {
-      cwd: repoRoot, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+      cwd: repoRoot, encoding: 'utf8', maxBuffer: Infinity,
     });
     parts.push(stdout);
   }

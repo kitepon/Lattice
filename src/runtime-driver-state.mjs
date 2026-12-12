@@ -11,7 +11,6 @@ const DIGEST = /^[0-9a-f]{64}$/u;
 const IDENTIFIER = /^[0-9A-Za-z](?:[0-9A-Za-z._-]{0,127})$/u;
 const DESCRIPTOR_REF = /^supervisor\/(?:descriptor\.json|restart-candidates\/[0-9a-f]{64}\/descriptor\.json)$/u;
 const WAIT_KINDS = new Set(['frontier_dispatch', 'executor_completion']);
-const MAX_STATE_BYTES = 65_536;
 
 export class RuntimeDriverStateError extends Error {
   constructor(code, message) {
@@ -40,7 +39,6 @@ function validWaitingOn(value) {
     && WAIT_KINDS.has(value.kind)
     && Array.isArray(value.todo_ids)
     && value.todo_ids.length > 0
-    && value.todo_ids.length <= 256
     && value.todo_ids.every((todoId) => IDENTIFIER.test(todoId))
     && value.todo_ids.every((todoId, index) => index === 0 || value.todo_ids[index - 1] < todoId);
 }
@@ -136,8 +134,8 @@ export async function readRuntimeDriverState({ runDir } = {}) {
     if (error?.code === 'ENOENT') return null;
     fail('INVALID_RUN_STORE', 'driver stateを読めない');
   }
-  if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_STATE_BYTES) {
-    fail('INVALID_RUN_STORE', 'driver stateが安全なbounded regular fileでない');
+  if (!info.isFile() || info.isSymbolicLink()) {
+    fail('INVALID_RUN_STORE', 'driver stateが安全なregular fileでない');
   }
   let bytes;
   let value;

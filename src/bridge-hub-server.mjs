@@ -68,6 +68,7 @@ const HUB_PUBLIC_VISIBILITY_SCHEMA = 'lattice.bridge_hub_public_visibility.v1';
 const MAX_REGISTRATION_BODY_BYTES = 65_536;
 // SEC-163: the registry is read and parsed on every public GET, so its size is bounded. A terminal that is
 // already registered may keep refreshing; a new one is refused (typed 429) until expiry frees room.
+// Protects the registry file from being overwritten/evicted by unauthenticated registration floods; entries also expire by TTL, so the hub leaves the full state on its own.
 export const MAX_HUB_REGISTRY_ENTRIES = 4_096;
 export const MAX_HUB_TERMINALS = 256;
 export const MAX_HUB_TERMINALS_PER_ADDRESS = 16;

@@ -59,6 +59,7 @@ const SIGNER_OUTPUT_MAX_BYTES = 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 const RESPONSE_MAX_BYTES = 64 * 1024;
 const REPORT_MAX_BYTES = 512 * 1024;
+// Protects BugHub's per-request intake: one report carries at most this many records; the rest go in the next report.
 const REPORT_MAX_RECORDS = 256;
 // BugHubは端末×製品ごとに1分に1回まで受ける。届かなかった同じ中身の送り直しは1時間に1回まで。
 const MIN_ATTEMPT_INTERVAL_MS = 60_000;

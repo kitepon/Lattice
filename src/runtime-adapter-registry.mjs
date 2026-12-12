@@ -86,7 +86,7 @@ function validateRegistrationInput(value) {
     if (typeof value.binary_path !== 'string' || !path.isAbsolute(value.binary_path)) {
       inputFailure('binary_path_must_be_absolute', '/binary_path');
     }
-    if (!Array.isArray(value.argv) || value.argv.length > 64
+    if (!Array.isArray(value.argv)
       || !value.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0'))) {
       inputFailure('invalid_argv', '/argv');
     }
@@ -413,11 +413,6 @@ export async function registerRuntimeAdapter({
     ].sort((left, right) => (
       left.adapter_kind < right.adapter_kind ? -1 : left.adapter_kind > right.adapter_kind ? 1 : 0
     ));
-    if (entries.length > 256) {
-      fail('ADAPTER_REGISTRY_LIMIT_EXCEEDED', 'adapter registryは256件を超えられない', {
-        limit: 256,
-      });
-    }
     const registry = { schema: REGISTRY_SCHEMA, entries, registry_digest: '' };
     registry.registry_digest = selfDigest(registry, 'registry_digest');
     if (!validateAdapterRegistry(registry)) throw new TypeError('adapter registry生成不正');

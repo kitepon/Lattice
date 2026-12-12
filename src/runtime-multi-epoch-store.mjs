@@ -145,13 +145,13 @@ export function validateRuntimeFindingRecord(value) {
     'evidence_digests', 'finding_digest'])
     || finding.schema !== 'lattice.runtime_conflict_finding.v1'
     || !RUNTIME_CONFLICT_KINDS.includes(finding.kind)
-    || !Array.isArray(finding.todo_ids) || finding.todo_ids.length < 1 || finding.todo_ids.length > 256
+    || !Array.isArray(finding.todo_ids) || finding.todo_ids.length < 1
     || finding.todo_ids.some((todoId) => !TRANSACTION_ID.test(todoId))
     || new Set(finding.todo_ids).size !== finding.todo_ids.length
     || finding.todo_ids.some((todoId, index) => index > 0 && finding.todo_ids[index - 1] >= todoId)
     || !(finding.path === null || (typeof finding.path === 'string' && finding.path.length > 0))
     || !(finding.resource_id === null || TRANSACTION_ID.test(finding.resource_id))
-    || !Array.isArray(finding.evidence_digests) || finding.evidence_digests.length > 256
+    || !Array.isArray(finding.evidence_digests)
     || finding.evidence_digests.some((entry) => !HEX_DIGEST.test(entry))
     || new Set(finding.evidence_digests).size !== finding.evidence_digests.length
     || finding.evidence_digests.some((entry, index) => index > 0 && finding.evidence_digests[index - 1] >= entry)
@@ -174,10 +174,10 @@ export function validateRuntimeFindingCandidate(value) {
     'evidence_digests', 'candidate_digest'])
     || value.schema !== 'lattice.runtime_finding_candidate.v1'
     || !RUNTIME_CONFLICT_KINDS.includes(value.proposed_kind)
-    || !Array.isArray(value.todo_ids) || value.todo_ids.length < 1 || value.todo_ids.length > 256
+    || !Array.isArray(value.todo_ids) || value.todo_ids.length < 1
     || value.todo_ids.some((id) => !TRANSACTION_ID.test(id))
     || value.todo_ids.some((id, index) => index > 0 && value.todo_ids[index - 1] >= id)
-    || !Array.isArray(value.evidence_digests) || value.evidence_digests.length > 256
+    || !Array.isArray(value.evidence_digests)
     || value.evidence_digests.some((digest) => !HEX_DIGEST.test(digest))
     || value.evidence_digests.some((digest, index) => index > 0
       && value.evidence_digests[index - 1] >= digest)

@@ -9,8 +9,6 @@ import { isCanonicalUtcTimestamp } from './timestamp-contract.mjs';
 const SHA256 = /^[0-9a-f]{64}$/;
 const SHA1 = /^[0-9a-f]{40}$/;
 const IDENTIFIER = /^[0-9A-Za-z](?:[0-9A-Za-z._-]{0,127})$/;
-const MAX_COLLECTION = 256;
-const MAX_NODES_PER_PLAN = 8;
 
 // 人間向けaudit reasonは表示を偽装できる制御文字を拒否しつつ、通常のUnicode説明を保持する。
 const AUDIT_BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
@@ -219,7 +217,7 @@ function lineEntries(value) {
 // manual witness entryの判定は`explainRunRequest`だけが所有する。
 // 同じ規則をbooleanと診断の二箇所へ持たないための単一正本化（ADR 0123）。
 
-function boundedArray(value, predicate, { min = 0, max = MAX_COLLECTION } = {}) {
+function boundedArray(value, predicate, { min = 0, max = Infinity } = {}) {
   return Array.isArray(value)
     && value.length >= min
     && value.length <= max
@@ -349,7 +347,7 @@ export function explainRunRequest(value) {
   if (!identifier(value.repo.root_kind)) return reject('invalid_identifier', '/repo/root_kind');
   if (!exactRecord(value.capacity, ['executors'])) return reject('unexpected_or_missing_keys', '/capacity');
   if (!positiveInteger(value.capacity.executors)) return reject('not_a_positive_integer', '/capacity/executors');
-  if (!Array.isArray(value.todos) || value.todos.length < 1 || value.todos.length > MAX_COLLECTION) {
+  if (!Array.isArray(value.todos) || value.todos.length < 1) {
     return reject('bounded_collection_violation', '/todos');
   }
   for (const [index, todo] of value.todos.entries()) {
@@ -383,8 +381,7 @@ export function explainRunRequest(value) {
     // sensor_provenanceもfront-end adapter契約のshapeまで検査する（ADR 0123）。
     const provenanceAt = `${at}/sensor_provenance`;
     if (!exactRecord(witness.sensor_provenance, ['queries'])) return reject('unexpected_or_missing_keys', provenanceAt);
-    if (!Array.isArray(witness.sensor_provenance.queries)
-      || witness.sensor_provenance.queries.length > MAX_COLLECTION) {
+    if (!Array.isArray(witness.sensor_provenance.queries)) {
       return reject('bounded_collection_violation', `${provenanceAt}/queries`);
     }
     for (const [index, entry] of witness.sensor_provenance.queries.entries()) {
@@ -399,7 +396,7 @@ export function explainRunRequest(value) {
   // sensor_query_set／executor_capabilityは、runtime front-endとrun startが実際に要求する
   // shapeまで検査する。schemaで通ってから後段で落ちる契約分裂を残さない（ADR 0123）。
   if (!exactRecord(value.sensor_query_set, ['queries'])) return reject('unexpected_or_missing_keys', '/sensor_query_set');
-  if (!Array.isArray(value.sensor_query_set.queries) || value.sensor_query_set.queries.length > MAX_COLLECTION) {
+  if (!Array.isArray(value.sensor_query_set.queries)) {
     return reject('bounded_collection_violation', '/sensor_query_set/queries');
   }
   const queryIds = new Set();
@@ -525,7 +522,7 @@ export function validateRuntimePlan(value) {
       || !gitSha(plan.base_sha)
       || !boundedArray(plan.nodes, (node) => (
         exactRecord(node, ['todo_id']) && identifier(node.todo_id)
-      ), { min: 1, max: MAX_NODES_PER_PLAN })
+      ), { min: 1 })
       || !exactRecord(plan.claim, ['mode'])
       || plan.claim.mode !== 'exact_minimum'
       || !exactRecord(plan.capacity, ['executors'])
