@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.124.2 — 2026-12-12
+
+Fix `plan create` failing permanently on charts that already hold 256 plans, and leftover plan files after a failed activation. [PR #355](https://github.com/kitepon/Lattice/pull/355) · [#356](https://github.com/kitepon/Lattice/pull/356)
+
+- Plan: `validateTodoManifest` no longer caps manifest members or repositories at 256. Closed plans stay members, so a busy chart hit the cap and every `plan create` failed with `INTERNAL_FAILURE` "import activation manifest invalid". A chart of 257+ plans now activates the next plan.
+- Store: when a single-plan create fails after the pre-activation rename but before the manifest is written (manifest validation or the new `manifest_built` protocol stage), the renamed `plans/<key>/v<n>` bytes and staging are removed, so a retry with the same key succeeds instead of returning `REVISION_CONFLICT` `revision_bytes_conflict`. The cross-plan path is unchanged.
+
 ## 0.124.1 — 2026-12-09
 
 Fix detached MCP daemon startup contention false-alarm reporting and concurrent automatic runtime-error report 429s. [PR #352](https://github.com/kitepon/Lattice/pull/352) · [#353](https://github.com/kitepon/Lattice/pull/353)
