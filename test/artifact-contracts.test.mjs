@@ -321,7 +321,7 @@ test('canonical serialization is byte-stable and digest-bound', () => {
   assert.match(digestArtifact(value), /^[0-9a-f]{64}$/);
 });
 
-test('canonical serialization rejects non-JSON, unsafe, and oversized values', () => {
+test('canonical serialization rejects non-JSON and unsafe values', () => {
   const sparse = [];
   sparse[1] = 'value';
   const cyclic = {};
@@ -347,7 +347,6 @@ test('canonical serialization rejects non-JSON, unsafe, and oversized values', (
     sparse,
     cyclic,
     accessor,
-    'x'.repeat(16_385),
   ]) {
     assert.throws(() => canonicalizeArtifact(value), { name: 'TypeError' });
   }
@@ -384,9 +383,10 @@ test('plan input accepts the fixed RC1 fixture and rejects drift', async () => {
   backslash.query_set_ref = 'research\\query-set.json';
   assert.equal(validatePlanInput(backslash), false);
 
-  const oversized = clone(input);
-  oversized.todos[0].outcome = 'x'.repeat(4_097);
-  assert.equal(validatePlanInput(oversized), false);
+  // Text length has no cap (was 4,096 bytes).
+  const long = clone(input);
+  long.todos[0].outcome = 'x'.repeat(4_097);
+  assert.equal(validatePlanInput(long), true);
 });
 
 test('boundary manifest and verdict enforce exact typed evidence', () => {
