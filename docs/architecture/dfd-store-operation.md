@@ -1,10 +1,15 @@
-# Store operation evidence (L20 target)
+# Store operation evidence (L20)
 
-Design contract for Plan. Implementation follows CLI design. This extends
+Contract for [Plan](dfd-plan-operation.md). This extends
 [Store](modules/store/module.json) publication, with no change to lifecycle
 policy, existing responses or unscoped artifact schemas.
 
 ## Functions and data flow
+
+Waiting-chart resolution → appendPlanScopedEvent without operation context →
+ordinary chain publication. Bootstrap checks the shared .lattice parent before
+operations lookup and reports STORE_INCONSISTENT / unsafe_lattice_root
+for a non-directory, without staging a write.
 
 Authorized Plan → admitTodoOperation(scope, binding) → winner only → Plan
 validation and effect selection → existing Store writers with operation
@@ -105,9 +110,9 @@ receipt write required for visibility.
    the authority. Use the Todo lock for events, manifests and witness
    replacements, the notes lock for notes. Route today's unlocked
    writeTodoWitnessSet through this discipline, reusing held locks. For first
-   creation use the existing chart lock and staged root, with the intent
+   creation use the project transaction lock and staged root, with the intent
    outside that root. Use the same manifest slot for bootstrap and later Todo writers. Settle it under the initial Todo lock before
-   any successor can change the initial manifest. Preserve chart → Todo →
+   any successor can change the initial manifest. Preserve project → relations (when used) → Todo →
    notes order. Never hold a lock over a Plan callback that reacquires it.
 2. Compute exact before/after SHA-256 of the publication file (absence is
    distinct), chain coordinates, reference and binding digest. Equal bytes
@@ -169,3 +174,23 @@ after rollback, and race a scoped writer against restore. No rolled-back
 write may appear committed. Interrupt note batches at each rotation and
 scope boundary. Check public unknown with exactly the proven indices and
 original binding until full coverage, plus distinct collision and noop.
+
+## Storage layout and lock entry points
+
+The Store facade in todo-store.mjs exports the three calls above. Scoped writer entries take
+the project transaction lock at .lattice/.operation.lock before domain locks.
+The Git wrapper adds it first to holdStoreLocks and settles both slots before
+saving. Its callback cannot enter a scoped writer. The staged root uses the
+project lock for admission to publication, including competing initializers
+when operations exist. For scoped bootstrap the rename is irreversible:
+a later verification failure leaves the published root for recovery.
+The ordinary unscoped bootstrap retains its verification rollback.
+
+The operations directory contains one checksummed JSON file per key and
+todo.pending.json and notes.pending.json. Each slot binds the required IDs,
+preimage, postimage and relative authority path to the original record.
+Store domain lock entry settles that slot, including unscoped replacement.
+Read-only verification follows the selected member's predecessor chain to
+the original version and checks the corresponding journal, ledger, note
+or plan digest. Witness replacements retain their original artifact digest
+in the folded record. No projection cache participates in verification.

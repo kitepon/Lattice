@@ -213,6 +213,10 @@ async function removeClaim(claimPath, claimsPath) {
 // Re-entry is scoped to that transaction's async context, so a plain writer in the same process still waits.
 const heldByTransaction = new AsyncLocalStorage();
 
+export function transactionHoldsLock(lockPath) {
+  return heldByTransaction.getStore()?.has(path.resolve(lockPath)) ?? false;
+}
+
 /**
  * Takes every lock of `specs` (`{lockPath, ...withStoreLock options}`, in the given order) and runs `callback` holding them
  * all; `withStoreLock` calls for those paths made from inside `callback` run without taking them again. Other processes

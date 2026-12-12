@@ -9,7 +9,7 @@ import { renamePublishedFile, syncPublishedFile } from './fs-publish.mjs';
 import { normalizeCheckoutEol } from './todo-store-view.mjs';
 import { memoByFileIdentity } from './todo-version-memo.mjs';
 import { TODO_VERSION_COMPACT_FILE, readVersionCompact } from './todo-version-compact.mjs';
-import { publishDerivedPlanCache, readDerivedPlanCache } from './todo-store.mjs';
+import { publishDerivedPlanCache, readDerivedPlanCache, withTodoOperation, settleTodoOperation, publishTodoOperation } from './todo-store.mjs';
 
 import {
   TODO_LIMITS,
@@ -240,7 +240,10 @@ async function withNoteLock(repoRoot, callback) {
       }
     }
     await ensureNoteDirectory(root);
-    return await withStoreLock({ lockPath: path.join(root, '.write.lock'), createParent: false, waitMs: LOCK_WAIT_MS }, callback);
+    return await withStoreLock({ lockPath: path.join(root, '.write.lock'), createParent: false, waitMs: LOCK_WAIT_MS }, async (assertHeld) => {
+      await settleTodoOperation(repoRoot, 'notes');
+      return callback(assertHeld);
+    });
   }
   catch (error) {
     if (error instanceof StoreLockError) {
@@ -253,10 +256,15 @@ async function withNoteLock(repoRoot, callback) {
 
 /** lifecycle artifactsへ触れず、独立note chainだけへ1 eventを追記する。 */
 export async function appendTodoNote(options = {}) {
+  return withTodoOperation(options, appendTodoNoteUnderOperation);
+}
+
+async function appendTodoNoteUnderOperation(options) {
   const keys = [
     'repoRoot', 'projectId', 'planKey', 'planVersion', 'taskId', 'actor',
     'recordedAt', 'body', 'supersedes', 'eligibleSupersedes',
   ];
+  if (options.operation !== undefined) keys.push('operation');
   if (!exactRecord(options, keys)
     || !Array.isArray(options.eligibleSupersedes)
     || !options.eligibleSupersedes.every(isTodoDigest)
@@ -315,9 +323,9 @@ export async function appendTodoNote(options = {}) {
         + `-${chain.previous_segment_digest}-${segmentDigest}.jsonl`;
       await ensureNoteDirectory(paths.sealed);
       await atomicWrite(path.join(paths.sealed, name), chain.active_bytes);
-      await atomicWrite(paths.active, eventBytes);
+      await publishTodoOperation(options, paths.active, eventBytes, 'note', [event]);
     } else {
-      await atomicWrite(paths.active, Buffer.concat([chain.active_bytes, eventBytes]));
+      await publishTodoOperation(options, paths.active, Buffer.concat([chain.active_bytes, eventBytes]), 'note', [event]);
     }
     return event;
   });
@@ -333,7 +341,13 @@ export async function appendTodoNote(options = {}) {
  * `notes`: `[{taskId|null, actor, recordedAt, body}]`. Returns the events in input order.
  */
 export async function appendTodoNotes(options = {}) {
-  if (!exactRecord(options, ['repoRoot', 'projectId', 'planKey', 'planVersion', 'notes'])
+  return withTodoOperation(options, appendTodoNotesUnderOperation);
+}
+
+async function appendTodoNotesUnderOperation(options) {
+  if (!exactRecord(options, ['repoRoot', 'projectId', 'planKey', 'planVersion', 'notes',
+    ...(options.operation === undefined ? [] : ['operation']),
+    ...(typeof options.onProtocolStage === 'function' ? ['onProtocolStage'] : [])])
     || ![options.projectId, options.planKey, options.planVersion].every(isTodoIdentifier)
     || !Array.isArray(options.notes)
     || !options.notes.every((note) => exactRecord(note, ['taskId', 'actor', 'recordedAt', 'body'])
@@ -387,7 +401,7 @@ export async function appendTodoNotes(options = {}) {
           await assertHeld();
           if (active.length > 0 && active.length + bytes.length > TODO_LIMITS.journalSegmentBytes) {
             if (unwritten.length > 0) {
-              await atomicWrite(paths.active, active);
+              await publishTodoOperation(options, paths.active, active, 'note', events, { indices: unwritten });
               for (const done of unwritten) durable.add(done);
               unwritten = [];
             }
@@ -398,7 +412,7 @@ export async function appendTodoNotes(options = {}) {
               + `-${previousSegment}-${segmentDigest}.jsonl`;
             await ensureNoteDirectory(paths.sealed);
             await atomicWrite(path.join(paths.sealed, name), active);
-            await atomicWrite(paths.active, bytes);
+            await publishTodoOperation(options, paths.active, bytes, 'note', events, { indices: [index] });
             previousSegment = segmentDigest;
             active = bytes;
             durable.add(index);
@@ -409,7 +423,7 @@ export async function appendTodoNotes(options = {}) {
         }
         if (unwritten.length > 0) {
           await assertHeld();
-          await atomicWrite(paths.active, active);
+          await publishTodoOperation(options, paths.active, active, 'note', events, { indices: unwritten });
           for (const done of unwritten) durable.add(done);
         }
       }
