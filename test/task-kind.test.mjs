@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { completeCreateInput } from '../src/todo-authoring-input.mjs';
+import { splitTouches } from '../src/todo-declaration.mjs';
+import { validatePlanCreateInput } from '../src/project-cli.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '..', 'bin', 'lattice.mjs');
 const ENV = {
@@ -146,6 +149,13 @@ test('plan backchain --draft supports kind: "bug" on new and existing plans and 
       result: { capability: 'fixed', acceptance: 'tested' },
     }],
   }));
+  const draft = JSON.parse(await readFile(draft1, 'utf8'));
+  draft.final.task.kind = false;
+  await writeFile(draft1, JSON.stringify(draft));
+  const invalidFinal = run(root, ['plan', 'backchain', '--draft', 'draft1.json', '--json']);
+  assert.equal(invalidFinal.err.detail.pointer, '/final/task/kind');
+  draft.final.task.kind = 'bug';
+  await writeFile(draft1, JSON.stringify(draft));
   const pub1 = run(root, ['plan', 'backchain', '--draft', 'draft1.json', '--json']);
   assert.equal(pub1.status, 0, pub1.rawErr);
 
@@ -167,5 +177,28 @@ test('plan backchain --draft supports kind: "bug" on new and existing plans and 
   const tasks = openRead.out.store.members[0].plan.tasks;
   assert.equal(tasks.find((x) => x.task_id === 'fix1').kind, 'bug');
   assert.equal(tasks.find((x) => x.task_id === 'root2').kind, 'bug');
-  assert.equal(Object.hasOwn(tasks.find((x) => x.task_id === 'verify'), 'kind'), false);
+  assert.equal(tasks.find((x) => x.task_id === 'verify').kind, 'bug');
+});
+
+test('create schemas and CLI agree on task kind and preserve ordinary input digests', async () => {
+  for (const version of [4, 5, 6]) {
+    const schema = 'lattice.plan_create_input.v' + version;
+    const file = new URL('../docs/schemas/' + schema + '.schema.json', import.meta.url);
+    const { $defs: { task } } = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(task.required.includes('kind'), false);
+    assert.deepEqual(task.properties.kind.oneOf, [{ type: 'null' }, { enum: ['task', 'bug'] }]);
+    const complete = (extra) => completeCreateInput(splitTouches({
+      schema, plan_key: 'p1', phases: [{ phase_id: 'ph1', title: 'Phase' }],
+      tasks: [{ task_id: 't1', title: 'Fix', design_memo: 'memo', phase_id: 'ph1', ...extra }],
+    }).input, { env: ENV, now: new Date(0), projectId: 'test', planVersion: 'v1' });
+    const ordinary = complete({});
+    validatePlanCreateInput(ordinary);
+    for (const kind of [null, 'task']) assert.deepEqual(complete({ kind }), ordinary);
+    const bug = complete({ kind: 'bug' });
+    validatePlanCreateInput(bug);
+    assert.equal(bug.tasks[0].kind, 'bug');
+    assert.notEqual(bug.input_digest, ordinary.input_digest);
+    assert.throws(() => validatePlanCreateInput(complete({ kind: 'other' })),
+      (error) => error.detail.pointer === '/tasks/0/kind');
+  }
 });
