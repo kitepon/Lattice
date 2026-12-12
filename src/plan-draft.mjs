@@ -73,7 +73,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
   if (!Array.isArray(steps)) fail('draft_shape_invalid', '/steps', { expected: { type: 'array' } });
   if (plan !== null) {
     if (draft.final !== undefined) {
-      fail('final_on_existing_plan', '/final', { next_action: 'Name the goal-side task in steps[].before instead.' });
+      fail('final_on_existing_plan', '/final', { next_action: 'Use a step with goal: true and either task + result or task_id.' });
     }
     if (draft.base_plan_version !== undefined && draft.base_plan_version !== plan.plan_version) {
       fail('draft_base_stale', '/base_plan_version', {
@@ -217,7 +217,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
   for (const afters of joinAfter.values()) for (const id of afters) for (const f of ctasks.get(id)?.provides_feature_ids ?? []) joinNeeded.add(f);
   // Goals of a plan with no chain are its own sinks as they stand before the draft: an edit that cuts a branch off a goal
   // must not turn that branch into a new goal (it is reported as unused instead), and unrelated goals are not rewritten.
-  let goalIds = oldChain?.goal.required_feature_ids ?? (plan === null ? null
+  let goalIds = oldChain?.goal.required_feature_ids.slice() ?? (plan === null ? null
     : [...features.keys()].filter((id) => ![...features.values()].some((f) => f.requires_feature_ids.includes(id))
       && !joinNeeded.has(id)));
   if (plan === null) {
@@ -226,9 +226,18 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
   }
   for (const [index, step] of steps.entries()) {
     const pointer = `/steps/${index}`;
-    only(step, ['before', 'task', 'existing', 'unknown', 'result', 'for', 'after', 'unlink'], pointer, ['before', 'result']);
-    const befores = typeof step.before === 'string' ? [step.before] : step.before;
-    if (!Array.isArray(befores) || befores.length === 0 || !befores.every((id) => typeof id === 'string')) {
+    const goalStep = step?.goal === true;
+    if (goalStep && step.task_id !== undefined) {
+      only(step, ['goal', 'task_id', 'feature_id'], pointer);
+      const task = ensure(step.task_id, `${pointer}/task_id`);
+      push(goalIds, soleFeature(task, step.feature_id, `${pointer}/feature_id`));
+      touched.add(step.task_id);
+      continue;
+    }
+    if (goalStep) only(step, ['goal', 'task', 'result', 'after'], pointer, ['task', 'result']);
+    else only(step, ['before', 'task', 'existing', 'unknown', 'result', 'for', 'after', 'unlink'], pointer, ['before', 'result']);
+    const befores = goalStep ? [] : typeof step.before === 'string' ? [step.before] : step.before;
+    if (!Array.isArray(befores) || (!goalStep && befores.length === 0) || !befores.every((id) => typeof id === 'string')) {
       fail('draft_step_invalid', `${pointer}/before`, { expected: 'a task id, or a list of task ids that need this result' });
     }
     for (const before of befores) {
@@ -251,7 +260,9 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
       const consumer = ensure(before, `${pointer}/before`);
       return { before, consumer, feature: soleFeature(consumer, step.for, `${pointer}/for`) };
     });
-    const { featureId, provider } = await place(step, pointer, tasks.get(befores[0]).phase_id);
+    const { featureId, provider } = await place(step, pointer,
+      goalStep ? plan?.phases[0]?.phase_id ?? defaultPhase : tasks.get(befores[0]).phase_id);
+    if (goalStep) push(goalIds, featureId);
     if (provider.kind === 'task') touched.add(provider.task_id);
     for (const { before, consumer, feature } of consumers) {
       push(consumer.requires_feature_ids, featureId);

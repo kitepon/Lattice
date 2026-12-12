@@ -18,7 +18,7 @@ const WHY = {
   duplicate_result: (plan, task, related, capability) => `${[task, ...related].join(', ')} feed the same task of plan ${plan} with the identical result "${capability}"`,
 };
 const PROPOSED = {
-  unused_output: (plan, task) => `if it has no other purpose, retire it (lattice todo retire --plan ${plan} --task ${task} --reason <text>); otherwise link a task that needs its result with lattice plan backchain --draft`,
+  unused_output: (plan, task) => `if it has no other purpose, retire it (lattice todo retire --plan ${plan} --task ${task} --reason <text>); otherwise link a consumer or, if this is a goal result, include {"goal":true,"task_id":"${task}"} in steps with lattice plan backchain --draft`,
   goal_not_declared: (plan, task) => `declare the goal this branch serves with lattice plan backchain --template --plan ${plan} --json and --draft, or retire the branch (lattice todo retire --plan ${plan} --task ${task} --reason <text>)`,
   duplicate_result: () => 'keep one provider of the result and retire or re-link the other',
 };
