@@ -17,6 +17,8 @@ import {
   isTodoIdentifier,
   todoSelfDigest,
 } from './todo-contracts.mjs';
+import { openDisplayResult } from './todo-store-view.mjs';
+import { projectTodoTrees } from './todo-trees.mjs';
 import { projectTodoStatus, todoStatusBlockedReason, todoStatusTaskDisplay } from './todo-status.mjs';
 import { readTodoPlanNotesForStatus } from './todo-note-store.mjs';
 import { projectIndependenceFrontier } from './todo-independence.mjs';
@@ -323,6 +325,9 @@ async function resolveProjectState({ cwd, cliVersion, diagnoseStructureArtifacts
       parallelCandidates: await readTodoParallelCandidatesForStatus({ repoRoot, store, gitHead }),
       structureFinalizations: await readTodoStructureFinalizationsForStatus({ repoRoot, store }),
     });
+    const { trees } = openDisplayResult({ trees: projectTodoTrees(store) });
+    const openKeys = new Set(trees.flatMap(({ tasks }) => tasks.map(task => task.plan_key)));
+    const versions = new Map(store.members.map(({ plan }) => [plan.plan_key, plan.plan_version]));
     const activeRuns = todo.active_set.map((entry) => ({
       plan_key: entry.plan_key, task_id: entry.task_id, label: entry.label,
     }));
@@ -354,8 +359,8 @@ async function resolveProjectState({ cwd, cliVersion, diagnoseStructureArtifacts
       project: { root: repoRoot, git_head: gitHead(repoRoot), project_id: store.project_id },
       state,
       store: { ref: STORE_REF, absolute_path: storeAbsolute },
-      active_plans: todo.member_heads.map((entry) => ({
-        plan_key: entry.plan_key, plan_version: entry.plan_version,
+      active_plans: [...openKeys].sort().map((key) => ({
+        plan_key: key, plan_version: versions.get(key),
       })),
       active_runs: activeRuns,
       can_create_plan: true,

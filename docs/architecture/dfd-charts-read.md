@@ -46,7 +46,7 @@ silently:
 | K4 `lattice chart set [--name <text>] [--created-by <id>] [--no-code-lane <lane>[,<lane>...]] [--json]` (at least one; g3: `--no-code-lane` replaces the chart's `no_code_lanes`, `''` clears it, a non-identifier refuses `CHART_NAME_INVALID/chart_no_code_lane_invalid`) | Plan CLI (Alice); the list is stored by Store (`writeTodoChartMeta`) | K8 chart, `LATTICE_SEAT_ID` | `lattice.chart_set_result.v1` (adds `no_code_lanes`) |
 | K1 `lattice charts list [--json]` | Plan CLI (Alice) over Store `readTodoStoreDisplaySource` + `readTodoChartMeta` | `LATTICE_CHARTS_ROOT` | `lattice.charts_list_result.v1` |
 | K2 `lattice charts source [--project <id>]... [--json]` | Plan CLI (Alice) over Store `readTodoStoreDisplaySource` | `LATTICE_CHARTS_ROOT`, chosen ids | `lattice.charts_source_result.v1` |
-| K3 `projectTodoTrees(store)` in `todo display read` | Plan/lifecycle (Alice) | one Store view | `trees` (a100, 0.100.0) |
+| K3 `projectTodoTrees(store)` in `todo display read` and [status](dfd-display-trees.md) | Plan/lifecycle (Alice) | one Store view | `trees` (a100, 0.100.0) |
 | K7 `lattice chart repo bind|sync` | Plan CLI (Alice) over git and the bundled sensor | K8 chart | `lattice.chart_repo_result.v1` |
 | Caller: list, header ring, cards, change detection, naming, code chart refresh | BellTeam module (Flora) | the JSON above | its screen and MCP results |
 

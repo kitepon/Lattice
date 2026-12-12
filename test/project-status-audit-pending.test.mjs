@@ -76,7 +76,7 @@ async function workspace(context) {
       '--evidence', '.lattice/evidence.json'], ACTOR_ENV);
     assert.equal(done.status, 0, `${done.stdout}${done.stderr}`);
   };
-  return { root, evidence, discovery, finish };
+  return { root, input, discovery, finish };
 }
 
 test('監査前が在ってもready frontierとactive_runが優先される', async (context) => {
@@ -116,6 +116,7 @@ test('ready taskが尽きても監査前が在れば残作業なしと答えな�
   assert.equal(result.state, 'ready');
   assert.equal(result.schema, 'lattice.project_status.v1');
   assert.deepEqual(result.active_runs, []);
+  assert.deepEqual(result.active_plans, []);
 
   // 案内は`<text>`を埋めればそのまま実行でき、phase-1を監査なしで閉じる。
   const guided = run(root, result.next_action.command.replace('<text>', 'finished').split(' ').slice(1), ACTOR_ENV);
@@ -125,7 +126,7 @@ test('ready taskが尽きても監査前が在れば残作業なしと答えな�
 });
 
 test('監査が着けばno_ready_taskへ戻る', async (context) => {
-  const { root, evidence, discovery, finish } = await workspace(context);
+  const { root, input, discovery, finish } = await workspace(context);
   finish('T1');
   finish('T2');
   assert.equal(discovery().next_action.reason, 'audit_pending');
@@ -144,4 +145,16 @@ test('監査が着けばno_ready_taskへ戻る', async (context) => {
   const result = discovery();
   assert.equal(result.next_action.reason, 'no_ready_task');
   assert.equal(result.state, 'ready');
+  assert.deepEqual(result.active_plans, []);
+
+  input.plan_key = 'open';
+  input.input_digest = todoSelfDigest(input, 'input_digest');
+  await writeFile(path.join(root, '.lattice', 'open.json'), canonicalizeTodoArtifact(input));
+  const created = run(root, ['plan', 'create', '--input', '.lattice/open.json']);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const display = run(root, ['todo', 'display', 'read', '--open', '--json']);
+  assert.equal(display.status, 0, display.stdout + display.stderr);
+  const keys = new Set(JSON.parse(display.stdout).trees.flatMap(tree => tree.tasks.map(task => task.plan_key)));
+  assert.deepEqual([...keys], ['open']);
+  assert.deepEqual(discovery().active_plans, [...keys].map(key => ({ plan_key: key, plan_version: 'v1' })));
 });
