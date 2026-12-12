@@ -21,6 +21,22 @@ const MANIFEST = path.join('.lattice', 'todo', 'manifest.json');
 // Relative file arguments keep meaning the caller's cwd after K8 moves the process into the chart.
 const FILE_FLAGS = new Set(['--input', '--draft', '--plan-input', '--review']);
 const runGit = promisify(execFile);
+// A fetch killed by SIGKILL (the host's 120 s sync limit) leaves its partial `tmp_pack_*`, a full download wasted each time.
+// Our own fetch stops first, by SIGTERM, which git cleans up after; anything older than the grace is a dead fetch's.
+const FETCH_LIMIT_MS = 90_000;
+const STALE_TMP_PACK_MS = 10 * 60_000;
+
+/** Remove `tmp_pack_*` partial packs no live fetch can still be writing; returns how many. */
+export async function sweepStaleTmpPacks(dir, { now = Date.now(), graceMs = STALE_TMP_PACK_MS } = {}) {
+  const packDir = path.join(dir, '.git', 'objects', 'pack');
+  let removed = 0;
+  for (const name of await readdir(packDir).catch(() => [])) {
+    if (!name.startsWith('tmp_pack_')) continue;
+    const stat = await lstat(path.join(packDir, name)).catch(() => null);
+    if (stat?.isFile() && now - stat.mtimeMs > graceMs) removed += await rm(path.join(packDir, name), { force: true }).then(() => 1, () => 0);
+  }
+  return removed;
+}
 
 /** A project id names one direct child of the charts root, never a path. */
 function isChartId(id) {
@@ -328,8 +344,8 @@ async function chartRepoSync({ cwd, env }) {
       next_action: 'lattice chart repo bind --url <url> --branch <branch>' } });
   }
   const { url, branch } = meta.repo;
-  const git = async (step, args) => {
-    try { return (await runGit('git', args, { cwd: dir })).stdout.trim(); } catch (error) {
+  const git = async (step, args, options = {}) => {
+    try { return (await runGit('git', args, { cwd: dir, ...options })).stdout.trim(); } catch (error) {
       throw Object.assign(new Error(String(error?.stderr || error?.message).trim().split('\n')[0]), { step });
     }
   };
@@ -358,7 +374,9 @@ async function chartRepoSync({ cwd, env }) {
       await optional(['config', '--unset-all', key]);
     }
     const head = await optional(['rev-parse', '--verify', '--quiet', 'HEAD']);
-    await git('fetch', ['fetch', '--quiet', ...(head === null ? ['--depth=1'] : []), '--no-tags', url, branch]);
+    await sweepStaleTmpPacks(dir);
+    await git('fetch', ['fetch', '--quiet', ...(head === null ? ['--depth=1'] : []), '--no-tags', url, branch],
+      { timeout: FETCH_LIMIT_MS, killSignal: 'SIGTERM' });
     const tip = await git('fetch', ['rev-parse', 'FETCH_HEAD']);
     if (head !== null && head !== tip && head !== accepted) return result('diverged', { tip, accepted_tip: accepted });
     if (head !== tip) await git('checkout', ['checkout', '--quiet', '-B', branch, tip]);
