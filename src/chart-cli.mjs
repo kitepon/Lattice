@@ -65,7 +65,7 @@ async function lstatOrNull(target) {
  * failure). Throws `CHART_PATH_INVALID` (named protection: writes outside the root or through a link) or
  * `CHART_NOT_FOUND` (protection: a read would otherwise run on the caller's cwd, the wrong chart; self-exit: create it).
  */
-export async function enterAddressedChart({ env, argv, cwd }) {
+export async function enterAddressedChart({ env, argv, cwd, draftInput = null }) {
   const rootValue = env[TODO_CHARTS_ROOT_ENV];
   const id = env[PROJECT_ID_ENV];
   if (typeof rootValue !== 'string' || rootValue === '' || typeof id !== 'string' || id === '') return null;
@@ -77,7 +77,7 @@ export async function enterAddressedChart({ env, argv, cwd }) {
   }
   let stat = await lstatOrNull(dir);
   let created = null;
-  if (stat === null && (createsChart(argv) || await startsNewPlanDraft(argv, cwd))) {
+  if (stat === null && (createsChart(argv) || (draftInput ? Boolean(draftInput.final) : await startsNewPlanDraft(argv, cwd)))) {
     await mkdir(root, { recursive: true });
     try {
       await mkdir(dir, { mode: 0o700 });

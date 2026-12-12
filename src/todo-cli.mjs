@@ -1,3 +1,4 @@
+import { publication, scoped, resolvedText } from './plan-operation.mjs';
 import {
   createTodoReadiness, listAllTodoConnections, listTodoConnections, retireStateConflict, validateProspectiveEvent,
 } from './todo-readiness.mjs';
@@ -344,7 +345,7 @@ const PREDECESSOR_FLAG_SPEC = Object.freeze({ known: ['plan', 'task', 'after', '
 const UPDATE_FLAG_SPEC = Object.freeze({ known: ['plan', 'task', 'title', 'design-memo', 'reason'], required: ['plan', 'task', 'reason'] });
 const CONNECT_FLAG_SPEC = Object.freeze({ known: ['plan', 'task', 'to', 'reason'], required: ['plan', 'task', 'to', 'reason'] });
 // a18: one spec per write command is both its parser and the explanation of its refusal.
-const TODO_FLAG_SPECS = Object.freeze({
+export const TODO_FLAG_SPECS = Object.freeze({
   start: Object.freeze({
     known: ['plan', 'task', 'parallel-frontier', 'override-reason', 'serial-confirmed', 'rebind', 'reason'],
     required: ['plan', 'task'],
@@ -589,7 +590,7 @@ function atomicStoreCommitUnsupported(stderr, argv) {
     }, guidanceContext(argv));
 }
 
-function resolveRepoRoot(cwd) {
+export function resolveRepoRoot(cwd) {
   try {
     // gitはWindowsでもforward slashを返すため、OS nativeへ正規化する（runtime-cliと同じ規律）。
     // trimは末尾空白のrepo rootを改変するのでnewlineだけを剥がす。
@@ -627,7 +628,8 @@ function selectNoteTask(member, requestedTaskId) {
   return matches[0];
 }
 
-async function readNoteTextInput(repoRoot, inputRef) {
+export async function readNoteTextInput(repoRoot, inputRef) {
+  if (scoped()) return resolvedText(inputRef);
   // a23: the text is stored in the journal, so (like plan input) a file outside the repo is read too.
   const located = await resolveAuthoringInputPath(repoRoot, inputRef, { inlineFlag: '--message', allowOutsideRepo: true });
   const bytes = await readFile(located.absolute);
@@ -638,7 +640,7 @@ async function readNoteTextInput(repoRoot, inputRef) {
   catch { throw new TodoStoreError('INPUT_UNREADABLE', 'note_input_invalid_utf8'); }
 }
 
-async function readTestResultInput(repoRoot, inputRef) {
+export async function readTestResultInput(repoRoot, inputRef) {
   const result = await readNoteTextInput(repoRoot, inputRef);
   if (!isTodoTestResult(result)) {
     throw new TodoStoreError('INVALID_TEST_RESULT', 'test_result_must_be_non_empty_markdown', undefined, {
@@ -740,7 +742,8 @@ async function readRevisionInput(repoRoot, inputRef, {
  * One-version alias: `--evidence <file>` stands for `--message <text>` with the file's text. No blob is written
  * and no descriptor is built; the text is the record.
  */
-async function readEvidenceText(repoRoot, evidenceRef, { inlineFlag = '--message' } = {}) {
+export async function readEvidenceText(repoRoot, evidenceRef, { inlineFlag = '--message' } = {}) {
+  if (scoped()) return resolvedText(evidenceRef);
   const located = await resolveAuthoringInputPath(repoRoot, evidenceRef, { inlineFlag });
   const bytes = await readFile(located.absolute);
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
@@ -907,7 +910,7 @@ async function mutate({
     eventPayload = { done_mode: 'authored', imported: false, message, ...(testResult === null ? {} : { test_result: testResult }) };
   }
   const { event, snapshot, plan, phases } = await appendTodoEvent({
-    validateProspectiveEvent: validator,
+    ...publication('event'), validateProspectiveEvent: validator,
     repoRoot,
     writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
     planKey,
@@ -1647,7 +1650,7 @@ export async function rebindCarriedStarts({ repoRoot, env, store, planKey, tasks
   const writer = createTodoStoreWriter({ caller: 'g5-authoring' });
   for (const { task_id: taskId, actor } of tasks) {
     try {
-      await appendTodoEvent({ validateProspectiveEvent: validator, repoRoot, writer, planKey,
+      await appendTodoEvent({ ...publication('rebind', taskId), validateProspectiveEvent: validator, repoRoot, writer, planKey,
         event: { kind: 'start', task_id: taskId, actor: actor ?? resolveTodoActor(env),
           payload: { start_mode: 'rebind', reason } } });
     } catch (error) {
@@ -1990,7 +1993,7 @@ async function dependencyConnectLedger({
 async function appendLedgerEdge({ repoRoot, env, store, from, to, reason }) {
   const { event } = await appendTodoEvent({
     validateProspectiveEvent,
-    repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }), planKey: to.plan_key,
+    ...publication('event'), repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }), planKey: to.plan_key,
     event: {
       kind: 'cross_plan_dependency', actor: resolveTodoActor(env), payload: { from, to, reason },
     },
@@ -2096,7 +2099,7 @@ async function dependencyDisconnectLedger({
     .some((event) => event.event_digest === target.event_digest));
   const { event } = await appendTodoEvent({
     validateProspectiveEvent,
-    repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }), planKey: owner.plan.plan_key,
+    ...publication('event'), repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }), planKey: owner.plan.plan_key,
     event: {
       kind: 'cross_plan_dependency_removed', actor: resolveTodoActor(env),
       payload: { target_event_digest: target.event_digest, reason },
@@ -2129,7 +2132,7 @@ function retiredDependencyCommand(stderr, operation, flags, result) {
 // ([connect flow](../docs/architecture/dfd-connect.md)): each refuses the other's target and names the right command.
 
 /** `<plan>/<task>` (this chart); `<project>/<plan>/<task>` or a `task:`/`schedule:` target are another chart or a schedule. */
-function parsePredecessorTarget(text, projectId) {
+export function parsePredecessorTarget(text, projectId) {
   if (typeof text !== 'string') return null;
   if (/^schedule:/u.test(text)) return { sameChart: false };
   const parts = text.replace(/^task:/u, '').split('/');
@@ -2962,6 +2965,7 @@ async function appendNote({ repoRoot, env, planKey, taskId, message, inputRef, s
       : source.project().history.filter(({ scope }) => scope === 'task').map(({ event_digest: digest }) => digest);
   }
   const event = await appendTodoNote({
+    ...publication('note'),
     repoRoot,
     projectId: store.project_id,
     planKey,
@@ -4303,7 +4307,7 @@ async function declareTaskRow({ repoRoot, planKey, taskId, flags, observable, st
     const known = new Set(observed.paths);
     let outcome = null;
     let stale = null;
-    await transactTodoRelations({ repoRoot, planKey, writer, update: ({ witnessSet, openRelations, unfinishedTaskIds }) => {
+    await transactTodoRelations({ ...publication('declare', taskId), repoRoot, planKey, writer, update: ({ witnessSet, openRelations, unfinishedTaskIds }) => {
       const { draft, keep } = draftFor(witnessSet, unfinishedTaskIds);
       const missingPaths = buildWitnessObservationQuerySet(draft).paths.filter((target) => !known.has(target));
       const needed = neededAnchors(witnessSet?.plan_key === planKey ? witnessSet.manual_witness : {}, taskId, mine);
@@ -6258,6 +6262,7 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
         ? await commitTodoStoreMutation({ repoRoot, argv, action, env })
         : await action(repoRoot);
     } catch (error) {
+      if (scoped()) throw error;
       if (claimsDashboard) await ensureActiveProjectDashboard({ repoRoot, env, stderr });
       throw error;
     }
@@ -6271,6 +6276,7 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     }
     return 0;
   } catch (error) {
+    if (scoped()) throw error;
     if (error instanceof TodoStoreError || (typeof error?.code === 'string'
       && error.detail !== null && typeof error.detail === 'object')) {
       return typedFailure(stderr, error, guidanceContext(argv, env));
