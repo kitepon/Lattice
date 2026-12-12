@@ -421,3 +421,13 @@ for (const destinationState of ['complete', 'empty', 'unknown', 'symlink', 'abse
     `], { timeout: 15_000 });
   });
 }
+
+test('a chart past 256 plans still activates the next plan (members have no count cap)', async (t) => {
+  const root = await fixture(t);
+  for (let i = 1; i <= 256; i += 1) {
+    const key = `plan-${String(i).padStart(3, '0')}`;
+    await appendAuthoredTodoPlan(request(root, { plan: plan(key) }));
+  }
+  const store = await readTodoStore({ repoRoot: root });
+  assert.equal(store.members.length, 257);
+});
