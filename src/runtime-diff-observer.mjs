@@ -18,7 +18,7 @@ import { digestArtifact } from './artifact-contracts.mjs';
  * - commit・branch作成等の禁止操作はHEAD driftとして検出しfail loudする。
  */
 
-const MAX_DIFF_ENTRIES = 256;
+// Protects memory: a changed file is read whole into the checkpoint; a larger one is refused, not truncated.
 const MAX_TRACKED_FILE_BYTES = 4_194_304;
 const GIT_SHA1 = /^[0-9a-f]{40}$/;
 const LINE_ID = /^[0-9A-Za-z](?:[0-9A-Za-z._-]{0,127})$/;
@@ -68,7 +68,8 @@ function run(command, args, cwd, { allowExitCodes = [0] } = {}) {
 }
 
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
-const MAX_PATH_BYTES = 1_024;
+// Protects against paths no filesystem accepts (Linux PATH_MAX).
+const MAX_PATH_BYTES = 4_096;
 
 // receipt契約（runtime-contracts repoRelativePath）と同じbyte-safe規律を使う。
 function safeRelativePath(value) {
@@ -188,9 +189,6 @@ export async function captureWorktreeDiff(options = {}) {
     for (let index = 0; index + 1 < fields.length; index += 2) {
       entries.push({ path: fields[index + 1], code: `${fields[index][0]} ` });
     }
-  }
-  if (entries.length > MAX_DIFF_ENTRIES) {
-    fail(`diff entry数が上限を超える: ${entries.length}`);
   }
   const expanded = entries;
   const seen = new Set();

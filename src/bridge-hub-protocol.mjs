@@ -30,7 +30,6 @@
  */
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
-const MAX_PROJECT_IDS = 256;
 
 /** Suggested terminal heartbeat cadence. Not part of the wire contract — the hub
  * owns both constants and can retune them without a protocol version bump. */
@@ -51,7 +50,7 @@ function identifier(value) {
   return typeof value === 'string' && IDENTIFIER.test(value);
 }
 
-function uniqueIdentifierArray(value, { min = 0, max = MAX_PROJECT_IDS } = {}) {
+function uniqueIdentifierArray(value, { min = 0, max = Infinity } = {}) {
   return Array.isArray(value) && value.length >= min && value.length <= max
     && value.every(identifier) && new Set(value).size === value.length;
 }

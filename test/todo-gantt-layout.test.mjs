@@ -565,18 +565,17 @@ test('2,000 tasks / 8,000 unique edges layout completes within the suite content
   assert.ok(elapsed < 10_000, `layout took ${elapsed.toFixed(1)}ms`);
 });
 
-test('task overflow draws the first 2,000 in ref order and says what was left out', () => {
+test('task counts past the old 2,000 cap are all drawn, with their edges and no notice', () => {
   const tasks = Array.from({ length: 2_001 }, (_, index) => ({ id: `T${String(index).padStart(4, '0')}`, lane: 'lane' }));
   const input = fixture([{ plan_key: 'plan', tasks }], [dependency(ref('T0000'), ref('T2000'))]);
   const result = layoutOf(input, { scope: 'all' });
-  assert.equal(result.nodes.length, 2_000);
-  assert.equal(result.nodes.some((node) => node.ref.task_id === 'T2000'), false);
-  assert.equal(result.edges.length, 0, 'an edge touching a dropped task is dropped with it');
-  assert.deepEqual(result.notices.map(({ code, detail }) => [code, detail.task_count, detail.dropped_task_count]),
-    [['TODO_SCALE_EXCEEDED', 2_001, 1]]);
+  assert.equal(result.nodes.length, 2_001);
+  assert.equal(result.nodes.some((node) => node.ref.task_id === 'T2000'), true);
+  assert.equal(result.edges.length, 1, 'the edge to the 2,001st task is drawn');
+  assert.equal(result.notices, undefined);
 });
 
-test('edge overflow draws the first 8,000 in edge-key order and says what was left out', { timeout: 15_000 }, () => {
+test('edge counts past the old 8,000 cap are all drawn with no notice', { timeout: 15_000 }, () => {
   const tasks = Array.from({ length: 2_000 }, (_, index) => ({ id: `T${String(index).padStart(4, '0')}`, lane: 'lane' }));
   const edges = [];
   for (let distance = 1; edges.length < 8_001; distance += 1) {
@@ -585,9 +584,8 @@ test('edge overflow draws the first 8,000 in edge-key order and says what was le
     }
   }
   const result = layoutOf(fixture([{ plan_key: 'plan', tasks }], edges), { scope: 'all' });
-  assert.equal(result.metrics.edge_count, 8_000);
-  assert.deepEqual(result.notices.map(({ code, detail }) => [code, detail.edge_count, detail.dropped_edge_count]),
-    [['TODO_SCALE_EXCEEDED', 8_001, 1]]);
+  assert.equal(result.metrics.edge_count, 8_001);
+  assert.equal(result.notices, undefined);
 });
 
 test('a dependency cycle is drawn without the edges that point back, and named', () => {

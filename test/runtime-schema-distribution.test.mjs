@@ -67,6 +67,15 @@ function validRequest(overrides = {}) {
   return request;
 }
 
+test('run request has no todo-count cap (was 256)', () => {
+  const todoIds = Array.from({ length: 300 }, (_, index) => `T${String(index).padStart(4, '0')}`);
+  const request = validRequest({
+    todos: todoIds.map((todoId) => ({ todo_id: todoId })),
+    manual_witness: Object.fromEntries(todoIds.map((todoId) => [todoId, witness()])),
+  });
+  assert.equal(explainRunRequest(request).valid, true);
+});
+
 test('runtime schemaは配布物のfilesへ含まれる', async () => {
   const manifest = JSON.parse(await readFile(PACKAGE, 'utf8'));
   for (const title of [

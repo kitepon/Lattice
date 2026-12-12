@@ -183,6 +183,7 @@ async function requireLegacyRunMode(runDir, operation) {
  * producer非依存の`verifySchedulabilityPlanV2`で再計算する（成功条件5）。
  */
 
+// Protects memory from an oversized external input file (real requests are KBs).
 const MAX_INPUT_BYTES = 8_388_608;
 const COMPILE_RESULT_SCHEMA = 'lattice.plan_compile_result.v1';
 const VERIFY_RESULT_SCHEMA = 'lattice.plan_verify_result.v1';

@@ -52,6 +52,7 @@ const ID = /^[0-9A-Za-z](?:[0-9A-Za-z._-]{0,127})$/u;
 const SHA1 = /^[0-9a-f]{40}$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
+// Protects memory from an oversized external intake file.
 const MAX_FILE_BYTES = 8_388_608;
 
 export class PullRunError extends Error {

@@ -29,6 +29,7 @@ const RUNTIME_CONTROL_OUTCOMES = Object.freeze({
 });
 const ARTIFACT_CONTROL_OPERATIONS = new Set(['finding_record', 'recompile']);
 const DIGEST_REFERENCE_OPERATIONS = new Set(['conflict']);
+// Protects memory from an oversized artifact on the controller socket (external input).
 const MAX_CONTROL_ARTIFACT_BYTES = 8_388_608;
 
 const WIRES = Object.freeze({
@@ -103,7 +104,7 @@ function exact(value, fields) {
 function digest(value) { return typeof value === 'string' && SHA256.test(value); }
 function identifier(value) { return typeof value === 'string' && ID.test(value); }
 function uniqueSortedDigests(value) {
-  return Array.isArray(value) && value.length <= 256 && value.every(digest)
+  return Array.isArray(value) && value.every(digest)
     && value.every((entry, index) => index === 0 || value[index - 1] < entry);
 }
 function selfValid(value, field) {
@@ -203,7 +204,7 @@ export function validateControllerRegistration(value) {
 export function validateAdapterRegistry(value) {
   return exact(value, ['schema', 'entries', 'registry_digest'])
     && value.schema === 'lattice.runtime_adapter_registry.v1'
-    && Array.isArray(value.entries) && value.entries.length > 0 && value.entries.length <= 256
+    && Array.isArray(value.entries) && value.entries.length > 0
     && value.entries.every((entry) => exact(entry, ['adapter_kind', 'launch_descriptor_ref', 'launch_descriptor_digest'])
       && identifier(entry.adapter_kind) && typeof entry.launch_descriptor_ref === 'string'
       && entry.launch_descriptor_ref === `.lattice/runtime/adapter-registry/descriptors/${entry.adapter_kind}.json`
@@ -218,7 +219,7 @@ export function validateAdapterLaunchDescriptor(value) {
   if (!exact(value, ['schema', 'adapter_kind', 'launch_kind', 'binary_path', 'binary_digest', 'binary_identity', 'argv', 'config_ref', 'config_digest', 'endpoint', 'capabilities_digest', 'descriptor_digest'])
     || value.schema !== 'lattice.runtime_adapter_launch_descriptor.v1'
     || !identifier(value.adapter_kind) || !['host_binary', 'existing_endpoint'].includes(value.launch_kind)
-    || !Array.isArray(value.argv) || value.argv.length > 64 || !value.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0'))
+    || !Array.isArray(value.argv) || !value.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0'))
     || !digest(value.capabilities_digest) || !selfValid(value, 'descriptor_digest')) return false;
   if (value.launch_kind === 'host_binary') {
     return typeof value.binary_path === 'string' && value.binary_path.startsWith('/')
@@ -325,7 +326,7 @@ function validateRuntimeControlResult(value) {
     && Number.isSafeInteger(value.active_epoch) && value.active_epoch > 0
     && (value.staged_epoch === null
       || (Number.isSafeInteger(value.staged_epoch) && value.staged_epoch > 0))
-    && Array.isArray(value.unmet) && value.unmet.length <= 256
+    && Array.isArray(value.unmet)
     && value.unmet.every((entry) => typeof entry === 'string' && entry.length > 0)
     && (value.operation !== 'finding_record' || value.outcome !== 'recorded'
       || digest(value.finding_digest))
@@ -383,7 +384,6 @@ export function validateControllerResponse(operation, value, expectedRequestId =
     && digest(value.observation.payload_digest) && selfValid(value.observation, 'observation_digest')
     && value.observation_digest === value.observation.observation_digest;
   if (operation === 'inventory') return Array.isArray(value.running_bindings)
-    && value.running_bindings.length <= 4096
     && value.running_bindings.every(validateProtocolRunningBinding)
     && value.running_bindings.every((binding, index) => index === 0
       || value.running_bindings[index - 1].todo_id < binding.todo_id)

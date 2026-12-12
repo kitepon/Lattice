@@ -45,7 +45,7 @@ function exact(value, keys) {
     && actual.every((key, index) => key === expected[index]);
 }
 function sortedUniqueDigests(value) {
-  return Array.isArray(value) && value.length <= 256 && value.every(digest)
+  return Array.isArray(value) && value.every(digest)
     && new Set(value).size === value.length
     && value.every((entry, index) => index === 0 || value[index - 1] < entry);
 }
@@ -276,7 +276,7 @@ function pathsFor(runDir, generation, controlEventsPath = null) {
 }
 
 function validateControlJournal(value) {
-  if (!Array.isArray(value) || value.length > 100_000) return false;
+  if (!Array.isArray(value)) return false;
   return value.every((event, index) => (
     exact(event, ['schema', 'run_id', 'sequence', 'previous_digest', 'kind', 'session_nonce_digest', 'payload', 'recorded_at', 'event_digest'])
     && event.schema === 'lattice.runtime_control_event.v1'

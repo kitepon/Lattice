@@ -854,14 +854,13 @@ test('task/edge scale limit accepts 2,000/8,000 and rejects N+1', { timeout: 15_
   const rendered = renderFixture(atLimit);
   assert.equal((rendered.html.match(/<g class="dependency-edge(?: |")/gu) ?? []).length, 8_000);
   assert.ok(rendered.html_bytes > 0 && rendered.html_bytes <= TODO_GANTT_HTML_MAX_BYTES);
-  // u03 D-gantt: past the limit the page is still drawn, with a visible notice.
+  // Task and edge counts have no cap: past the old 2,000 / 8,000 everything is drawn, with no notice.
   const overTasks = renderFixture(readFixture(2_001));
-  assert.deepEqual(overTasks.notices.map(({ code }) => code), ['TODO_SCALE_EXCEEDED']);
-  assert.ok(overTasks.html.includes('data-render-notices') && overTasks.html.includes('<code>TODO_SCALE_EXCEEDED</code>'));
-  assert.equal(overTasks.html.includes('"T2000"'), true, 'the dropped task stays reachable in the task index');
+  assert.deepEqual(overTasks.notices, []);
+  assert.equal(overTasks.html.includes('"T2000"'), true);
   const overEdges = renderFixture(readFixture(2_000, edges));
-  assert.equal((overEdges.html.match(/<g class="dependency-edge(?: |")/gu) ?? []).length, 8_000);
-  assert.equal(overEdges.notices[0].detail.edge_count, 8_001);
+  assert.equal((overEdges.html.match(/<g class="dependency-edge(?: |")/gu) ?? []).length, 8_001);
+  assert.deepEqual(overEdges.notices, []);
   assert.equal(renderFixture(atLimit).html.includes('data-render-notices'), false);
 });
 

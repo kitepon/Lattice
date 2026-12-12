@@ -4,8 +4,6 @@ import { projectTodoCrossPlanDependencies } from './todo-store.mjs';
 import { projectTodoChainV1 } from './todo-chain.mjs';
 import { createTodoReadiness } from './todo-readiness.mjs';
 
-const TASK_LIMIT = 2_000;
-const EDGE_LIMIT = 8_000;
 const SWEEP_ROUNDS = 4;
 // A notice names at most this many refs; the count always covers all of them.
 const NOTICE_SAMPLE = 20;
@@ -195,17 +193,6 @@ function normalizeInput(readModel) {
       });
     }
   }
-  const droppedKeys = new Set(); // 上限で描かないtask。端点に持つ辺は黙って除く（通知は件数で済む）
-  if (nodesByKey.size > TASK_LIMIT) {
-    const kept = [...nodesByKey.values()].sort((left, right) => compareRefs(left.ref, right.ref));
-    for (const node of kept.slice(TASK_LIMIT)) { nodesByKey.delete(node.key); droppedKeys.add(node.key); }
-    notices.push({
-      code: 'TODO_SCALE_EXCEEDED',
-      message: `工程数が上限を超えたため、並び順の先頭${TASK_LIMIT}件だけを描いています（${droppedKeys.size}件を除外）`,
-      detail: { task_count: kept.length, task_limit: TASK_LIMIT, dropped_task_count: droppedKeys.size },
-    });
-  }
-
   const edgeMap = new Map();
   const skippedEdges = [];
   const skipEdge = (from, to, reason) => skippedEdges.push({ from, to, reason });
@@ -216,7 +203,6 @@ function normalizeInput(readModel) {
     const from = refKey(fromRef);
     const to = refKey(toRef);
     if (retiredKeys.has(from) || retiredKeys.has(to)) return; // 撤去済み端点の辺は描かない
-    if (droppedKeys.has(from) || droppedKeys.has(to)) return;
     if (from === to) return skipEdge(from, to, 'self_edge');
     if (!nodesByKey.has(from) || !nodesByKey.has(to)) return skipEdge(from, to, 'endpoint_not_in_read_model');
     const key = JSON.stringify([from, to]);
@@ -260,14 +246,6 @@ function normalizeInput(readModel) {
 
   const nodes = [...nodesByKey.values()].sort((left, right) => compareRefs(left.ref, right.ref));
   let edges = [...edgeMap.values()].sort((left, right) => compareText(left.key, right.key));
-  if (edges.length > EDGE_LIMIT) {
-    notices.push({
-      code: 'TODO_SCALE_EXCEEDED',
-      message: `依存数が上限を超えたため、並び順の先頭${EDGE_LIMIT}本だけを描いています（${edges.length - EDGE_LIMIT}本を除外）`,
-      detail: { edge_count: edges.length, edge_limit: EDGE_LIMIT, dropped_edge_count: edges.length - EDGE_LIMIT },
-    });
-    edges = edges.slice(0, EDGE_LIMIT);
-  }
   edges = breakCycles(nodes, nodesByKey, edges, notices);
   return { nodes, nodesByKey, edges, retiredKeys, notices };
 }

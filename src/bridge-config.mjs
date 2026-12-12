@@ -80,14 +80,13 @@ export function normalizeBridgeAllowedHost(value) {
 }
 
 function normalizeAllowedHosts(address, values) {
-  if (!Array.isArray(values) || values.length > 32) {
+  if (!Array.isArray(values)) {
     throw new BridgeConfigError('BRIDGE_CONFIG_INVALID', 'allowed hosts must be an array');
   }
   const hosts = new Set([normalizeBridgeAllowedHost(address)]);
   if (address === '0.0.0.0') hosts.add('127.0.0.1');
   if (address === '::') hosts.add('::1');
   for (const value of values) hosts.add(normalizeBridgeAllowedHost(value));
-  if (hosts.size > 32) throw new BridgeConfigError('BRIDGE_CONFIG_INVALID', 'too many allowed hosts');
   return Object.freeze([...hosts].sort((left, right) => left.localeCompare(right, 'en')));
 }
 

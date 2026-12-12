@@ -312,3 +312,14 @@ The code-change candidate additionally needs focused checks, exact-commit full
 three-OS CI, diagrams in the same diff, closed diagram review and behavior
 comparison for touched claim-bearing paths. A documentation CI result does not
 prove execution or cross-platform daemon behavior.
+
+## Limits on growing state (Owner ruling 2026-12-12)
+
+Count caps on state that only grows protected nothing and broke healthy stores for good, so none remain in Runtime:
+control journal events, request ledger entries, gate-store journal, task-migration entries, adapter registry entries,
+adapter argv, controller-protocol lists (digests, unmet, running bindings), driver-state `waiting_on`, multi-epoch finding lists,
+run-request collections and plan nodes, changed files per diff checkpoint, git output buffers (`maxBuffer: Infinity`).
+Kept, each with a one-line comment naming its protection: byte caps on external input files/documents (memory), the tracked-file
+byte cap in the diff observer (memory), path length 4096 (PATH_MAX), canonicalization depth 32 (stack overflow on a nested external artifact).
+`src/artifact-contracts.mjs` (Runtime's; CodeGraph seam files use its `digestArtifact`) no longer caps collection size, node count, string or
+canonical bytes, so ledger digests, event payloads and run-request digests follow the unbounded stores above.

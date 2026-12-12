@@ -36,6 +36,7 @@ import { validateSupervisorWriteGate } from './runtime-gate-store.mjs';
 import { observeManagedProcessStartIdentity } from './runtime-managed-supervisor.mjs';
 import { scriptedWorktreeId, scriptedWorktreePath } from './runtime-scripted-worktree.mjs';
 
+// Protects memory from an oversized external adapter document.
 const MAX_DOCUMENT_BYTES = 8_388_608;
 const SHA256 = /^[0-9a-f]{64}$/u;
 const ID = /^[0-9A-Za-z](?:[0-9A-Za-z._-]{0,127})$/u;
