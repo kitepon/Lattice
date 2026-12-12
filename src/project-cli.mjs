@@ -320,13 +320,16 @@ async function resolveProjectState({ cwd, cliVersion, diagnoseStructureArtifacts
         );
       }
     }
+    const { trees } = openDisplayResult({ trees: projectTodoTrees(store) });
+    const openKeys = [...new Set(trees.flatMap(({ tasks }) => tasks.map(task => task.plan_key)))].sort();
+    const openPlans = new Map(openKeys.map(key => [key, {
+      plan_key: key, open_count: 0, startable_ids: [], in_progress_ids: [],
+    }]));
     const todo = projectTodoStatus(store, {
       planNotes: await readTodoPlanNotesForStatus({ repoRoot, store }),
       parallelCandidates: await readTodoParallelCandidatesForStatus({ repoRoot, store, gitHead }),
       structureFinalizations: await readTodoStructureFinalizationsForStatus({ repoRoot, store }),
-    });
-    const { trees } = openDisplayResult({ trees: projectTodoTrees(store) });
-    const openKeys = new Set(trees.flatMap(({ tasks }) => tasks.map(task => task.plan_key)));
+    }, openPlans);
     const versions = new Map(store.members.map(({ plan }) => [plan.plan_key, plan.plan_version]));
     const activeRuns = todo.active_set.map((entry) => ({
       plan_key: entry.plan_key, task_id: entry.task_id, label: entry.label,
@@ -359,14 +362,14 @@ async function resolveProjectState({ cwd, cliVersion, diagnoseStructureArtifacts
       project: { root: repoRoot, git_head: gitHead(repoRoot), project_id: store.project_id },
       state,
       store: { ref: STORE_REF, absolute_path: storeAbsolute },
-      active_plans: [...openKeys].sort().map((key) => ({
+      active_plans: openKeys.map((key) => ({
         plan_key: key, plan_version: versions.get(key),
       })),
       active_runs: activeRuns,
       can_create_plan: true,
       next_action: next,
     });
-    return { exitCode: 0, repoRoot, store, todo, result };
+    return { exitCode: 0, repoRoot, store, todo, openPlans, result };
   } catch (error) {
     if (error?.code === 'STRUCTURE_ARTIFACT_INVALID') throw error;
     const reason = error instanceof TodoStoreError
@@ -463,7 +466,7 @@ export async function runSessionContext({ cwd, stdout, cliVersion, env = process
     ...seatIdentityFields(env),
     // project discoveryの答えをそのまま埋める。hostは既存の検証器を再利用できる。
     status: state.result,
-    // todoは`lattice todo status`のresultそのもの。新しい意味論を発明しない。
+    open_plans: state.openPlans ? [...state.openPlans.values()] : [],
     todo: state.todo,
     independence,
     // ADR 0205 §7: additive; `todo` above is the status projection and keeps its exact shape
