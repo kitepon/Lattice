@@ -10,9 +10,11 @@ The external parent owns occurrence identity, dispatch fencing and reconciliatio
    Retain caller checks, linked-card restrictions and ordinary argument validation.
    Only real L20 writes carry both isolated environment values
    `LATTICE_OPERATION_ID` (opaque UUID) and `LATTICE_INVOCATION_ID` (nonempty
-   original invocation). Neither grants access. No pair means ordinary dispatch.
+   original invocation). Neither grants access. For writes, both absent
+   means ordinary dispatch. Reject a partial write pair before dispatch.
+   The independent read in step 5 is exempt from the write pair rule.
    Never propagate them to dry runs, templates, maintenance, seats, L21 or
-   descendants. Reject malformed or partial context and out-of-scope use before
+   descendants. Reject malformed context and out-of-scope use before
    dispatch. Link observation stays external. Retired verbs stay retired.
 2. Resolve atomicCommit first. For scoped Git mode including `--commit-store`
    return `OPERATION_COMMIT_STORE_UNSUPPORTED` before admission, notice reads,
@@ -27,13 +29,21 @@ The external parent owns occurrence identity, dispatch fencing and reconciliatio
    without readmission. Each Store publication takes operation
    {handle,requiredEffects,effectId}, serialized. No Plan evidence files.
 4. After writes settle call Store.finishTodoOperation(handle,outcome) once.
-   Preserve the first command's ordinary result and exit semantics. Evidence
+   Preserve first-call status and exit semantics subject to scoped redaction. Evidence
    failure cannot undo a publication or justify resubmission. No argv, input
    paths, decision or answer text, response copies or raw errors in operation
    evidence, diagnostics or notices about evidence failures.
-5. Independent read: `todo operation show --operation-id <uuid> --json`
-   in the same authenticated project, no invocation, fingerprint or actor
-   arguments. Route before normal Store initialization, locks, notice reads,
+   On scoped history failure, project only the typed error code and verified
+   revision coordinates (revision_applied, revision_digest, plan_version).
+   Strip pending_history_notes, pending_history_note_commands, raw cause and
+   retry guidance before formatting stdout, stderr, logs or notices. Never
+   echo bodies or suggest rerunning a write. Observe the original key only.
+   Unscoped diagnostics stay unchanged.
+5. Run exactly `todo operation show --json` in the same authenticated project.
+   Of the two identity variables, require only `LATTICE_OPERATION_ID` in the
+   isolated environment. Reject a missing or invalid UUID or a supplied
+   `LATTICE_INVOCATION_ID`. No ID in argv, no fingerprint or actor argument.
+   Route before normal Store initialization, locks, notice reads,
    dashboard, repair and action dispatch. Call only Store.readTodoOperation(scope).
    Return one JSON receipt on stdout (exit 0 for an observation including
    unknown). Invalid scope or syntax uses ordinary typed failure without
@@ -54,9 +64,14 @@ nonfinite numbers. Hash the exact same resolved values consumed by dispatch.
   ordered array of {role,planKey,taskId}, taskId null for role plan. Use
   role task for single-task verbs, successor then predecessor for edges
   (resolve --after to the local plan/task), plan then each authored task in
-  input order for create, plan then role final for the final decision task
-  and role task for draft steps in input order for backchain. Use explicit
-  authored IDs, never generated state. Project is common to all targets.
+  input order for create. Project is common to all targets.
+* For backchain always start with the authored plan. Append role final
+  only for an authored final.task.task_id. Then append role task for each
+  steps[].task.task_id in input order, preserving duplicates. Existing and
+  unknown result steps contribute no task entry. All step fields including
+  before, after and unlink remain in input. An existing plan rejects final:
+  revision and unchanged drafts without task entries target the plan alone.
+  Never infer a final or add targets from current state, even after publication.
 * args contains supplied semantic flags under their exact names without
   leading dashes, parsed strings or true for switches. Include message,
   reason, override-reason, parallel-frontier and serialization-reviewed
@@ -111,7 +126,7 @@ the ledger and revision forms below.
 | todo start, todo done, todo retire, todo retract | One event respectively start, done, retire, start_retracted on the task. Runtime guards retain their own contract. |
 | todo start selecting a split hold | Plan revision for the hold plus H,R,D below as applicable. A pending split result is no proof of a start event. Reconcile the requested state separately. |
 | todo predecessor add / todo predecessor remove via ledger | One event cross_plan_dependency / cross_plan_dependency_removed on the ledger owner. Includes same-plan ledger fallback. |
-| todo predecessor add / todo predecessor remove via plan body | One plan revision plus H (including the explicit edge history note), R,D as applicable. Require the note sequence and digest as well as the revision. |
+| todo predecessor add / todo predecessor remove via plan body | Primary plan revision carries both roles (successor then predecessor). Require H including the explicit edge history note with scope plan, sequence and event_digest, no taskId on the note reference (plan target has taskId null). Then R,D as applicable. |
 | plan create on empty or existing chart | One plan activation or member selection, then D for authored touches. |
 | plan backchain creating or adding | One plan activation or member selection with final target. Nested create shares the operation and includes any D it schedules. |
 | plan backchain revising | One plan selection, H for added tasks with reasons, R for carried work, D for seeded declarations. |
