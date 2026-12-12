@@ -33,7 +33,6 @@ export const SEAM_PROPOSAL_STABLE_SURFACE_ROLES = Object.freeze([
   'fixed_oracle',
 ]);
 
-const LIST_LIMIT = 4_096;
 const CONTROL = /[\u0000-\u001f\u007f]/u;
 const PROPOSAL_ID = /^seam-[0-9a-f]{64}$/u;
 const SURFACE_KINDS = Object.freeze(['path', 'symbol']);
@@ -46,7 +45,7 @@ function boundedText(value, maxBytes = 4_096) {
     && !CONTROL.test(value) && Buffer.byteLength(value) <= maxBytes;
 }
 
-function boundedList(value, validator, { min = 0, max = LIST_LIMIT } = {}) {
+function boundedList(value, validator, { min = 0, max = Infinity } = {}) {
   return Array.isArray(value) && value.length >= min && value.length <= max
     && value.every(validator);
 }

@@ -139,3 +139,8 @@ test('a3: lattice sensor resolve answers on stdout, exit 0 on a miss, typed erro
 
   assert.equal((await run(['resolve', '--json'])).status, 2, 'no anchors is a usage error');
 });
+
+test('identifiersFromText does not cut the name list (a long design memo keeps every identifier)', () => {
+  const names = Array.from({ length: 100 }, (_, index) => `helperName${index}`);
+  assert.deepEqual(identifiersFromText(names.map((name) => `\`${name}\``).join(' ')), names);
+});

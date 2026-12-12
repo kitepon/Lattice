@@ -9,8 +9,6 @@ const CONFLICT_KINDS = new Set(['symbol', 'path', 'state', 'effect', 'line']);
 const QUERYABLE_KINDS = new Set(['symbol', 'path']);
 const SYMBOL_OPERATIONS = Object.freeze(['query', 'callers', 'callees', 'impact']);
 const SENSOR_OPERATIONS = new Set(SENSOR_QUERY_OPERATIONS);
-const QUERY_LIMIT = 256;
-const GRAPH_NODE_LIMIT = 64;
 const CLOSURE_CONCURRENCY = 6; // same width as the sensor adapter's query workers
 const IDENTIFIER = /^[0-9A-Za-z](?:[0-9A-Za-z._-]{0,127})$/u;
 const CONTROL = /[\u0000-\u001f\u007f]/u;
@@ -102,8 +100,7 @@ function assertConflictResources(conflictResources) {
 }
 
 function assertRuntimeQuerySet(querySet) {
-  if (!exactRecord(querySet, ['queries']) || !Array.isArray(querySet.queries)
-    || querySet.queries.length > QUERY_LIMIT) {
+  if (!exactRecord(querySet, ['queries']) || !Array.isArray(querySet.queries)) {
     fail('SEAM_QUERY_SET_INVALID', 'runtime_sensor_query_set_invalid');
   }
   let previousId = null;
@@ -131,7 +128,7 @@ function assertRuntimeQuerySet(querySet) {
 }
 
 function assertConcernSymbols(concernSymbols) {
-  if (!Array.isArray(concernSymbols) || concernSymbols.length > QUERY_LIMIT) {
+  if (!Array.isArray(concernSymbols)) {
     fail('SEAM_QUERY_CONCERN_SYMBOLS_INVALID', 'concern_symbols_not_bounded_array');
   }
   for (const symbol of concernSymbols) {
@@ -197,12 +194,6 @@ export function buildSeamProposalQuerySet({ conflictResources, concernSymbols = 
     queries: [...queryById.values()]
       .sort((left, right) => compareText(left.id, right.id)),
   };
-  if (querySet.queries.length > QUERY_LIMIT) {
-    fail('SEAM_QUERY_LIMIT_EXCEEDED', 'runtime_sensor_query_limit_exceeded', {
-      query_count: querySet.queries.length,
-      query_limit: QUERY_LIMIT,
-    });
-  }
   assertRuntimeQuerySet(querySet);
   return {
     query_set: querySet,
@@ -413,15 +404,12 @@ async function collectCalleeClosure({
   const seen = new Set();
   const expansions = [];
   while (queueByKey.size > 0) {
-    if (seen.size >= GRAPH_NODE_LIMIT) {
-      complete = false;
-      break;
-    }
-    // A batch of the smallest keys is expanded at once; the cut at GRAPH_NODE_LIMIT and the
-    // order results are folded in depend only on the queue, never on which reply came first.
+    // A batch of the smallest keys is expanded at once; the order results are folded in
+    // depends only on the queue, never on which reply came first.
+    // Ends because `seen` only gains keys of the finite graph and the queue holds only unseen keys.
     const batch = [...queueByKey.entries()]
       .sort((left, right) => compareText(left[0], right[0]))
-      .slice(0, Math.min(CLOSURE_CONCURRENCY, GRAPH_NODE_LIMIT - seen.size));
+      .slice(0, CLOSURE_CONCURRENCY);
     for (const [key] of batch) {
       queueByKey.delete(key);
       seen.add(key);
@@ -466,7 +454,6 @@ async function collectCalleeClosure({
   }
   return {
     complete: complete && queueByKey.size === 0,
-    node_limit: GRAPH_NODE_LIMIT,
     expansions,
   };
 }

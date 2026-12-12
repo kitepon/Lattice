@@ -426,3 +426,17 @@ test('proposal_digestとresult_digestの自己digest不一致を拒否する', (
   badResultDigest.result_digest = DIGEST('9');
   assert.equal(validateSeamProposal(badResultDigest), false);
 });
+
+test('decisionsは件数で拒否されない（conflict componentが増えても有効なまま）', () => {
+  const value = acceptedArtifact();
+  const base = JSON.stringify(value.decisions[0]);
+  const resourceIds = value.decisions[0].conflicts.map(({ resource_id: id }) => id);
+  value.decisions = Array.from({ length: 5000 }, (_, index) => {
+    const suffix = String(index).padStart(5, '0');
+    let text = base.replaceAll('component-001', `component-${suffix}`);
+    for (const id of resourceIds) text = text.replaceAll(id, `${id}-${suffix}`);
+    return JSON.parse(text);
+  });
+  seal(value);
+  assert.equal(validateSeamProposal(value), true);
+});

@@ -24,7 +24,8 @@ import { createHash } from 'node:crypto';
 
 const execFileAsync = promisify(execFile);
 const MISSING_PREFIX = 'callee_data_missing:';
-const MAX_CLOSURE_ROUNDS = 32;
+// sensor `--limit` has no 'unlimited' value; this is the largest integer, so a query never cuts its result.
+const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 const compareText = (left, right) => left < right ? -1 : left > right ? 1 : 0;
 const sha16 = (value) => createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 16);
 
@@ -55,21 +56,24 @@ async function deriveWithClosure({ cwd, deriveOnce }) {
         .map((node) => ({ name: node.name, path: node.filePath }));
     });
   };
+  const asked = new Set(deriveOnce.seeds);
   await ask(deriveOnce.seeds);
-  for (let round = 0; round < MAX_CLOSURE_ROUNDS; round += 1) {
+  // Ends when a round has no name left to ask: `asked` only grows inside the finite symbol set.
+  for (let round = 0; ; round += 1) {
     const outcome = deriveOnce.derive(calleesBySymbol);
     if (outcome.candidate !== null) return { ...outcome, rounds: round + 1, calleesBySymbol };
     const missing = outcome.reasons
       .filter((reason) => reason.startsWith(MISSING_PREFIX))
       .map((reason) => reason.slice(MISSING_PREFIX.length));
     if (missing.length === 0) return { ...outcome, rounds: round + 1, calleesBySymbol };
-    await ask(missing);
+    const fresh = missing.filter((symbol) => !asked.has(symbol));
+    if (fresh.length === 0) return { candidate: null, reasons: ['closure_rounds_exhausted'], calleesBySymbol };
+    fresh.forEach((symbol) => asked.add(symbol));
+    await ask(fresh);
   }
-  return { candidate: null, reasons: ['closure_rounds_exhausted'], calleesBySymbol };
 }
 
 /** 宣言symbolの行範囲。移す範囲を決めるので、原path上のexact一致だけを採る。 */
-const SYMBOL_LOOKUP_LIMIT = 500;
 
 /** gitに載らないbuild成果物のうち、focused testが要るものを実在する時だけ張る。 */
 export async function buildOutputMounts(repoRoot) {
@@ -92,8 +96,8 @@ export async function buildOutputMounts(repoRoot) {
  * **実在するsymbolを「範囲なし」と誤報して正当な変換を棄却する**。実測では`GIT_SHA1`が
  * 17 fileにあり、名前順で先頭10件に入らなかった`src/seam-commit.mjs`の定義が返らなかった。
  *
- * よってここは共通経路を使わず、明示limitで引く。limitに達した結果は打ち切りの疑いがある
- * ので、`missing`ではなく`truncated`として区別して返す——観測の欠落を「無い」へ丸めない。
+ * よってここは共通経路を使わず、上限なしのlimitで引く。結果は切られないので`truncated`は常に空で、
+ * 呼び側の`symbol_lookup_truncated`経路は互換のために残す。
  */
 export async function readSymbolExtents({ cwd, sourcePath, symbols }) {
   const extents = {};
@@ -101,8 +105,8 @@ export async function readSymbolExtents({ cwd, sourcePath, symbols }) {
   for (const symbol of [...new Set(symbols)]) {
     const result = invokeSensorCli(
       (command, args, options) => spawnSync(command, args, options),
-      ['query', symbol, '--path', '.', '--limit', String(SYMBOL_LOOKUP_LIMIT), '--json'],
-      { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+      ['query', symbol, '--path', '.', '--limit', String(UNBOUNDED), '--json'],
+      { cwd, encoding: 'utf8', maxBuffer: Infinity },
     );
     if (result.status !== 0) continue;
     let parsed;
@@ -119,7 +123,6 @@ export async function readSymbolExtents({ cwd, sourcePath, symbols }) {
       // export状態もAST事実として持ち帰る（sc-013）。書き換え側のtext走査を置き換える。
       extents[symbol] = { startLine: start, endLine: node.endLine, isExported: node.isExported === true };
     }
-    if (extents[symbol] === undefined && entries.length >= SYMBOL_LOOKUP_LIMIT) truncated.push(symbol);
   }
   return { extents, truncated: [...new Set(truncated)].sort(compareText) };
 }
@@ -135,7 +138,7 @@ export function readImportSurface({ cwd, sourcePath }) {
   const result = invokeSensorCli(
     (command, args, options) => spawnSync(command, args, options),
     ['file-nodes', sourcePath, '--path', '.'],
-    { cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+    { cwd, encoding: 'utf8', maxBuffer: Infinity },
   );
   if (result.status !== 0) return null;
   let parsed;
@@ -147,7 +150,7 @@ export function readImportSurface({ cwd, sourcePath }) {
 async function runIn(worktreePath, command, args) {
   try {
     const { stdout } = await execFileAsync(command, args, {
-      cwd: worktreePath, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+      cwd: worktreePath, encoding: 'utf8', maxBuffer: Infinity,
     });
     return { ok: true, stdout };
   } catch (error) {
@@ -178,7 +181,7 @@ export async function detectSeveredReferences({ worktreePath, files, residualPat
     const result = invokeSensorCli(
       (command, args, options) => spawnSync(command, args, options),
       ['file-nodes', target, '--path', '.'],
-      { cwd: worktreePath, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+      { cwd: worktreePath, encoding: 'utf8', maxBuffer: Infinity },
     );
     if (result.status !== 0) return null;
     let parsed;

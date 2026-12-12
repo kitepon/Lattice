@@ -349,11 +349,11 @@ async function collectOne({ cwd, query, execute, inspectAffectedPath }) {
     cwd,
     // callers/calleesはCLI既定の20件で黙って切られる。fanoutの大きい関数では
     // module値への参照（valueRef）が窓の外へ落ち、閉包が「完結した」と誤認する
-    // ——観測の打ち切りを「無い」へ丸めない。明示limitで引く。
+    // ——観測の打ち切りを「無い」へ丸めない。切らないよう、最大の整数をlimitに渡す。
     args: operation === 'status'
       ? ['status', '.', '--json']
       : ['callers', 'callees'].includes(operation)
-        ? [operation, target, '--path', '.', '--limit', '200',
+        ? [operation, target, '--path', '.', '--limit', String(Number.MAX_SAFE_INTEGER),
           ...(exactPath === undefined ? [] : ['--exact-path', exactPath]), '--json']
         : [operation, target, '--path', '.', '--json'],
   };

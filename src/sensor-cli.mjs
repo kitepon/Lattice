@@ -9,7 +9,7 @@ import { parseAnchor, resolveAnchors, SensorResolveError } from './sensor-resolv
 import { spawnSensorCli } from './sensor-runtime.mjs';
 import { touchedFunctions } from './sensor-touched.mjs';
 
-const MAX_CAPTURE_BYTES = 1024 * 1024;
+// Display clip of child stderr kept for the error message; the child's real output is never cut or killed.
 const MAX_DIAGNOSTIC_BYTES = 16 * 1024;
 
 function writeJson(stream, value) {
@@ -160,7 +160,6 @@ async function excludeSensorIndex(projectPath) {
 
 function execute(command, projectPath) {
   return new Promise((resolve, reject) => {
-    let captured = 0;
     const stderrChunks = [];
     let diagnosticBytes = 0;
     const hasIndex = existsSync(path.resolve(projectPath, '.lattice/sensor', 'sensor.db'));
@@ -177,13 +176,11 @@ function execute(command, projectPath) {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const observe = (chunk, retain = false) => {
-      captured += chunk.length;
       if (retain && diagnosticBytes < MAX_DIAGNOSTIC_BYTES) {
         const retained = chunk.subarray(0, MAX_DIAGNOSTIC_BYTES - diagnosticBytes);
         stderrChunks.push(retained);
         diagnosticBytes += retained.length;
       }
-      if (captured > MAX_CAPTURE_BYTES) child.kill('SIGTERM');
     };
     child.stdout.on('data', observe);
     child.stderr.on('data', (chunk) => observe(chunk, true));
@@ -191,7 +188,6 @@ function execute(command, projectPath) {
     child.once('close', (code, signal) => resolve({
       code,
       signal,
-      overflow: captured > MAX_CAPTURE_BYTES,
       stderr: Buffer.concat(stderrChunks).toString('utf8').trim(),
     }));
   });
@@ -212,12 +208,11 @@ export async function runSensorCli({ argv, stdout, stderr }) {
   try {
     await excludeSensorIndex(request.path);
     const result = await execute(request.command, request.path);
-    if (result.code !== 0 || result.signal || result.overflow) {
+    if (result.code !== 0 || result.signal) {
       const notInitialized = request.command === 'sync' && /not initialized/u.test(result.stderr);
       writeJson(stderr, {
         schema: 'lattice.cli_error.v2',
-        code: result.overflow ? 'LATTICE_SENSOR_OUTPUT_LIMIT'
-          : notInitialized ? 'LATTICE_SENSOR_NOT_INITIALIZED' : 'LATTICE_SENSOR_COMMAND_FAILED',
+        code: notInitialized ? 'LATTICE_SENSOR_NOT_INITIALIZED' : 'LATTICE_SENSOR_COMMAND_FAILED',
         message: `LatticeSensor ${request.command} failed`,
         detail: {
           exit_code: result.code,

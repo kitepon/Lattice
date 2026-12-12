@@ -347,7 +347,7 @@ test('strict traversalは宣言pathをCLIへ渡しportable outcomeへ保持す�
   });
 
   assert.deepEqual(commands[0].args, [
-    'callers', 'buildDispatchRecord', '--path', '.', '--limit', '200',
+    'callers', 'buildDispatchRecord', '--path', '.', '--limit', String(Number.MAX_SAFE_INTEGER),
     '--exact-path', 'src/runtime.mjs', '--json',
   ]);
   assert.equal(evidence.outcomes[0].data.exactResolution, 'ready');

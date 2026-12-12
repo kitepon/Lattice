@@ -371,7 +371,6 @@ function enumerationFixture({ uniqueAnchors = true } = {}) {
     })),
     graph_closure: {
       complete: true,
-      node_limit: 64,
       expansions: existing.map((parent) => ({
         parent,
         query_outcome: {

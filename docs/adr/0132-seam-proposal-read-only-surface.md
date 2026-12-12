@@ -31,7 +31,7 @@
 artifactへ`conflict_resources: [{resource_id, kind, target}]`を新設し、`conflicts`は
 `{task_ids, resource_id}`としてそれを参照する。`kind`は辞書側へ一本化する。
 
-targetをconflictへ直書きしない。conflictは最大4,096件、targetは最大4,096 byte、保存上限は1 MiBで、
+targetをconflictへ直書きしない。conflictの件数上限は置かない（2026-12-12撤去）。targetは最大4,096 byte、保存上限は1 MiBで、
 pair単位の反復は上限を不必要に食う。3 task以上が同一資源を争う場合も辞書は1件で済む。
 
 同一schema名で二つのexact shapeを意味させないため版を上げる。既存validatorは余分fieldを拒否するので、

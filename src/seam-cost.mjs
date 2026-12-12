@@ -254,7 +254,8 @@ export function classifySeamCost({
   };
 }
 
-const CALLEES_LIMIT = 200;
+// sensor `--limit` has no 'unlimited' value; this is the largest integer, so a query never cuts its result.
+const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 
 /**
  * 実 sensor から材料を集めて内訳を返す（投影・read-only）。
@@ -269,7 +270,7 @@ export async function computeSeamCostProfile({
   const invoke = (args) => invokeSensorCli(
     (command, cliArgs, options) => spawnSync(command, cliArgs, options),
     args,
-    { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+    { cwd: repoRoot, encoding: 'utf8', maxBuffer: Infinity },
   );
 
   const fileNodes = invoke(['file-nodes', sourcePath, '--path', '.']);
@@ -284,11 +285,10 @@ export async function computeSeamCostProfile({
   const calleesBySymbol = {};
   const truncatedSymbols = [];
   for (const symbol of allOwned) {
-    const result = invoke(['callees', symbol, '--path', '.', '--limit', String(CALLEES_LIMIT), '--json']);
+    const result = invoke(['callees', symbol, '--path', '.', '--limit', String(UNBOUNDED), '--json']);
     if (result.status !== 0) { calleesBySymbol[symbol] = []; continue; }
     let callees;
     try { callees = JSON.parse(result.stdout)?.callees ?? []; } catch { callees = []; }
-    if (callees.length >= CALLEES_LIMIT) truncatedSymbols.push(symbol);
     calleesBySymbol[symbol] = callees
       .filter((callee) => callee.filePath === sourcePath)
       .map((callee) => ({

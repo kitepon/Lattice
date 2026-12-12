@@ -27,8 +27,12 @@
     "src/seam-ref.mjs",
     "src/seam-rewrite.mjs",
     "src/seam-verification.mjs",
+    "src/sensor-adapter.mjs",
     "src/sensor-cli.mjs",
+    "src/sensor-diff.mjs",
     "src/sensor-node-runtime.mjs",
-    "src/sensor-runtime.mjs"
+    "src/sensor-resolve.mjs",
+    "src/sensor-runtime.mjs",
+    "src/sensor-touched.mjs"
   ]
 }

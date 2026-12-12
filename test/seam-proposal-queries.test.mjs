@@ -462,7 +462,7 @@ test('collectorはcollectSensorEvidence経路を使いfixture executorを注入�
   assert.equal(executed.includes('status:'), true);
 });
 
-test('callee closureは1節点につきcallees一回だけを引き、64の上限で決定的に切る', async () => {
+test('callee closureは1節点につきcallees一回だけを引き、件数で切らず全節点を決定的に閉じる', async () => {
   const root = 'rootFn';
   const { query_set: querySet } = buildSeamProposalQuerySet({ conflictResources: [{
     resource_id: 'symbol-shared', kind: 'symbol', target: root,
@@ -491,11 +491,21 @@ test('callee closureは1節点につきcallees一回だけを引き、64の上�
   };
   const first = await run();
   const again = await run();
-  assert.equal(first.closure.complete, false);
-  assert.equal(first.closure.expansions.length, 64);
-  assert.deepEqual(first.closure.expansions.map(({ parent }) => parent.name).sort(), children.slice(0, 64));
+  assert.equal(first.closure.complete, true);
+  assert.equal(first.closure.expansions.length, childCount);
+  assert.deepEqual(first.closure.expansions.map(({ parent }) => parent.name).sort(), children);
   assert.deepEqual(again.closure.expansions.map(({ parent }) => parent.name).sort(),
     first.closure.expansions.map(({ parent }) => parent.name).sort());
   assert.equal(first.closure.expansions.every(({ exact }) => exact), true);
   assert.equal(first.executed.filter((operation) => operation === 'status').length, 1);
+});
+
+test('query setとconcern symbolは件数で拒否されない（growing stateに上限を置かない）', () => {
+  const symbols = Array.from({ length: 600 }, (_, index) => `symbol${String(index).padStart(4, '0')}`);
+  const built = buildSeamProposalQuerySet({
+    conflictResources: [{ resource_id: 'symbol-a', kind: 'symbol', target: 'selectAll' }],
+    concernSymbols: symbols,
+  });
+  // status 1 + selectAll 4 operations + 600 resolve-only queries
+  assert.equal(built.query_set.queries.length, 1 + 4 + symbols.length);
 });
