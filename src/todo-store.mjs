@@ -140,7 +140,7 @@ async function failManifestMissing(repoRoot) {
 
 async function readManifest(repoRoot) {
   const manifest = await readArtifact(repoRoot, MANIFEST_REF, {
-    code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoManifest, missing: true,
+    code: 'STORE_INCONSISTENT', validate: validateTodoManifest, missing: true,
   });
   return manifest ?? failManifestMissing(repoRoot);
 }
@@ -241,15 +241,13 @@ function decodeUtf8(bytes, code, reason) {
 const acceptedKeys = new AcceptedKeys();
 const acceptedArtifacts = { has: (key) => acceptedKeys.has(`artifact:${key}`), add: (key) => acceptedKeys.add(`artifact:${key}`) };
 
-function parseCanonicalJsonLine(bytes, { code, reason, maxBytes, validate, ref = null, canonical = true }) {
+function parseCanonicalJsonLine(bytes, { code, reason, validate, ref = null, canonical = true }) {
   const detail = ref === null ? undefined : { ref };
   // `validate` is fixed by what lives at `ref`; without a ref there is nothing to key it by, so nothing is remembered.
   const identity = ref === null ? null : `${ref}:${sha256Bytes(bytes)}`;
   const key = identity === null ? null : `${canonical ? 'strict' : 'read'}:${identity}`;
   const known = key !== null && (acceptedArtifacts.has(key) || (!canonical && acceptedArtifacts.has(`strict:${identity}`)));
-  if (bytes.length === 0 || bytes.length > maxBytes) {
-    fail(code, bytes.length > maxBytes ? 'size_limit_exceeded' : reason, detail);
-  }
+  if (bytes.length === 0) fail(code, reason, detail);
   const text = decodeUtf8(bytes, code, 'invalid_utf8');
   if (text.startsWith('\uFEFF')) fail(code, reason, detail);
   const body = text.endsWith('\n') ? text.slice(0, -1) : text;
@@ -271,12 +269,12 @@ function parseCanonicalJsonLine(bytes, { code, reason, maxBytes, validate, ref =
   return value;
 }
 
-async function readArtifact(repoRoot, ref, { code, maxBytes, validate, missing = false, canonical = true }) {
+async function readArtifact(repoRoot, ref, { code, validate, missing = false, canonical = true }) {
   const state = await pathState(repoRoot, ref, code, { missing });
   if (state === null) return null;
   const bytes = normalizeCheckoutEol(await readFile(state.absolute));
   return parseCanonicalJsonLine(bytes, {
-    code, reason: 'artifact_truncated_or_trailing_bytes', maxBytes, validate, ref, canonical,
+    code, reason: 'artifact_truncated_or_trailing_bytes', validate, ref, canonical,
   });
 }
 
@@ -286,7 +284,7 @@ async function readSnapshotArtifact(repoRoot, ref) {
   const bytes = normalizeCheckoutEol(await readFile(state.absolute));
   return parseCanonicalJsonLine(bytes, {
     code: 'SNAPSHOT_INVALID', reason: 'snapshot_truncated_or_trailing_bytes',
-    maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoSnapshot, ref,
+    validate: validateTodoSnapshot, ref,
   });
 }
 
@@ -297,12 +295,12 @@ async function readSnapshotArtifact(repoRoot, ref) {
 const acceptedSegments = { has: (key) => acceptedKeys.has(`segment:${key}`), add: (key) => acceptedKeys.add(`segment:${key}`) };
 
 /**
- * A revision genesis carries every task's migrated state in one line, so it grows with the plan (ADR 0201 bounds a plan by
- * bytes) and no sealing can split it. A segment that is exactly one sequence-0 plan_genesis may therefore reach
- * `snapshotBytes`; every other segment stays within `journalSegmentBytes`.
+ * A revision genesis carries every task's migrated state in one line, so it grows with the plan and no sealing can split
+ * it. A segment that is exactly one sequence-0 plan_genesis may therefore exceed `journalSegmentBytes`; every other
+ * segment stays within it.
  */
 function isOversizeGenesisSegment(bytes) {
-  if (bytes.length > TODO_LIMITS.snapshotBytes || bytes.indexOf(0x0a) !== bytes.length - 1) return false;
+  if (bytes.indexOf(0x0a) !== bytes.length - 1) return false;
   try {
     const event = JSON.parse(bytes.toString('utf8'));
     return event?.kind === 'plan_genesis' && event.sequence === 0;
@@ -389,7 +387,7 @@ async function readJournal(repoRoot, journalRef, { verify = true } = {}) {
   const segments = await readSealedSegments(repoRoot, journalRef, 'sealed', { canonical: verify });
   let activeBytes;
   try {
-    activeBytes = state === null ? gunzipSync(await readFile(packed.absolute), { maxOutputLength: TODO_LIMITS.snapshotBytes })
+    activeBytes = state === null ? gunzipSync(await readFile(packed.absolute))
       : normalizeCheckoutEol(await readFile(state.absolute));
   } catch { fail('STORE_CORRUPT', 'journal_gzip_invalid', { ref: `${journalRef}.gz` }); }
   const duplicateActive = segments.at(-1)?.bytes.equals(activeBytes) === true;
@@ -1239,7 +1237,7 @@ function reachableObjects(absoluteRepo) {
     // evidence-ref: Lattice's evidence anchors (refs/lattice/evidence/*, not seam refs) keep evidence from gc; anchored is not committed.
     const stdout = gitSync(['rev-list', '--objects', '--exclude=refs/lattice/evidence/*', '--all'],
       { cwd: absoluteRepo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
-        maxBuffer: 256 * 1024 * 1024 });
+        maxBuffer: Infinity });
     set = new Set();
     for (const line of stdout.split('\n')) {
       const oid = line.slice(0, 40);
@@ -1688,7 +1686,7 @@ async function readTodoStoreView(options = {}) {
     // checks, the hash chain, the revision/genesis binding and the whole-snapshot comparison.
     const verifyHistory = options.verifyHistory === true;
     const plan = await readArtifact(repoRoot, descriptor.plan_ref, {
-      code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoPlan, canonical: verifyHistory,
+      code: 'STORE_INCONSISTENT', validate: validateTodoPlan, canonical: verifyHistory,
     });
     if (plan.project_id !== manifest.project_id || plan.plan_key !== descriptor.plan_key
       || plan.plan_version !== descriptor.active_plan_version || plan.topology_digest !== descriptor.topology_digest) {
@@ -1709,7 +1707,7 @@ async function readTodoStoreView(options = {}) {
       const revisionRef = path.posix.join(path.posix.dirname(descriptor.plan_ref), 'revision.json');
       const phaseRevision = genesis.schema === 'lattice.todo_event.v4';
       revision = await readArtifact(repoRoot, revisionRef, {
-        code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, canonical: verifyHistory,
+        code: 'STORE_INCONSISTENT', canonical: verifyHistory,
         validate: (value) => {
           rejectUnsupportedRevisionSchema(value, phaseRevision ? {
             family: 'phase_todo_revision', supportedSchemas: PHASE_TODO_REVISION_SCHEMAS,
@@ -1820,7 +1818,7 @@ async function retainedPlanVersion(repoRoot, base, version) {
   const ref = `${base}/${version}/plan.json`;
   const plan = await memoByFileIdentity([path.resolve(repoRoot, ref)], async () => {
     const value = await readArtifact(repoRoot, ref, {
-      code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoPlan, missing: true,
+      code: 'STORE_INCONSISTENT', validate: validateTodoPlan, missing: true,
     }).catch(() => null);
     return value === null ? null : { plan_digest: value.plan_digest,
       predecessor_plan_digest: value.predecessor_plan_digest, topology_digest: value.topology_digest };
@@ -1840,12 +1838,12 @@ export async function readRetainedVersion(repoRoot, base, version, active, cache
   if (version === active.plan_version) return { plan: active, revision: null };
   if (cache.has(version)) return cache.get(version);
   const plan = await readArtifact(repoRoot, `${base}/${version}/plan.json`, {
-    code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoPlan, missing: true,
+    code: 'STORE_INCONSISTENT', validate: validateTodoPlan, missing: true,
   });
   let result = null;
   if (plan !== null) {
     const revision = await readArtifact(repoRoot, `${base}/${version}/revision.json`, {
-      code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, missing: true,
+      code: 'STORE_INCONSISTENT', missing: true,
       validate: (value) => validateTodoRevision(value) || validatePhaseTodoRevision(value),
     }).catch(() => null);
     result = { plan, revision };
@@ -2025,8 +2023,7 @@ async function readRetainedGenesis(repoRoot, journalRef) {
   if (sealed !== undefined) bytes = normalizeCheckoutEol(await readFile((await pathState(repoRoot, path.posix.join(directory, 'sealed', sealed), 'STORE_CORRUPT')).absolute));
   else {
     const plain = await pathState(repoRoot, journalRef, 'STORE_CORRUPT', { missing: true });
-    bytes = plain === null ? gunzipSync(await readFile((await pathState(repoRoot, `${journalRef}.gz`, 'STORE_CORRUPT')).absolute),
-      { maxOutputLength: TODO_LIMITS.snapshotBytes }) : normalizeCheckoutEol(await readFile(plain.absolute));
+    bytes = plain === null ? gunzipSync(await readFile((await pathState(repoRoot, `${journalRef}.gz`, 'STORE_CORRUPT')).absolute)) : normalizeCheckoutEol(await readFile(plain.absolute));
   }
   // The line's weight is `state_migration` (one state per task); canonical keys put it after everything this needs, so cut it off unparsed.
   const end = bytes.indexOf('\n');
@@ -2052,7 +2049,6 @@ const TASK_ADDED_CACHE_SCHEMA = 'lattice.todo_task_added_cache.v2'; // v1 held n
 export async function readDerivedPlanCache(root, directory, schema, planKey) {
   try {
     const bytes = await readFile(path.resolve(root, directory, `${planKey}.json`));
-    if (bytes.length > TODO_LIMITS.snapshotBytes) return null;
     const { cache_digest: digest, ...body } = JSON.parse(bytes.toString('utf8'));
     return body.schema === schema && body.plan_key === planKey && digest === sha256Bytes(Buffer.from(JSON.stringify(body), 'utf8')) ? body : null;
   } catch { return null; }
@@ -2342,6 +2338,7 @@ const DISPLAY_CHECKPOINT_HEAD_REF = '.lattice/generated/store-display/last-verif
 const DISPLAY_CHECKPOINT_HEAD_SCHEMA = 'lattice.todo_store_display_checkpoint_head.v1';
 const DISPLAY_CHECKPOINT_SCHEMA = 'lattice.todo_store_display_checkpoint.v1';
 const DISPLAY_SOURCE_SCHEMA = 'lattice.todo_store_display_source.v1';
+// Protects memory: the display checkpoint is a derived cache read whole, and over this size it is rebuilt instead of read.
 const DISPLAY_CHECKPOINT_MAX_BYTES = 64 * 1_048_576;
 
 const nullableString = (value) => (typeof value === 'string' ? value : null);
@@ -2362,23 +2359,22 @@ async function canonicalRepoRoot(repoRoot) {
   try { return await realpath(repoRoot); } catch { return path.resolve(repoRoot); }
 }
 
-/** Bounded raw bytes of a contained `.lattice/todo` file; no schema or digest checks. */
-async function readRawStoreFile(repoRoot, ref, maxBytes, { missing = false } = {}) {
+/** Raw bytes of a contained `.lattice/todo` file; no schema or digest checks. */
+async function readRawStoreFile(repoRoot, ref, { missing = false } = {}) {
   if (typeof ref !== 'string') fail('STORE_INCONSISTENT', 'ref_invalid');
   const state = await pathState(repoRoot, ref, 'STORE_INCONSISTENT', { missing });
   if (state === null) return null;
-  if (state.stats.size > maxBytes) fail('STORE_INCONSISTENT', 'size_limit_exceeded', { ref });
   try { return await readFile(state.absolute); } catch { fail('STORE_INCONSISTENT', 'artifact_read_failed', { ref }); }
 }
 
-async function readRawStoreJson(repoRoot, ref, maxBytes) {
-  const bytes = await readRawStoreFile(repoRoot, ref, maxBytes);
+async function readRawStoreJson(repoRoot, ref) {
+  const bytes = await readRawStoreFile(repoRoot, ref);
   const text = decodeUtf8(bytes, 'STORE_INCONSISTENT', 'invalid_utf8');
   try { return JSON.parse(text); } catch { fail('STORE_INCONSISTENT', 'json_invalid', { ref }); }
 }
 
 async function rawLastEventDigest(repoRoot, ref, { missing = false } = {}) {
-  const bytes = await readRawStoreFile(repoRoot, ref, TODO_LIMITS.snapshotBytes, { missing });
+  const bytes = await readRawStoreFile(repoRoot, ref, { missing });
   if (bytes === null) return null;
   const lines = decodeUtf8(bytes, 'STORE_INCONSISTENT', 'invalid_utf8').split('\n').filter(Boolean);
   let digest;
@@ -2388,10 +2384,10 @@ async function rawLastEventDigest(repoRoot, ref, { missing = false } = {}) {
 }
 
 async function readRawManifest(repoRoot) {
-  if (await readRawStoreFile(repoRoot, MANIFEST_REF, TODO_LIMITS.snapshotBytes, { missing: true }) === null) {
+  if (await readRawStoreFile(repoRoot, MANIFEST_REF, { missing: true }) === null) {
     await failManifestMissing(repoRoot);
   }
-  const manifest = await readRawStoreJson(repoRoot, MANIFEST_REF, TODO_LIMITS.snapshotBytes);
+  const manifest = await readRawStoreJson(repoRoot, MANIFEST_REF);
   if (manifest === null || typeof manifest !== 'object' || !Array.isArray(manifest.members)) {
     fail('STORE_INCONSISTENT', 'manifest_members_unenumerable', { ref: MANIFEST_REF });
   }
@@ -2419,7 +2415,7 @@ async function observeDisplaySource(repoRoot, manifest) {
       plan_key: planKey,
       active_plan_version: nullableString(entry.active_plan_version),
       plan_digest: await observe('plan_digest', async () => {
-        const digest = (await readRawStoreJson(repoRoot, entry.plan_ref, TODO_LIMITS.snapshotBytes))?.plan_digest;
+        const digest = (await readRawStoreJson(repoRoot, entry.plan_ref))?.plan_digest;
         if (typeof digest !== 'string') fail('STORE_INCONSISTENT', 'plan_digest_missing');
         return digest;
       }),
@@ -2562,13 +2558,13 @@ async function readRawDisplayMembers(repoRoot, manifest) {
     const entry = descriptor !== null && typeof descriptor === 'object' ? descriptor : {};
     const planKey = nullableString(entry.plan_key);
     let snapshot;
-    try { snapshot = await readRawStoreJson(repoRoot, entry.snapshot_ref, TODO_LIMITS.snapshotBytes); } catch (error) {
+    try { snapshot = await readRawStoreJson(repoRoot, entry.snapshot_ref); } catch (error) {
       dropped.push({ plan_key: planKey, snapshot_ref: nullableString(entry.snapshot_ref), ...displayFailure(error) });
       continue;
     }
     // Plans are immutable per version; an unreadable plan drops only the plan, not the member.
     let plan = null;
-    try { plan = await readRawStoreJson(repoRoot, entry.plan_ref, TODO_LIMITS.snapshotBytes); } catch (error) {
+    try { plan = await readRawStoreJson(repoRoot, entry.plan_ref); } catch (error) {
       dropped.push({ plan_key: planKey, plan_ref: nullableString(entry.plan_ref), ...displayFailure(error) });
     }
     members.push({ descriptor, plan, snapshot });
@@ -3397,9 +3393,6 @@ function boundPlanBackchain(plan, chain) {
     plan_digest: plan.plan_digest, chain, binding_digest: '',
   };
   binding.binding_digest = todoSelfDigest(binding, 'binding_digest');
-  if (Buffer.byteLength(JSON.stringify(binding), 'utf8') > TODO_LIMITS.snapshotBytes) {
-    fail('STORE_WRITE_REFUSED', 'backchain_binding_too_large');
-  }
   return binding;
 }
 
@@ -3423,14 +3416,6 @@ export function buildPlanGenesis(plan, input) {
   return event;
 }
 
-/** No reader accepts a genesis segment past `snapshotBytes`; refuse before the revision writes anything. */
-function refuseOversizeGenesis(event) {
-  const bytes = canonicalLine(event).length;
-  if (bytes > TODO_LIMITS.snapshotBytes) {
-    fail('STORE_WRITE_REFUSED', 'revision_genesis_exceeds_limit', { bytes, limit: TODO_LIMITS.snapshotBytes });
-  }
-}
-
 export function buildRevisionGenesis(plan, input) {
   const event = {
     schema: 'lattice.todo_event.v2', project_id: plan.project_id, plan_key: plan.plan_key,
@@ -3448,7 +3433,6 @@ export function buildRevisionGenesis(plan, input) {
   };
   event.event_digest = todoSelfDigest(event, 'event_digest');
   if (!validateTodoEvent(event)) throw new TypeError('revision genesis violates lattice.todo_event.v2');
-  refuseOversizeGenesis(event);
   return event;
 }
 
@@ -3468,7 +3452,6 @@ export function buildPhaseRevisionGenesis(plan, input) {
   };
   event.event_digest = todoSelfDigest(event, 'event_digest');
   if (!validateTodoEvent(event)) throw new TypeError('phase revision genesis violates lattice.todo_event.v4');
-  refuseOversizeGenesis(event);
   return event;
 }
 
@@ -3777,7 +3760,7 @@ async function crossPlanImportTransactions(repoRoot) {
     const transactionRef = path.posix.join(CROSS_PLAN_IMPORT_TRANSACTIONS_REF, name);
     const markerRef = path.posix.join(transactionRef, 'transaction.json');
     const marker = await readArtifact(repoRoot, markerRef, {
-      code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes,
+      code: 'STORE_INCONSISTENT',
       validate: validateCrossPlanImportTransaction, missing: true,
     });
     // marker durable前にprocessが止まったdirectoryはstoreへ一切公開されていない。
@@ -3831,7 +3814,7 @@ async function assertNoCrossPlanImportRecoveryNeeded(repoRoot) {
   let manifest;
   try {
     manifest = await readArtifact(repoRoot, MANIFEST_REF, {
-      code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoManifest,
+      code: 'STORE_INCONSISTENT', validate: validateTodoManifest,
     });
   } catch (error) {
     if (error instanceof TodoStoreError && error.detail.reason === 'artifact_missing') manifest = null;
@@ -3854,7 +3837,7 @@ async function recoverCrossPlanImports(repoRoot) {
   let manifest;
   try {
     manifest = await readArtifact(repoRoot, MANIFEST_REF, {
-      code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoManifest,
+      code: 'STORE_INCONSISTENT', validate: validateTodoManifest,
     });
   } catch (error) {
     if (error instanceof TodoStoreError && error.detail.reason === 'artifact_missing') manifest = null;
@@ -4098,7 +4081,7 @@ async function appendPlanMembership(repoRoot, options, authored) {
 
     // 4. Re-read canonical manifest bytes under the lock and compare the captured digest.
     const currentManifest = await readArtifact(repoRoot, MANIFEST_REF, {
-      code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoManifest,
+      code: 'STORE_INCONSISTENT', validate: validateTodoManifest,
     });
     const originalManifest = structuredClone(currentManifest);
     if (currentManifest.manifest_digest !== expectedManifestDigest) {
@@ -4386,6 +4369,7 @@ async function withInitialStoreLocks(stage, currentRoot, callback) {
 
 /** G5-only initial authoring transaction. Store membership appears by one final directory rename. */
 const CHART_META_REF = '.lattice/chart.json';
+// Protects the chart meta read: it holds a name and creator only, so a larger file is not one this Store wrote.
 const CHART_META_MAX_BYTES = 65_536;
 const CHART_META_PATCH_KEYS = ['name', 'created_by', 'repo', 'no_code_lanes'];
 
@@ -4575,7 +4559,7 @@ export async function initializeAuthoredTodoStore(options = {}) {
                 if (destination.isDirectory() && !destination.isSymbolicLink()) {
                   try {
                     await readArtifact(repoRoot, MANIFEST_REF, {
-                      code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes,
+                      code: 'STORE_INCONSISTENT',
                       validate: validateTodoManifest,
                     });
                     complete = sameIdentity(destination, await lstat(storeRoot));
@@ -5018,7 +5002,6 @@ async function ensureSafeStoreDirectory(repoRoot, target) {
 function parseRevisionMarker(bytes) {
   return parseCanonicalJsonLine(bytes, {
     code: 'REVISION_CONFLICT', reason: 'revision_marker_invalid',
-    maxBytes: TODO_LIMITS.snapshotBytes,
     validate: (value) => exactRecord(value, ['schema', 'revision', 'genesis'])
       && value.schema === 'lattice.todo_revision_transaction.v1'
       && validateTodoRevision(value.revision) && validateTodoEvent(value.genesis),
@@ -5028,7 +5011,6 @@ function parseRevisionMarker(bytes) {
 function parsePhaseRevisionMarker(bytes) {
   return parseCanonicalJsonLine(bytes, {
     code: 'REVISION_CONFLICT', reason: 'phase_revision_marker_invalid',
-    maxBytes: TODO_LIMITS.snapshotBytes,
     validate: (value) => exactRecord(value, ['schema', 'revision', 'genesis'])
       && value.schema === 'lattice.phase_todo_revision_transaction.v1'
       && validatePhaseTodoRevision(value.revision) && validateTodoEvent(value.genesis),
@@ -5038,7 +5020,6 @@ function parsePhaseRevisionMarker(bytes) {
 function parseRevisionSetMarker(bytes) {
   return parseCanonicalJsonLine(bytes, {
     code: 'REVISION_CONFLICT', reason: 'revision_set_marker_invalid',
-    maxBytes: TODO_LIMITS.snapshotBytes,
     validate: (value) => exactRecord(value, [
       'schema', 'project_id', 'revision_set_digest', 'entries',
     ]) && ['lattice.todo_revision_set_transaction.v1',
@@ -5064,7 +5045,6 @@ async function recoverSourceCutover(repoRoot, now) {
   if (barrierBytes === null) return;
   const barrier = parseCanonicalJsonLine(barrierBytes, {
     code: 'SOURCE_CUTOVER_RECOVERY_REQUIRED', reason: 'barrier_invalid',
-    maxBytes: TODO_LIMITS.snapshotBytes,
     validate: (value) => (exactRecord(value, ['schema', 'revision_digest'])
       && value.schema === 'lattice.todo_source_cutover_barrier.v1' && isTodoDigest(value.revision_digest))
       || (exactRecord(value, ['schema', 'revision_set_digest', 'revision_digests'])
@@ -5771,7 +5751,7 @@ async function applyPhaseTodoRevisionV3(options, revision, repoRoot) {
       }
     }
     const currentManifest = await readArtifact(repoRoot, MANIFEST_REF, {
-      code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoManifest,
+      code: 'STORE_INCONSISTENT', validate: validateTodoManifest,
     });
     if (currentManifest.manifest_digest !== store.manifest.manifest_digest) {
       fail('STORE_WRITE_CONFLICT', 'manifest_digest_changed');
@@ -5902,7 +5882,7 @@ export async function applyPhaseTodoRevision(options = {}) {
     }
     await writeCarriedPlanScopedChain(repoRoot, carriedChain);
     const currentManifest = await readArtifact(repoRoot, MANIFEST_REF, {
-      code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoManifest,
+      code: 'STORE_INCONSISTENT', validate: validateTodoManifest,
     });
     if (currentManifest.manifest_digest !== store.manifest.manifest_digest) {
       fail('STORE_WRITE_CONFLICT', 'manifest_digest_changed');
@@ -6080,7 +6060,7 @@ export async function applyTodoRevision(options = {}) {
     try {
       await writeCarriedPlanScopedChain(repoRoot, carriedChain);
       const currentManifest = await readArtifact(repoRoot, MANIFEST_REF, {
-        code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoManifest,
+        code: 'STORE_INCONSISTENT', validate: validateTodoManifest,
       });
       if (currentManifest.manifest_digest !== store.manifest.manifest_digest) {
         fail('STORE_WRITE_CONFLICT', 'manifest_digest_changed');
@@ -6384,7 +6364,7 @@ export async function applyTodoRevisionSet(options = {}) {
     try {
       for (const entry of prepared) await writeCarriedPlanScopedChain(repoRoot, entry.carriedChain);
       const currentManifest = await readArtifact(repoRoot, MANIFEST_REF, {
-        code: 'STORE_INCONSISTENT', maxBytes: TODO_LIMITS.snapshotBytes, validate: validateTodoManifest,
+        code: 'STORE_INCONSISTENT', validate: validateTodoManifest,
       });
       if (currentManifest.manifest_digest !== store.manifest.manifest_digest) {
         fail('STORE_WRITE_CONFLICT', 'manifest_digest_changed');
@@ -6517,7 +6497,6 @@ export async function createSuccessorTodoPlan(options = {}) {
 }
 
 const INDEPENDENCE_ARTIFACT_NAME = 'independence.json';
-const INDEPENDENCE_ARTIFACT_BYTES = 1_048_576;
 
 /**
  * planと同じversionディレクトリに置く並置artifactのref（ADR 0127 Decision 1）。
@@ -6589,7 +6568,6 @@ export async function readTodoIndependenceArtifact(options = {}) {
   try {
     const artifact = await readArtifact(repoRoot, ref, {
       code: 'INDEPENDENCE_ARTIFACT_INVALID',
-      maxBytes: INDEPENDENCE_ARTIFACT_BYTES,
       // 旧契約は本体を信用せず、canonical JSONと版をまたいで不変なidentityの型だけを見る。
       // schema名だけの壊れた記録や現行v3をこの分岐へ逃がさず、旧版集合も明示したものだけに閉じる。
       validate: (value) => validateTodoIndependence(value)
@@ -6622,7 +6600,6 @@ export async function readTodoIndependenceArtifact(options = {}) {
 }
 
 const SEAM_PROPOSAL_ARTIFACT_NAME = 'seam-proposal.json';
-const SEAM_PROPOSAL_ARTIFACT_BYTES = 4_194_304;
 
 /** independence.jsonと同じplan versionディレクトリへ並置し、manifestへ登録しない。 */
 export function todoSeamProposalRef(planKey, planVersion) {
@@ -6689,7 +6666,6 @@ export async function readTodoSeamProposalArtifact(options = {}) {
   try {
     return await readArtifact(repoRoot, ref, {
       code: 'SEAM_PROPOSAL_ARTIFACT_INVALID',
-      maxBytes: SEAM_PROPOSAL_ARTIFACT_BYTES,
       validate: validateSeamProposal,
       missing: true,
     });
@@ -6706,7 +6682,6 @@ export async function readTodoSeamProposalArtifact(options = {}) {
   }
 }
 
-const WITNESS_SET_BYTES = 4_194_304;
 
 /**
  * witness set宣言の置き場（ADR 0128 Decision 6）。
@@ -6724,7 +6699,6 @@ export async function readTodoWitnessSet(options = {}) {
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
   return readArtifact(repoRoot, todoWitnessRef(options.planKey), {
     code: 'INVALID_TODO_WITNESS_SET',
-    maxBytes: WITNESS_SET_BYTES,
     validate: validateTodoWitnessSet,
     missing: true,
   });
@@ -6742,9 +6716,6 @@ export async function writeTodoWitnessSet(options = {}) {
   return { ref, witnessSet };
 }
 
-const STRUCTURE_SOURCE_BYTES = 8_388_608;
-const STRUCTURE_COMPILE_ARTIFACT_BYTES = 67_108_864;
-const STRUCTURE_REALIZATION_CHAIN_BYTES = 8_388_608;
 
 /** AI-authored planned sourceの正規ref。derived artifact／bindingとは所有を分ける。 */
 export function todoStructureSourceRef(planKey) {
@@ -6788,7 +6759,7 @@ export function todoStructureRealizationRef(planKey, planVersion, taskId) {
 export async function readTodoStructureSource(options = {}) {
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
   return readArtifact(repoRoot, todoStructureSourceRef(options.planKey), {
-    code: 'INVALID_TODO_STRUCTURE_SET', maxBytes: STRUCTURE_SOURCE_BYTES,
+    code: 'INVALID_TODO_STRUCTURE_SET',
     validate: validateTodoStructureSet, missing: true,
   });
 }
@@ -6862,7 +6833,7 @@ export async function writeTodoStructureSource(options = {}) {
 export async function readTodoStructureBinding(options = {}) {
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
   return readArtifact(repoRoot, todoStructureBindingRef(options.planKey, options.planVersion), {
-    code: 'INVALID_TODO_STRUCTURE_BINDING', maxBytes: TODO_LIMITS.snapshotBytes,
+    code: 'INVALID_TODO_STRUCTURE_BINDING',
     validate: validateTodoStructureBinding, missing: true,
   });
 }
@@ -6873,7 +6844,6 @@ export async function readTodoStructureCompileArtifact(options = {}) {
   return readArtifact(repoRoot,
     todoStructureCompileArtifactRef(options.planKey, options.planVersion), {
       code: 'INVALID_TODO_STRUCTURE_COMPILE_ARTIFACT',
-      maxBytes: STRUCTURE_COMPILE_ARTIFACT_BYTES,
       validate: validateTodoStructureCompileArtifact,
       missing: true,
     });
@@ -6884,7 +6854,6 @@ export async function readTodoStructureFinalization(options = {}) {
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
   return readArtifact(repoRoot, todoStructureFinalizationRef(options.planKey, options.planVersion), {
     code: 'INVALID_TODO_STRUCTURE_FINALIZATION',
-    maxBytes: STRUCTURE_COMPILE_ARTIFACT_BYTES,
     validate: validateTodoStructureCompileArtifact,
     missing: true,
   });
@@ -7086,10 +7055,7 @@ export async function writeTodoStructureFinalization(options = {}) {
 }
 
 function parseTodoStructureRealizationChain(bytes, { structureSet, taskId }) {
-  if (bytes.length === 0 || bytes.length > STRUCTURE_REALIZATION_CHAIN_BYTES) {
-    fail('INVALID_TODO_STRUCTURE_REALIZATION_CHAIN',
-      bytes.length > STRUCTURE_REALIZATION_CHAIN_BYTES ? 'size_limit_exceeded' : 'chain_empty');
-  }
+  if (bytes.length === 0) fail('INVALID_TODO_STRUCTURE_REALIZATION_CHAIN', 'chain_empty');
   const text = decodeUtf8(bytes, 'INVALID_TODO_STRUCTURE_REALIZATION_CHAIN', 'invalid_utf8');
   if (!text.endsWith('\n') || text.includes('\r') || text.startsWith('\uFEFF')) {
     fail('INVALID_TODO_STRUCTURE_REALIZATION_CHAIN', 'chain_byte_contract');

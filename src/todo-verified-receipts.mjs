@@ -11,6 +11,7 @@ import packageJson from '../package.json' with { type: 'json' };
 
 export const TODO_RECEIPTS_SCHEMA = 'lattice.todo_verified_receipts.v1';
 export const TODO_RECEIPTS_REF = '.lattice/generated/store-verified/receipts.json';
+// Protects memory and the receipts file: it is a derived cache, so past MAX_KEYS the least recently used key is dropped and re-verified on demand.
 const MAX_KEYS = 1024;
 const MAX_FILE_BYTES = 1_048_576;
 // The modules whose code decides acceptance; changing any of them changes the fingerprint and drops every receipt.

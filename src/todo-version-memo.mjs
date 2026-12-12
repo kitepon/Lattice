@@ -13,6 +13,7 @@ import { lstat } from 'node:fs/promises';
 // entry goes first. Values are small (a lineage, digests: about 2 KB), so the cap bounds the memo near 40 MB, and it is
 // far above the keys one read of a long plan touches (about 4 per retained version), so a read never evicts itself.
 // shortcut: the cap counts entries, not bytes; upgrade if a value type with large payloads is memoized here.
+// Protects memory: the memo is a derived cache, so the oldest entry is dropped past this count and recomputed on demand.
 export const MEMO_MAX_ENTRIES = 20_000;
 const memo = new Map();
 

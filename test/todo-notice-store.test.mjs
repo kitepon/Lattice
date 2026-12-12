@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -241,3 +242,13 @@ test('a corrupt wait file is named and replaced; a newer one is refused and kept
     await authored(root);
     await assert.rejects(readdir(path.join(root, TODO_NOTICE_ROOT_REF)), { code: 'ENOENT' });
   });
+
+test('an ack file of any size is read: the acks of a lane only grow', async (context) => {
+  const root = await repo(context);
+  await authored(root);
+  const ids = Array.from({ length: 4_000 }, (_, index) => createHash('sha256').update(String(index)).digest('hex'));
+  await ack(root, 'bot-1', ids, ids);
+  const ref = await laneFile(root);
+  assert.ok((await stat(path.join(root, ref))).size > 1_048_576);
+  assert.equal((await readTodoNoticeAcks({ repoRoot: root, lane: 'bot-1' })).acks.length, 4_000);
+});

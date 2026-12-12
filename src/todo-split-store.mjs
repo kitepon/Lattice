@@ -10,7 +10,6 @@ import {
 } from './todo-store.mjs';
 
 const ROOT_REF = '.lattice/todo/splits';
-const RECORD_MAX_BYTES = 65_536;
 const FINISHED = new Set(['done', 'retired']);
 
 const fail = (code, reason, detail) => { throw new TodoStoreError(code, reason, reason, detail); };
@@ -28,7 +27,7 @@ export async function readTodoSplit({ repoRoot = process.cwd(), planKey, taskId 
   try {
     const absolute = path.resolve(repoRoot, ref);
     const state = await lstat(absolute);
-    if (state.isSymbolicLink() || !state.isFile() || state.size > RECORD_MAX_BYTES) fail('STORE_INCONSISTENT', 'split_record_invalid', { ref });
+    if (state.isSymbolicLink() || !state.isFile()) fail('STORE_INCONSISTENT', 'split_record_invalid', { ref });
     text = await readFile(absolute, 'utf8');
   } catch (error) {
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null;
@@ -87,7 +86,7 @@ export async function recordTodoSplit({ repoRoot = process.cwd(), planKey, taskI
       const value = { ...record, schema: TODO_SPLIT_RECORD_SCHEMA, plan_key: planKey, task_id: taskId,
         attempt: (previous?.attempt ?? 0) + 1 };
       const bytes = Buffer.from(`${canonicalizeTodoArtifact(value)}\n`, 'utf8');
-      if (!validateTodoSplitRecord(value) || bytes.length > RECORD_MAX_BYTES
+      if (!validateTodoSplitRecord(value)
         || !value.map.every(({ task_id: id }) => mark.members.includes(id))) throw new TypeError('split record invalid');
       await assertHeld();
       await atomicWrite(path.resolve(root, refOf(planKey, taskId)), bytes);

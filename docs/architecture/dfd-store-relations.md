@@ -47,7 +47,7 @@ command (an unknown state is not dangerous).
 ## Guards
 
 No guard here protects a named thing except: the relations lock protects two writers from reading the same old state; the plan-key and file checks
-(symlink, non-file, oversize) protect the Store tree from a redirected path. Shortcut: a task with more open relations than fit 4 MiB (about 10,000) reads as unreadable until some close; upgrade to paged task files if a plan ever gets there. Shortcut: the writer reads every task file with open relations, so a write grows with the open set (not with history); upgrade to reading only the touched tasks' files if a plan's open set passes a few thousand relations.
+(symlink, non-file, oversize) protect the Store tree from a redirected path. A task file has no size limit: its open relations only accumulate, so a read never fails by size (the history log still rotates at 4 MiB). Shortcut: the writer reads every task file with open relations, so a write grows with the open set (not with history); upgrade to reading only the touched tasks' files if a plan's open set passes a few thousand relations.
 
 ## Compatibility
 

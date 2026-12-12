@@ -13,9 +13,8 @@ under his task a156 in that plan. Finished tasks stay in the plan so no history 
 
 The count caps protect none of the named protections (data loss, wrong target, secret exposure, privilege
 escalation, overwriting state) and have no exit of their own (guards.remove-unnamed), so they are removed, not raised.
-The size of a plan stays bounded by bytes: every plan, snapshot and manifest is read with
-`TODO_LIMITS.snapshotBytes` (8 MiB), an authoring input file by its 8 MiB input cap, a journal event by the 1 MiB
-segment, so a plan too large to read or write is still refused (fail closed) by size.
+The Store no longer bounds a plan by bytes either (2026-12-12, owner ruling on unnamed limits): plan, snapshot and
+manifest reads have no size limit, an authoring input file keeps its 8 MiB input cap, a journal event the 1 MiB segment.
 
 Removed (constants `tasksPerPlan`, `edgesPerPlan`, `joinsPerPlan` are gone):
 `todo-contracts` plan/phase/join/accept-edge counts, the genesis `task_migration` count, state and phase migration counts,
@@ -30,8 +29,8 @@ status list limits (`TODO_STATUS_LIST_LIMIT`, output is cut and recorded in `tru
 
 ## Consequences
 
-- A 600-task plan with 3,000 edges and 150 joins is 0.67 MB of plan.json (test `todo-plan-size`), so 8 MiB is roughly
-  ten thousand tasks of that shape. Long design memos change the figure; the byte cap is what counts.
+- A 600-task plan with 3,000 edges and 150 joins is 0.67 MB of plan.json (test `todo-plan-size`), so a plan of tens of thousands of tasks is
+  still read; the Store has no byte cap on it.
 - A reader older than this release still refuses a plan above its own caps. Seats read the same Store only after the
   release.
 - Another product that mirrors these caps (a host reading plan.json) keeps its own limits; Lattice does not read them.
