@@ -602,7 +602,7 @@ export const TODO_STATUS_DISPATCH_ONLY = Object.freeze({
  * 素材は`readTodoPlanNotesForStatus`（`src/todo-note-store.mjs`）が作り、resultを出力する
  * 呼び出し元だけがそれを渡す。dispatch面しか見ない内部呼び出しは`TODO_STATUS_DISPATCH_ONLY`を使う。
  */
-export function projectTodoStatus(readModel, options = undefined) {
+export function projectTodoStatus(readModel, options = undefined, openPlans = null) {
   if (!(exactRecord(options, ['planNotes', 'parallelCandidates'])
       || exactRecord(options, ['planNotes', 'parallelCandidates', 'structureFinalizations']))
     || !Array.isArray(options.planNotes)) {
@@ -687,6 +687,17 @@ export function projectTodoStatus(readModel, options = undefined) {
     structure_finalization_pending: structureFinalizations, plan_notes: planNotes,
     coordination, parallel_candidates: parallelCandidates, member_heads: memberHeads,
   };
+  // K3 also includes finished predecessors in open trees. Keep their row but omit historical metadata.
+  if (openPlans) {
+    for (const node of nodes.values()) {
+      if (!node.finished) openPlans.get(node.plan_key).open_count++;
+    }
+    for (const task of nextReady) openPlans.get(task.plan_key).startable_ids.push(task.task_id);
+    for (const task of activeSet) openPlans.get(task.plan_key).in_progress_ids.push(task.task_id);
+    for (const name of ['member_heads', 'coordination', 'plan_notes']) {
+      lists[name] = lists[name].filter(entry => openPlans.get(entry.plan_key)?.open_count > 0);
+    }
+  }
   const totals = Object.fromEntries(Object.entries(lists).map(([name, value]) => [name, value.length]));
   for (const [name, value] of Object.entries(lists)) {
     lists[name] = cut(name, value, TODO_STATUS_LIST_LIMIT);

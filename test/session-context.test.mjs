@@ -197,6 +197,9 @@ test('turnは自分の途中の工程だけをownに載せ、startableはnext_re
   assert.equal(blocked.status, 0, blocked.stderr);
 
   const value = parse(run(root, ['session-context', '--json'], actorEnv('agent-1')).stdout);
+  assert.deepEqual(value.open_plans, [
+    { plan_key: 'main', open_count: 4, startable_ids: ['T4'], in_progress_ids: ['T1', 'T3'] },
+  ]);
   assert.deepEqual(value.turn.actor, { host: 'host-1', session: 'session-1', agent: 'agent-1' });
   // T3は別agentの工程、T4は未着手。ownに載るのは自分のT1(in-progress)とT2(blocked)だけ。
   assert.deepEqual(value.turn.own.map((entry) => [entry.task_id, entry.status, entry.blocked_reason]),
@@ -279,6 +282,7 @@ test('storeが無い・読めないときturnは空と理由を返し、終了�
   const uninitialized = run(root, ['session-context', '--json'], actorEnv('agent-1'));
   assert.equal(uninitialized.status, 0);
   const value = parse(uninitialized.stdout);
+  assert.deepEqual(value.open_plans, []);
   assert.deepEqual(value.turn, { actor: { host: 'host-1', session: 'session-1', agent: 'agent-1' },
     startable: [], own: [], warning: { reason: 'uninitialized' } });
 
@@ -295,4 +299,16 @@ test('active_runのstatusは次の一歩としてsession-contextを指す', asyn
   const status = parse(run(root, ['status', '--json'], { ...actorEnv('agent-1'), LATTICE_DASHBOARD_AUTOSTART: '0' }).stdout);
   assert.deepEqual(status.next_action, { command: 'lattice session-context --json', reason: 'active_run_present' });
   assert.equal(validateProjectStatus(status), true);
+});
+
+test('open_plans retains every ready ID when the detailed frontier is cut', async (context) => {
+  const ids = Array.from({ length: 450 }, (_, i) => 'task-'.repeat(9) + String(i).padStart(3, '0'));
+  const root = await initialized(context, ids);
+  const result = run(root, ['session-context', '--json']);
+  assert.equal(result.status, 0, result.stderr);
+  const session = parse(result.stdout);
+  assert.ok(session.todo.next_ready.length < ids.length);
+  assert.deepEqual(session.open_plans, [
+    { plan_key: 'main', open_count: ids.length, startable_ids: ids, in_progress_ids: [] },
+  ]);
 });
