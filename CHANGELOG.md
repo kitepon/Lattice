@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.125.0 — 2026-12-12
+
+Mark a task with `kind: "bug"` in plan creation, revision or a backchain draft. Plan and task details, open charts and closed history preserve this classification. Omitting `kind`, setting it to `null` or choosing `"task"` keeps the existing task shape and digests. [PR #364](https://github.com/kitepon/Lattice/pull/364)
+
+Upgrade every reader of a shared chart, including rollback installations, before writing the first bug task. Older versions reject plans containing the new field.
+
 ## 0.124.3 — 2026-12-12
 
 Large charts can keep growing without hitting fixed collection counts in CodeGraph, runtime, display and plan validation. Store reads now accept larger plans, snapshots and manifests. Authoring input and journal event byte limits still apply.
