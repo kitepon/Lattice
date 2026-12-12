@@ -1272,3 +1272,15 @@ test('v3昇格後のv2 phase revisionはmanifestのactive_revision_digestを追�
   assert.equal(after.members[0].plan.plan_version, revision.desired_plan.plan_version);
   assert.equal(projectTodoStatus(after, { parallelCandidates: [], planNotes: [] }).schema, 'lattice.todo_status_result.v10');
 });
+
+test('a task migration entry may cite more than 512 evidence digests (no count cap on growing evidence)', async (t) => {
+  const { revision } = await fixture(t);
+  const value = structuredClone(revision);
+  value.runtime_task_migration.entries[0].evidence_digests = Array.from({ length: 513 },
+    (_, index) => index.toString(16).padStart(64, '0'));
+  value.runtime_task_migration.migration_digest = migrationDigest(value.runtime_task_migration);
+  value.reconciliation.runtime_task_migration_digest = value.runtime_task_migration.migration_digest;
+  value.reconciliation.reconciliation_digest = todoSelfDigest(value.reconciliation, 'reconciliation_digest');
+  value.revision_digest = todoSelfDigest(value, 'revision_digest');
+  assert.equal(validatePhaseTodoRevision(value), true);
+});

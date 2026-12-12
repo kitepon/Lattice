@@ -13,12 +13,12 @@
     "schema": { "const": "lattice.plan_scope_review.v1" },
     "authoring_digest": { "$ref": "#/$defs/digest" },
     "work_specs": {
-      "type": "array", "minItems": 1, "maxItems": 512,
+      "type": "array", "minItems": 1,
       "description": "The owner-supplied work specifications. Do not add inferred improvements as work specifications.",
       "items": { "$ref": "#/$defs/workSpec" }
     },
     "task_assessments": {
-      "type": "array", "minItems": 1, "maxItems": 512,
+      "type": "array", "minItems": 1,
       "description": "Exactly one assessment for every task that will be registered. Use out_of_scope when the task creates a purpose not required by any work specification.",
       "items": { "$ref": "#/$defs/taskAssessment" }
     },
@@ -44,7 +44,7 @@
       "properties": {
         "task_id": { "$ref": "#/$defs/identifier" },
         "work_spec_ids": {
-          "type": "array", "maxItems": 512, "uniqueItems": true,
+          "type": "array", "uniqueItems": true,
           "items": { "$ref": "#/$defs/identifier" }
         },
         "judgment": { "enum": ["required", "out_of_scope"] },

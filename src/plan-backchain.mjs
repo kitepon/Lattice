@@ -19,8 +19,8 @@ import {
 
 export const BACKCHAIN_SCHEMA = 'lattice.plan_backchain.v1';
 const CREATE_SCHEMA = 'lattice.plan_create_input.v4';
-const MAX_TEXT_BYTES = 16_384;
-const MAX_BINDING_BYTES = 8_388_608;
+const MAX_TEXT_BYTES = 16_384; // protects: one text field of an authoring input (memory/store line size)
+const MAX_BINDING_BYTES = 8_388_608; // protects: reading an unbounded file into memory (same 8 MiB as the authoring input cap)
 const BINDING_SCHEMA = 'lattice.plan_backchain_binding.v1';
 
 function fail(reason, pointer, detail = {}) {
@@ -112,7 +112,6 @@ function failOnShape(chain) {
 export function validatePlanBackchain(chain, authoring) {
   failOnShape(chain);
   if (chain.continuity !== undefined && (!Array.isArray(chain.continuity)
-    || chain.continuity.length > 512
     || !chain.continuity.every((entry) => exactRecord(entry, ['task_id', 'policy', 'reason'])
       && isTodoIdentifier(entry.task_id) && ['carry', 'reset', 'retire'].includes(entry.policy)
       && text(entry.reason))

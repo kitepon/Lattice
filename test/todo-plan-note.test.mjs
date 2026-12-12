@@ -13,7 +13,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-import { TODO_LIMITS } from '../src/todo-contracts.mjs';
 import { appendTodoNote } from '../src/todo-note-store.mjs';
 import { dependencyNoteBody, todoAddNoteBody } from '../src/todo-revision-note.mjs';
 import { createTodoStoreWriter, initializeTodoStore } from '../src/todo-store.mjs';
@@ -187,12 +186,11 @@ test('訂正はscopeを跨げない', async (t) => {
   assert.equal(states.get('plan宛（訂正後）'), 'current');
 });
 
-test('byteに収まってもplan noteが件数上限を超えたらcontextは上限で切りoverflowへ数える', async (t) => {
+test('plan noteが溜まっても、byteに収まる限りcontextは件数で切らず全件を載せる（旧件数上限512を超えても落ちない）', async (t) => {
   const root = await workspace(t);
-  const cap = TODO_LIMITS.noteContextEntries;
-  const excess = 3;
+  const total = 515;
   // 本番の落ち方（546件・38KB）と同じ形: 1件ずつは短く、合計はbyte予算に余裕がある。
-  for (let i = 0; i < cap + excess; i += 1) {
+  for (let i = 0; i < total; i += 1) {
     await appendTodoNote({ repoRoot: root, projectId: 'project-1', planKey: 'main',
       planVersion: 'v1', taskId: null, actor: ACTOR, recordedAt: NOW, body: `申し送り${i}`,
       supersedes: null, eligibleSupersedes: [] });
@@ -203,11 +201,10 @@ test('byteに収まってもplan noteが件数上限を超えたらcontextは上
     '--parallel-frontier']));
   const context = started.note_context;
   assert.equal(context.schema, 'lattice.todo_note_context.v2');
-  assert.equal(context.notes.length, cap);
-  assert.equal(context.overflow_count, excess);
-  // 新しい順に残し、古いものから溢れる。
-  assert.equal(context.notes[0].body, `申し送り${cap + excess - 1}`);
-  assert.equal(context.notes.at(-1).body, `申し送り${excess}`);
+  assert.equal(context.notes.length, total);
+  assert.equal(context.overflow_count, 0);
+  assert.equal(context.notes[0].body, `申し送り${total - 1}`);
+  assert.equal(context.notes.at(-1).body, '申し送り0');
 });
 
 test('上限を超えるLattice自身の改訂記録があっても、taskの申し送りと人のplan noteは届く(n3)', async (t) => {
@@ -220,7 +217,7 @@ test('上限を超えるLattice自身の改訂記録があっても、taskの申
   await append(null, todoAddNoteBody('T1', 'T1を足した理由'));
   // 他のchartの側がどう書かれても、自分のidが片側に在れば自分の記録。
   await append(null, dependencyNoteBody('connect', 'bellteam/plan-x/a151', 'T1', '外の\n待ち'));
-  for (let i = 0; i < TODO_LIMITS.noteContextEntries + 3; i += 1) {
+  for (let i = 0; i < 515; i += 1) {
     await append(null, i % 2 === 0 ? todoAddNoteBody(`other-${i}`, null)
       : dependencyNoteBody('disconnect', `other-${i}`, 'T2', `理由${i}`));
   }

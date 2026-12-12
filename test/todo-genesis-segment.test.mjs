@@ -1,6 +1,6 @@
 // g1: a revision genesis carries every task's migrated state in one line. ADR 0201 bounds a plan by bytes, so that line can pass
 // journalSegmentBytes (production outage 2026-11-20: bellteam-dev-added, 1,383 tasks). A segment that is exactly one
-// sequence-0 plan_genesis may reach snapshotBytes; docs/architecture/dfd-store-phase-revision.md "Oversize genesis segment".
+// sequence-0 plan_genesis may fill a segment alone; docs/architecture/dfd-store-phase-revision.md "Oversize genesis segment".
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -48,7 +48,6 @@ test('a revision whose genesis passes one segment is written, read, sealed by th
   const active = path.join(chart, member.descriptor.journal_ref);
   const genesisBytes = (await stat(active)).size;
   assert.ok(genesisBytes > TODO_LIMITS.journalSegmentBytes, `genesis is ${genesisBytes} bytes`);
-  assert.ok(genesisBytes <= TODO_LIMITS.snapshotBytes);
   ok(['todo', 'verify', '--plan', 'g', '--json']);
 
   // The next event seals the oversize genesis alone and starts a new active segment.

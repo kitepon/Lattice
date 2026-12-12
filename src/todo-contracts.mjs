@@ -56,25 +56,22 @@ export const TODO_CHART_META_SCHEMA = 'lattice.chart_meta.v1';
 /** ADR 0204 a4: function-level conflict relations, one open relation per (task_a, task_b, path); dfd-store-relations. */
 export const TODO_RELATION_EVENT_SCHEMA = 'lattice.todo_relation_event.v1';
 export const TODO_RELATION_SUMMARY_SCHEMA = 'lattice.todo_relation_summary.v1';
-export const TODO_RELATION_SUMMARY_OPEN = 20;
+export const TODO_RELATION_SUMMARY_OPEN = 20; // protects: summary output size; `open_truncated` says when cut
 /** ADR 0205 b2: the verify outcome of one split task, one file `.lattice/todo/splits/<plan_key>/<task_id>.json`; dfd-store-split. */
 export const TODO_SPLIT_RECORD_SCHEMA = 'lattice.todo_split_record.v1';
 export const TODO_SPLIT_CONDITIONS = Object.freeze(['behaviour', 'tests', 'fresh', 'overlap', 'parallel']);
-export const TODO_SPLIT_MAX_MEMBERS = 64;
 /**
  * v2でnoteの`scope`とplan noteを載せる。v1のままでは`task_id`が identifier 必須・
  * `full_history_command`が`--task <id>`込みの文字列と完全一致で、どちらもplan noteを表せない。
  */
 export const TODO_NOTE_CONTEXT_SCHEMA = 'lattice.todo_note_context.v2';
 export const TODO_LIMITS = Object.freeze({
-  // ADR 0201: no count caps on a plan's tasks, edges, joins or phases; its size is bounded by bytes (snapshotBytes).
-  // The note context keeps its own entry count next to noteContextBytes.
-  noteContextEntries: 512,
+  // ADR 0201: no count caps on a plan's tasks, edges, joins or phases; its size is bounded by the authoring input bytes and one journal event.
+  // The note context is bounded by noteContextBytes alone (an entry count would only make a healthy store fail validation).
   journalSegmentBytes: 1_048_576,
-  snapshotBytes: 8_388_608,
   narrativeSectionBytes: 262_144,
   noteBodyBytes: 16_384,
-  noteContextBytes: 65_536,
+  noteContextBytes: 65_536, // protects: size of the context a task start/status returns (output), cut with overflow_count, never refused
   // statusのplan_notes entryが載せる最新noteの件数。本文を載せない代わりに
   // 「誰がいつ置いたか」だけを新しい順で数件出す（中身はnote listが持つ）。
   statusPlanNoteLatest: 3,
@@ -123,13 +120,13 @@ const keyJson = (key) => {
   let encoded = KEY_JSON.get(key);
   if (encoded === undefined) {
     encoded = JSON.stringify(key);
-    if (KEY_JSON.size < 4_096) KEY_JSON.set(key, encoded);
+    if (KEY_JSON.size < 4_096) /* protects: memory of the per-process key cache */ KEY_JSON.set(key, encoded);
   }
   return encoded;
 };
 
 function canonicalPart(value, seen, depth) {
-  if (depth > 40) throw new TypeError('todo artifact nesting limit exceeded');
+  if (depth > 40) throw /* protects: stack overflow on hostile nested JSON */ new TypeError('todo artifact nesting limit exceeded');
   if (value === null || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'string') return JSON.stringify(value);
   if (typeof value === 'number') {
@@ -255,7 +252,7 @@ export function validateTodoNoteContext(value) {
     ]) || value.schema !== TODO_NOTE_CONTEXT_SCHEMA
       || !isTodoIdentifier(value.project_id) || !isTodoIdentifier(value.plan_key)
       || !isTodoIdentifier(value.task_id) || !Array.isArray(value.notes)
-      || value.notes.length > TODO_LIMITS.noteContextEntries || !value.notes.every(noteContextEntry)
+      || !value.notes.every(noteContextEntry)
       || !(value.note_head_digest === null || isTodoDigest(value.note_head_digest))
       || !(value.plan_note_head_digest === null || isTodoDigest(value.plan_note_head_digest))
       || !isNonNegativeSafeInteger(value.overflow_count)
@@ -448,7 +445,7 @@ const functionSplit = (value) => exactRecord(value, ['path', 'symbol', 'start_li
   && isTodoRef(value.path) && splitText(value.symbol)
   && Number.isSafeInteger(value.start_line) && value.start_line >= 1
   && Number.isSafeInteger(value.end_line) && value.end_line >= value.start_line
-  && Array.isArray(value.members) && value.members.length >= 2 && value.members.length <= TODO_SPLIT_MAX_MEMBERS
+  && Array.isArray(value.members) && value.members.length >= 2
   && value.members.every((id, index) => isTodoIdentifier(id) && (index === 0 || compareText(value.members[index - 1], id) < 0));
 
 function taskV9(value) {
@@ -1042,7 +1039,7 @@ export function validateTodoSplitRecord(value) {
       'conditions', 'recorded_at', 'actor'])
       && value.schema === TODO_SPLIT_RECORD_SCHEMA && isTodoIdentifier(value.plan_key) && isTodoIdentifier(value.task_id)
       && Number.isSafeInteger(value.attempt) && value.attempt >= 1
-      && Array.isArray(value.map) && value.map.length <= TODO_SPLIT_MAX_MEMBERS && value.map.every(splitMapEntry)
+      && Array.isArray(value.map) && value.map.every(splitMapEntry)
       && value.map.every((entry, index) => index === 0 || compareText(value.map[index - 1].task_id, entry.task_id) < 0)
       && /^[0-9a-f]{40}$/u.test(value.commit) && /^[0-9a-f]{40}$/u.test(value.base)
       && ['accepted', 'rejected'].includes(value.outcome)

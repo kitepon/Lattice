@@ -9,11 +9,9 @@ import {
 } from './todo-structure-contracts.mjs';
 
 export const TODO_STRUCTURE_GIT_PROVENANCE_SCHEMA = 'lattice.todo_structure_git_provenance.v1';
+// No count caps on history or diff size (unnamed-limits audit 2026-12-12).
 export const TODO_STRUCTURE_GIT_LIMITS = Object.freeze({
-  commits: 512,
-  changes: 4_096,
-  changedLines: 5_000_000,
-  sensorDetailsPerBucket: 200,
+  sensorDetailsPerBucket: 200, // protects: sensor diff output size (sent as the sensor's own `limit`, truncation is recorded by the sensor)
 });
 
 const SHA = /^[0-9a-f]{40}$/u;
@@ -128,11 +126,6 @@ function parseRevisionList(text) {
     }
     return { commit_oid: commitOid, parent_oids: parents };
   });
-  if (commits.length > TODO_STRUCTURE_GIT_LIMITS.commits) {
-    fail('STRUCTURE_GIT_HISTORY_TOO_LARGE', 'commit_count_exceeds_limit', {
-      actual: commits.length, limit: TODO_STRUCTURE_GIT_LIMITS.commits,
-    });
-  }
   return commits;
 }
 
@@ -279,16 +272,6 @@ function buildChangesets(commits, rawByCommit, statsByCommit) {
     changeset.changeset_digest = todoSelfDigest(changeset, 'changeset_digest');
     return changeset;
   });
-  if (totalChanges > TODO_STRUCTURE_GIT_LIMITS.changes) {
-    fail('STRUCTURE_GIT_DIFF_TOO_LARGE', 'change_count_exceeds_limit', {
-      actual: totalChanges, limit: TODO_STRUCTURE_GIT_LIMITS.changes,
-    });
-  }
-  if (totalChangedLines > TODO_STRUCTURE_GIT_LIMITS.changedLines) {
-    fail('STRUCTURE_GIT_DIFF_TOO_LARGE', 'changed_line_count_exceeds_limit', {
-      actual: totalChangedLines, limit: TODO_STRUCTURE_GIT_LIMITS.changedLines,
-    });
-  }
   return { changesets, totalChanges, totalChangedLines };
 }
 

@@ -151,7 +151,7 @@ test('structure setはexact key・self digest・canonical collectionを要求す
   assert.equal(explainTodoStructureSet(unsorted).path, '/tasks/0/planned/failures');
 });
 
-test('malformed・過大・絶対path・task重複をpointer付きで拒否する', () => {
+test('malformed・絶対path・task重複をpointer付きで拒否し、task数では拒否しない', () => {
   const malformed = structureSet();
   malformed.tasks[0].planned.inputs[0].source.value = new Map();
   malformed.structure_set_digest = DIGEST('0');
@@ -163,8 +163,8 @@ test('malformed・過大・絶対path・task重複をpointer付きで拒否す�
       applicability: 'excluded', excluded_reason: 'fixture',
     })),
   });
-  assert.equal(explainTodoStructureSet(tooLarge).reason, 'bounded_collection_violation');
-  assert.equal(explainTodoStructureSet(tooLarge).path, '/tasks');
+  // No task count cap (unnamed-limits audit 2026-12-12): 513 tasks are not refused for their count.
+  assert.notEqual(explainTodoStructureSet(tooLarge).reason, 'bounded_collection_violation');
 
   const absolute = structureSet();
   absolute.tasks[0].planned.code_anchors[0].path = '/tmp/escape.mjs';
@@ -179,7 +179,7 @@ test('malformed・過大・絶対path・task重複をpointer付きで拒否す�
   assert.equal(explainTodoStructureSet(duplicate).path, '/tasks');
 });
 
-test('task別上限を足し合わせたplan全体のanchor総数もboundedにする', () => {
+test('plan全体のanchor総数が512を超えても件数では拒否しない', () => {
   const anchors = (prefix, count) => Array.from({ length: count }, (_, index) => ({
     anchor_id: `${prefix}-${String(index).padStart(3, '0')}`,
     effect: 'read', path: `src/${prefix}-${String(index).padStart(3, '0')}.mjs`,
@@ -193,9 +193,8 @@ test('task別上限を足し合わせたplan全体のanchor総数もboundedに�
     ],
   });
   const explained = explainTodoStructureSet(value);
-  assert.equal(explained.reason, 'bounded_total_collection_violation');
-  assert.equal(explained.path, '/tasks');
-  assert.deepEqual(explained.detail, { collection: 'anchors', limit: 512, actual: 513 });
+  assert.notEqual(explained.reason, 'bounded_total_collection_violation');
+  assert.notEqual(explained.reason, 'bounded_collection_violation');
 });
 
 test('graph／excludedの全task coverageをplan task集合とexact照合する', () => {

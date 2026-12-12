@@ -22,10 +22,14 @@ snapshot task count; `todo-migration` extraction edge/join/task counts; `todo-st
 counts; `todo-revision` operation, task/phase migration, runtime task migration, successor and source inventory counts
 (the plan-sized lists of a revision).
 
-Kept, because they do not scale with plan size or are already byte-bound with their own number:
-the note context entry count (`noteContextEntries`, 512, beside `noteContextBytes`, shared by the validator and the
-note walker); the per-entry `evidence_digests` count; the backchain continuity count and revision history length;
-status list limits (`TODO_STATUS_LIST_LIMIT`, output is cut and recorded in `truncated`).
+Also removed by the unnamed-limits audit (2026-12-12, after the 256-member manifest cap broke `plan create` on a busy chart):
+the manifest `members`/`repositories` counts, the note context entry count (`noteContextEntries`), the per-entry
+`evidence_digests` count, the backchain/revision continuity count, the revision-set length, the split `members`/`map`
+counts, the migration `notes`/`evidence_refs`/`heading_path` counts, the `project status` `active_plans`/`active_runs`
+counts, and every status list refusal (`TODO_SCALE_EXCEEDED`); the structure caps (`TODO_STRUCTURE_LIMITS` task/port/operation/anchor/sink/commit counts and totals, `TODO_STRUCTURE_GIT_LIMITS` commit/change/changed-line counts) and the independence task/list counts.
+
+Kept: `noteContextBytes` and `TODO_STATUS_LIST_LIMIT`/`TODO_STATUS_CAPTURE_LIMIT`, which only cut printed output and record
+the cut (`overflow_count`, `truncated`); they refuse nothing.
 
 ## Consequences
 

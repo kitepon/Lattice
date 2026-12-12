@@ -62,9 +62,6 @@ export const TODO_INDEPENDENCE_LEGACY_SCHEMAS = Object.freeze([
   'lattice.todo_independence.v4',
 ]);
 
-/** boundary compileが一度に扱えるToDo数（runtime front-endのMAX_COLLECTIONと同じ閉じ方）。 */
-export const TODO_INDEPENDENCE_TASK_LIMIT = 256;
-export const TODO_INDEPENDENCE_LIST_LIMIT = 4_096;
 export const TODO_INDEPENDENCE_COVERAGE = Object.freeze([
   'verified', 'stale', 'superseded', 'missing', 'declared_unobserved',
 ]);
@@ -148,8 +145,9 @@ function scopeExpansionEntry(value) {
     && typeof value.gate_shape === 'boolean';
 }
 
-function boundedList(value, validator, limit = TODO_INDEPENDENCE_LIST_LIMIT) {
-  return Array.isArray(value) && value.length <= limit && value.every(validator);
+// No count caps (unnamed-limits audit 2026-12-12): conflicts and precedences grow with the plan.
+function boundedList(value, validator) {
+  return Array.isArray(value) && value.every(validator);
 }
 
 const compareText = (left, right) => left < right ? -1 : left > right ? 1 : 0;
@@ -282,7 +280,7 @@ export function explainTodoWitnessSet(value) {
     if (!isTodoIdentifier(value.plan_key)) return reject('invalid_identifier', '/plan_key');
     if (!plain(value.manual_witness)) return reject('not_an_object', '/manual_witness');
     const taskIds = Object.keys(value.manual_witness);
-    if (taskIds.length < 1 || taskIds.length > TODO_INDEPENDENCE_TASK_LIMIT) {
+    if (taskIds.length < 1) {
       return reject('bounded_collection_violation', '/manual_witness');
     }
     if (!taskIds.every(isTodoIdentifier)) return reject('invalid_identifier', '/manual_witness');
@@ -381,7 +379,7 @@ export function isTodoIndependenceLegacyMarker(value) {
 function taskBoundaryEntry(value) {
   return exactRecord(value, ['task_id', 'paths'])
     && isTodoIdentifier(value.task_id)
-    && Array.isArray(value.paths) && value.paths.length <= TODO_INDEPENDENCE_LIST_LIMIT
+    && Array.isArray(value.paths)
     && value.paths.every((path) => boundedText(path)) && strictlySorted(value.paths);
 }
 
@@ -399,14 +397,13 @@ function unknownEntry(value) {
 function waveEntry(value) {
   return exactRecord(value, ['task_ids'])
     && Array.isArray(value.task_ids) && value.task_ids.length >= 1
-    && value.task_ids.length <= TODO_INDEPENDENCE_TASK_LIMIT
     && value.task_ids.every(isTodoIdentifier) && strictlySorted(value.task_ids);
 }
 
 function wavePlan(value, taskIds) {
   if (value === null) return true;
   if (!exactRecord(value, ['waves', 'minimum_feasible_waves'])
-    || !boundedList(value.waves, waveEntry, TODO_INDEPENDENCE_TASK_LIMIT)
+    || !boundedList(value.waves, waveEntry)
     || !isNonNegativeSafeInteger(value.minimum_feasible_waves)
     || value.waves.length !== value.minimum_feasible_waves) return false;
   const scheduled = value.waves.flatMap((wave) => wave.task_ids).sort(compareText);
@@ -438,12 +435,11 @@ export function validateTodoIndependence(value) {
       || !isTodoDigest(value.witness_set_digest)
       || !isStrictTodoTimestamp(value.compiled_at)) return false;
     if (!Array.isArray(value.task_ids) || value.task_ids.length < 1
-      || value.task_ids.length > TODO_INDEPENDENCE_TASK_LIMIT
       || !value.task_ids.every(isTodoIdentifier) || !strictlySorted(value.task_ids)) return false;
     const known = new Set(value.task_ids);
     // 宣言境界はcompile対象taskとちょうど一対一で対応する。欠けたtaskがあると、
     // そのtaskだけ交差判定ができないのに全体はverifiedを名乗れてしまう。
-    if (!boundedList(value.task_boundaries, taskBoundaryEntry, TODO_INDEPENDENCE_TASK_LIMIT)
+    if (!boundedList(value.task_boundaries, taskBoundaryEntry)
       || value.task_boundaries.length !== value.task_ids.length
       || !strictlySorted(value.task_boundaries, (entry) => entry.task_id)
       || !value.task_boundaries.every((entry, index) => entry.task_id === value.task_ids[index])) {
@@ -451,7 +447,7 @@ export function validateTodoIndependence(value) {
     }
     // scope_expandedはtask_idsとちょうど一対一。欠けたtaskがあると「膨張していない」と
     // 「まだ見ていない」が同じ顔になる。
-    if (!boundedList(value.scope_expanded, scopeExpansionEntry, TODO_INDEPENDENCE_TASK_LIMIT)
+    if (!boundedList(value.scope_expanded, scopeExpansionEntry)
       || value.scope_expanded.length !== value.task_ids.length
       || !strictlySorted(value.scope_expanded, (entry) => entry.task_id)
       || !value.scope_expanded.every((entry, index) => entry.task_id === value.task_ids[index])) {
@@ -490,7 +486,6 @@ export function validateTodoIndependence(value) {
 function groupEntry(value) {
   return exactRecord(value, ['task_ids'])
     && Array.isArray(value.task_ids) && value.task_ids.length >= 1
-    && value.task_ids.length <= TODO_INDEPENDENCE_TASK_LIMIT
     && value.task_ids.every(isTodoIdentifier) && strictlySorted(value.task_ids);
 }
 
@@ -551,7 +546,6 @@ function driftEntry(value) {
     && typeof value.base_reachable === 'boolean'
     && isNonNegativeSafeInteger(value.changed_path_count)
     && Array.isArray(value.intersecting_task_ids)
-    && value.intersecting_task_ids.length <= TODO_INDEPENDENCE_TASK_LIMIT
     && value.intersecting_task_ids.every(isTodoIdentifier)
     && strictlySorted(value.intersecting_task_ids);
 }
@@ -560,7 +554,7 @@ function unknownTaskEntry(value) {
   return exactRecord(value, ['task_id', 'unknowns'])
     && isTodoIdentifier(value.task_id)
     && Array.isArray(value.unknowns) && value.unknowns.length >= 1
-    && value.unknowns.length <= TODO_INDEPENDENCE_LIST_LIMIT
+   
     && value.unknowns.every((entry) => exactRecord(entry, ['kind', 'ref'])
       && isTodoIdentifier(entry.kind) && boundedText(entry.ref));
 }
@@ -594,7 +588,7 @@ export function validateTodoIndependenceProjection(value) {
     if (value.coverage === 'superseded' && value.compiled_base_sha === null
       && (value.plan_version !== null || value.topology_digest !== null)) return false;
     for (const key of ['active_task_ids', 'uncovered_active_task_ids']) {
-      if (!Array.isArray(value[key]) || value[key].length > TODO_INDEPENDENCE_TASK_LIMIT
+      if (!Array.isArray(value[key])
         || !value[key].every(isTodoIdentifier) || !strictlySorted(value[key])) return false;
     }
     // 宣言のないactiveは考慮済みactiveの部分集合でなければならない。
@@ -607,7 +601,7 @@ export function validateTodoIndependenceProjection(value) {
     if (!exactRecord(value.frontier, [
       'parallel_groups', 'serialize_pairs', 'conflicts_with_active', 'unknown',
     ])) return false;
-    if (!boundedList(value.frontier.parallel_groups, groupEntry, TODO_INDEPENDENCE_TASK_LIMIT)
+    if (!boundedList(value.frontier.parallel_groups, groupEntry)
       || !strictlySorted(value.frontier.parallel_groups, (entry) => entry.task_ids[0])) return false;
     if (!boundedList(value.frontier.serialize_pairs, serializeEntry)
       || !strictlySorted(value.frontier.serialize_pairs, (entry) => (
@@ -617,7 +611,7 @@ export function validateTodoIndependenceProjection(value) {
         `${entry.ready_task_id}\0${entry.active_task_id}\0${entry.type}\0${entry.detail}`))) {
       return false;
     }
-    if (!boundedList(value.frontier.unknown, unknownTaskEntry, TODO_INDEPENDENCE_TASK_LIMIT)
+    if (!boundedList(value.frontier.unknown, unknownTaskEntry)
       || !strictlySorted(value.frontier.unknown, (entry) => entry.task_id)) return false;
     return isTodoDigest(value.result_digest)
       && value.result_digest === todoSelfDigest(value, 'result_digest');

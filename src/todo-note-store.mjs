@@ -586,8 +586,6 @@ function finishNoteContext(shared, taskId) {
   const notes = [];
   let usedBytes = 0;
   for (const entry of offered) {
-    // 件数もvalidatorと同じ上限で切る。byteに収まる短いnoteが溜まると、自分の出力が自分の検証で落ちる。
-    if (notes.length >= TODO_LIMITS.noteContextEntries) break;
     let size = bytes.get(entry);
     if (size === undefined) { size = Buffer.byteLength(entry.body, 'utf8'); bytes.set(entry, size); }
     if (usedBytes + size > TODO_LIMITS.noteContextBytes) continue;

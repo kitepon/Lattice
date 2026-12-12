@@ -116,10 +116,10 @@ export function validateProjectStatus(value) {
       || !['uninitialized', 'ready', 'active_run', 'invalid'].includes(value.state)
       || !exactRecord(value.store, ['ref', 'absolute_path']) || value.store.ref !== STORE_REF
       || (value.store.absolute_path !== null && typeof value.store.absolute_path !== 'string')
-      || !Array.isArray(value.active_plans) || value.active_plans.length > 256
+      || !Array.isArray(value.active_plans)
       || !value.active_plans.every((entry) => exactRecord(entry, ['plan_key', 'plan_version'])
         && isTodoIdentifier(entry.plan_key) && isTodoIdentifier(entry.plan_version))
-      || !Array.isArray(value.active_runs) || value.active_runs.length > 2_000
+      || !Array.isArray(value.active_runs)
       || !value.active_runs.every((entry) => exactRecord(entry, ['plan_key', 'task_id', 'label'])
         && isTodoIdentifier(entry.plan_key) && isTodoIdentifier(entry.task_id)
         && typeof entry.label === 'string' && [...entry.label].length > 0 && [...entry.label].length <= 160)

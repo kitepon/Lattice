@@ -73,7 +73,7 @@
       "type": "object", "additionalProperties": false, "required": ["id", "after", "before"],
       "properties": {
         "id": { "$ref": "#/$defs/identifier" },
-        "after": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/nodeRef" } },
+        "after": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/nodeRef" } },
         "before": { "$ref": "#/$defs/nodeRef" }
       }
     },
@@ -170,7 +170,7 @@
         "plan_key": { "$ref": "#/$defs/identifier" },
         "plan_version": { "$ref": "#/$defs/identifier" },
         "predecessor_plan_digest": { "$ref": "#/$defs/nullableDigest" },
-        "tasks": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/taskV3" } },
+        "tasks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/taskV3" } },
         "hard_dependencies": { "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/edge" } },
         "joins": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/join" } },
         "topology_digest": { "$ref": "#/$defs/digest" },
@@ -190,10 +190,10 @@
         "plan_key": { "$ref": "#/$defs/identifier" },
         "plan_version": { "$ref": "#/$defs/identifier" },
         "predecessor_plan_digest": { "$ref": "#/$defs/nullableDigest" },
-        "tasks": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/taskV4" } },
+        "tasks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/taskV4" } },
         "hard_dependencies": { "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/edge" } },
         "joins": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/join" } },
-        "phases": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/phase" } },
+        "phases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/phase" } },
         "phase_accept_dependencies": {
           "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/phaseAcceptDependency" }
         },
@@ -244,7 +244,7 @@
       "required": ["active", "excluded_tombstones"],
       "properties": {
         "active": {
-          "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/sourceInventoryActiveEntry" }
+          "type": "array", "items": { "$ref": "#/$defs/sourceInventoryActiveEntry" }
         },
         "excluded_tombstones": {
           "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/sourceInventoryTombstone" }
@@ -269,7 +269,7 @@
         "batch_id": { "$ref": "#/$defs/identifier" },
         "archive_ref": { "allOf": [{ "$ref": "#/$defs/repoRef" }, { "pattern": "\\.md$" }] },
         "operations": {
-          "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/sourceCutoverOperation" }
+          "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/sourceCutoverOperation" }
         },
         "batch_digest": { "$ref": "#/$defs/digest" }
       }
@@ -291,7 +291,7 @@
           "predecessor": { "$ref": "#/$defs/predecessor" },
           "desired_plan": { "$ref": "#/$defs/desiredPlanV3" },
           "task_migration": {
-            "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/taskMigrationEntry" }
+            "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/taskMigrationEntry" }
           },
           "source_inventory": { "$ref": "#/$defs/sourceInventory" },
           "reconciliation": {
@@ -320,7 +320,7 @@
           "predecessor": { "$ref": "#/$defs/predecessor" },
           "desired_plan": { "$ref": "#/$defs/desiredPlanV3" },
           "task_migration": {
-            "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/taskMigrationEntry" }
+            "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/taskMigrationEntry" }
           },
           "source_inventory": { "$ref": "#/$defs/sourceInventory" },
           "reconciliation": {
@@ -350,10 +350,10 @@
         "predecessor": { "$ref": "#/$defs/predecessor" },
         "desired_plan": { "$ref": "#/$defs/desiredPlanV4orV5" },
         "task_migration": {
-          "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/taskMigrationEntry" }
+          "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/taskMigrationEntry" }
         },
         "phase_migration": {
-          "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/phaseMigrationEntry" }
+          "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/phaseMigrationEntry" }
         },
         "revision_digest": { "$ref": "#/$defs/digest" }
       },

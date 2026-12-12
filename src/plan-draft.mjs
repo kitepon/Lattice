@@ -16,7 +16,7 @@ export const DRAFT_SCHEMA = 'lattice.plan_draft.v1';
 const CREATE_SCHEMA = 'lattice.plan_create_input.v4';
 const KEYS = ['schema', 'project_id', 'plan_key', 'plan_version', 'base_plan_version', 'actor', 'recorded_at',
   'goal', 'phases', 'final', 'steps', 'observations', 'retire', 'continuity', 'context'];
-const MAX_TEXT_BYTES = 16_384;
+const MAX_TEXT_BYTES = 16_384; // protects: one text field of an authoring input (memory/store line size), not a count of anything
 const DONE_PLANS = ['lattice.todo_plan.v8', 'lattice.todo_plan.v9'];
 
 function fail(reason, pointer, detail = {}) {

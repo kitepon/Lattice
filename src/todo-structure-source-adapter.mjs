@@ -4,8 +4,8 @@ import { collectSensorEvidence, portableSensorOutcome } from './sensor-adapter.m
 
 export const TODO_STRUCTURE_SOURCE_PROJECTION_SCHEMA = 'lattice.todo_structure_source_projection.v1';
 export const TODO_STRUCTURE_SOURCE_LIMITS = Object.freeze({
-  edgesPerDirection: 128,
-  sensorTraversalLimit: 200,
+  edgesPerDirection: 128, // protects: printed edge list size; the cut is reported as omitted_count
+  sensorTraversalLimit: 200, // protects: sensor traversal cost; reaching it is reported as source_limit_reached
 });
 
 const compareText = (left, right) => left < right ? -1 : left > right ? 1 : 0;
