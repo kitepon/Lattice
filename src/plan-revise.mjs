@@ -74,7 +74,7 @@ function authoredSurface(plan, taskId) {
   const local = (ref) => ref.plan_key === plan.plan_key && ref.task_id === taskId;
   const rows = (list) => canonicalizeTodoArtifact(list.map((row) => canonicalizeTodoArtifact(row)).sort());
   return {
-    title: nullable(task.title), lane: task.lane, design_memo: nullable(task.design_memo),
+    title: nullable(task.title), kind: task.kind ?? 'task', lane: task.lane, design_memo: nullable(task.design_memo),
     done_condition: nullable(task.done_condition), narrative_ref: nullable(task.narrative_ref),
     parent_task_id: nullable(task.parent_task_id), phase_id: nullable(task.phase_id),
     incoming_hard_dependencies: rows(plan.hard_dependencies.filter(({ to }) => local(to))),

@@ -281,6 +281,9 @@ export function completeCreateInput(value, { env, now, projectId, planVersion })
     if (next.schema === DEFAULT_CREATE_INPUT_SCHEMA && filled.done_condition === undefined) {
       filled.done_condition = null;
     }
+    if (memoInput && (filled.kind === 'task' || filled.kind === null)) {
+      delete filled.kind;
+    }
     return filled;
   });
   if (phaseInput) {

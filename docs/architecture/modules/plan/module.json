@@ -43,6 +43,13 @@
     }
   ],
   "source": [
+    "docs/schemas/lattice.plan_create_input.v1.schema.json",
+    "docs/schemas/lattice.plan_create_input.v2.schema.json",
+    "docs/schemas/lattice.plan_create_input.v3.schema.json",
+    "docs/schemas/lattice.plan_create_input.v4.schema.json",
+    "docs/schemas/lattice.plan_create_input.v5.schema.json",
+    "docs/schemas/lattice.plan_create_input.v6.schema.json",
+    "docs/schemas/lattice.plan_revise_input.v1.schema.json",
     "src/cli-refusal-guidance.mjs",
     "src/dag-chain.mjs",
     "src/todo-audit-pending.mjs",

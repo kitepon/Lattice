@@ -7,7 +7,9 @@ import path from 'node:path';
 
 import {
   TODO_DESIGN_MEMO_PROMPT,
+  TODO_TASK_KINDS,
   exactRecord,
+  isTodoTaskKind,
   explainTodoDesignMemo,
   isTodoDesignMemo,
   isStrictTodoTimestamp,
@@ -526,9 +528,16 @@ function describePlanShapeViolation(value, { phaseInput }) {
     problems.push({ violation_kind: 'empty', pointer: '/tasks',
       expected: { min_items: 1 }, actual: { length: 0 } });
   }
+  const kindAllowed = [MEMO_PHASE_CREATE_INPUT_SCHEMA, DONE_CONDITION_CREATE_INPUT_SCHEMA].includes(value.schema);
   for (const [index, task] of value.tasks.entries()) {
-    if (!exactRecord(task, TASK_KEYS)) problems.push(keyShapeViolation(`/tasks/${index}`, task, TASK_KEYS));
+    const hasKind = kindAllowed && isPlainRecord(task) && Object.hasOwn(task, 'kind');
+    const expectedTaskKeys = hasKind ? [...TASK_KEYS, 'kind'] : TASK_KEYS;
+    if (!exactRecord(task, expectedTaskKeys)) problems.push(keyShapeViolation(`/tasks/${index}`, task, expectedTaskKeys));
     if (!isPlainRecord(task)) continue;
+    if (hasKind && !isTodoTaskKind(task.kind)) {
+      problems.push({ violation_kind: 'enum_mismatch', pointer: `/tasks/${index}/kind`,
+        expected: { one_of: [...TODO_TASK_KINDS], nullable: true }, actual: task.kind });
+    }
     for (const field of ['task_id', 'lane', 'phase_id']) {
       if (field in task && !isTodoIdentifier(task[field])) {
         problems.push({ violation_kind: 'identifier_invalid', pointer: `/tasks/${index}/${field}`,
@@ -1026,6 +1035,7 @@ export async function runPlanShow({ cwd, planKey, stdout }) {
   const taskList = plan.tasks.map((task) => ({
     task_id: task.task_id,
     title: task.title,
+    ...(task.kind === 'bug' ? { kind: 'bug' } : {}),
     lane: task.lane,
     phase_id: phaseInput ? task.phase_id : null,
     state: stateByTaskId.get(task.task_id).status,

@@ -156,6 +156,20 @@
             }
           ]
         },
+        "kind": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "enum": [
+                "task",
+                "bug"
+              ]
+            }
+          ],
+          "description": "Omitted: task. Task classification ('task' for normal work, 'bug' for bug/incident/rejection/vulnerability fixes)."
+        },
         "lane": {
           "$ref": "#/$defs/identifier",
           "description": "Omitted: main."

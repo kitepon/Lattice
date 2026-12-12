@@ -239,7 +239,7 @@ export function closedDisplayHistory({ store, trees }, { limit, before = null })
     const state = member?.state.get(taskId);
     const activity = member?.activity.get(taskId);
     return { tree_id: tree.tree_id, plan_key: planKey, task_id: taskId,
-      title: task?.title ?? null, lane: task?.lane ?? null, phase_id: task?.phase_id ?? null,
+      title: task?.title ?? null, ...(task?.kind === 'bug' ? { kind: 'bug' } : {}), lane: task?.lane ?? null, phase_id: task?.phase_id ?? null,
       parent_task_id: task?.parent_task_id ?? null, design_memo: task?.design_memo ?? null,
       done_condition: task?.done_condition ?? null, status: state?.status ?? null, done_at: state?.done_at ?? null,
       finished_at: state?.status === 'done' && state.done_at ? state.done_at : activity?.changed_at ?? null,
