@@ -11,6 +11,10 @@
   "uses": [
     {
       "module": "store",
+      "port": "admitTodoOperation, finishTodoOperation and readTodoOperation"
+    },
+    {
+      "module": "store",
       "port": "readTodoStore"
     },
     {
