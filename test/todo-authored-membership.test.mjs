@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { canonicalizeTodoArtifact, todoSelfDigest } from '../src/todo-contracts.mjs';
+import { canonicalizeTodoArtifact, todoSelfDigest, todoTaskPin } from '../src/todo-contracts.mjs';
 import {
+  admitTodoOperation, readTodoOperation, finishTodoOperation, applyPhaseTodoRevision, writeTodoWitnessSet,
   appendAuthoredTodoPlan, appendImportedPlan, buildTodoPlan, createTodoStoreWriter,
   initializeAuthoredTodoStore, isUninitializedTodoStore, readTodoStore, rebuildTodoSnapshot,
 } from '../src/todo-store.mjs';
-import { appendTodoNote } from '../src/todo-note-store.mjs';
+import { appendTodoNote, appendTodoNotes } from '../src/todo-note-store.mjs';
 import { withStoreLock } from '../src/store-lock.mjs';
 import { appendTodoEvent } from './helpers/todo-authoring-store.mjs';
+
+import { commitTodoStoreMutation } from '../src/todo-store-git-transaction.mjs';
+import { TODO_WITNESS_SET_SCHEMA } from '../src/todo-independence-contracts.mjs';
+import { transactTodoRelations } from '../src/todo-relation-store.mjs';
+import { compilePlanRevision } from '../src/plan-revise.mjs';
 
 const actor = { host: 'host', session: 'session', agent: 'test' };
 const recorded_at = '2026-08-01T00:00:00.000Z';
@@ -450,4 +456,166 @@ test('a chart past 256 plans still activates the next plan (members have no coun
   }
   const store = await readTodoStore({ repoRoot: root });
   assert.equal(store.members.length, 257);
+});
+
+const opScope = (repoRoot) => ({ repoRoot, projectId: 'project', actor: 'owner', operationId: randomUUID() });
+const binding = { invocationId: 'original', fingerprint: 'v1:' + 'a'.repeat(64) };
+const taskTarget = { role: 'task', planKey: 'main', taskId: 'task' };
+const planTarget = { role: 'plan', planKey: 'main', taskId: null };
+const primary = (kind, action, targets = [taskTarget]) => ({ id: 'primary', kind, action, targets });
+const writeContext = (handle, effect) => ({ handle, requiredEffects: [effect], effectId: effect.id });
+
+test('operation admission has one winner and terminal refusals cannot be replayed', async (t) => {
+  const scope = opScope(await fixture(t));
+  const contenders = await Promise.all(Array.from({ length: 6 }, () => admitTodoOperation(scope, binding)));
+  const winners = contenders.filter((r) => r.handle);
+  assert.equal(winners.length, 1);
+  const { handle } = winners[0];
+  assert.equal((await finishTodoOperation(handle, 'refused')).status, 'refused');
+  await assert.rejects(appendAuthoredTodoPlan(request(scope.repoRoot, {
+    operation: writeContext(handle, primary('plan', 'plan create', [planTarget])),
+  })));
+  const duplicate = await admitTodoOperation(scope, { ...binding, invocationId: 'later' });
+  assert.equal(duplicate.handle, null);
+  assert.equal(duplicate.receipt.status, 'refused');
+  assert.equal(duplicate.receipt.invocationId, 'original');
+  const conflict = await admitTodoOperation(scope, { ...binding, fingerprint: 'v1:' + 'b'.repeat(64) });
+  assert.equal(conflict.receipt.status, 'collision');
+  assert.equal((await readTodoOperation({ ...scope, actor: 'another' })).invocationId, null);
+  const other = await admitTodoOperation(opScope(scope.repoRoot), binding);
+  assert.equal((await finishTodoOperation(other.handle, 'noop')).status, 'noop');
+});
+
+test('unchanged-card note and partial cross-scope batch keep exact proof', async (t) => {
+  const repoRoot = await fixture(t);
+  const scope = opScope(repoRoot);
+  const { handle } = await admitTodoOperation(scope, binding);
+  const base = { repoRoot, projectId: 'project', planKey: 'main', planVersion: 'v1' };
+  const note = { taskId: 'task', actor, recordedAt: recorded_at, body: 'sensitive body' };
+  const before = await readFile(path.join(repoRoot, '.lattice/todo/manifest.json'));
+  const event = await appendTodoNote({ ...base, ...note, supersedes: null, eligibleSupersedes: [],
+    operation: writeContext(handle, primary('note', 'todo note')) });
+  assert.deepEqual(await readFile(path.join(repoRoot, '.lattice/todo/manifest.json')), before);
+  const receipt = await readTodoOperation(scope);
+  assert.equal(receipt.status, 'committed');
+  assert.equal(receipt.reference.event_digest, event.event_digest);
+  assert.ok(!JSON.stringify(receipt).includes(note.body));
+  const batch = opScope(repoRoot);
+  const requiredEffects = [taskTarget, planTarget].map((target, i) =>
+    ({ id: 'history:' + i, kind: 'note', action: 'history', targets: [target] }));
+  const operation = { handle: (await admitTodoOperation(batch, binding)).handle,
+    requiredEffects, effectIds: requiredEffects.map((e) => e.id) };
+  await assert.rejects(appendTodoNotes({ ...base, operation, notes: [note, { ...note, taskId: null }],
+    onProtocolStage(stage) { if (stage === 'operation_published') throw new Error('lost after first flush'); },
+  }), /lost after first flush/u);
+  const partial = await readTodoOperation(batch);
+  assert.equal(partial.status, 'unknown');
+  assert.deepEqual(partial.completedEffects.map((e) => e.id), ['history:0']);
+  await appendTodoNote({ ...base, ...note, supersedes: null, eligibleSupersedes: [] });
+  assert.deepEqual(await readTodoOperation(batch), partial);
+  await writeFile(path.join(repoRoot, '.lattice/todo/notes/main/active.jsonl'), 'corrupt');
+  const damaged = await readTodoOperation(scope);
+  assert.equal(damaged.status, 'unknown');
+  assert.equal(damaged.reference, null);
+  assert.equal(damaged.invocationId, binding.invocationId);
+});
+
+for (const stage of ['operation_prepared', 'operation_published', 'operation_folded']) {
+  test('operation across process death at ' + stage, async (t) => {
+    const root = await fixture(t);
+    const scope = opScope(root);
+    const effect = primary('plan', 'plan create', [{ ...planTarget, planKey: 'second' }]);
+    const module = new URL('../src/todo-store.mjs', import.meta.url).href;
+    execFileSync(process.execPath, ['--input-type=module', '-e', `
+      import { admitTodoOperation, appendAuthoredTodoPlan, createTodoStoreWriter } from ${JSON.stringify(module)};
+      const {handle} = await admitTodoOperation(${JSON.stringify(scope)}, ${JSON.stringify(binding)});
+      await appendAuthoredTodoPlan({...${JSON.stringify(request(root))}, writer:createTodoStoreWriter({caller:'g5-authoring'}),
+        operation:{handle,requiredEffects:[${JSON.stringify(effect)}],effectId:'primary'},
+        onProtocolStage(s) { if(s === '${stage}') process.exit(0); }});
+      process.exit(1);
+    `]);
+    const first = await readTodoOperation(scope);
+    assert.equal(first.status, stage === 'operation_prepared' ? 'unknown' : 'committed');
+    assert.deepEqual(await readTodoOperation(scope), first);
+    if (stage === 'operation_prepared') await appendAuthoredTodoPlan(request(root));
+    else await appendAuthoredTodoPlan(request(root, { plan: plan('third') }));
+    assert.deepEqual(await readTodoOperation(scope), first);
+  });
+}
+
+test('bootstrap, lifecycle and revision receipts survive compacted predecessor journals', async (t) => {
+  const repoRoot = await fixture(t, false);
+  const create = opScope(repoRoot);
+  await initializeAuthoredTodoStore(initial(repoRoot, {
+    operation: writeContext((await admitTodoOperation(create, binding)).handle, primary('plan', 'plan create', [planTarget, taskTarget])),
+  }));
+  const start = opScope(repoRoot);
+  await appendTodoEvent({ repoRoot, writer, planKey: 'main',
+    operation: writeContext((await admitTodoOperation(start, binding)).handle, primary('event', 'todo start')),
+    event: { kind: 'start', task_id: 'task', actor, recorded_at, payload: { override_reason: null } } });
+  const captured = await Promise.all([create, start].map(readTodoOperation));
+  assert.deepEqual(captured.map((r) => r.status), ['committed', 'committed']);
+  const member = (await readTodoStore({ repoRoot })).members[0];
+  const desired = { schema: 'lattice.plan_create_input.v4', project_id: 'project', plan_key: 'main',
+    plan_version: 'v1', actor, recorded_at, phases: member.plan.phases, hard_dependencies: [], joins: [],
+    phase_accept_dependencies: [], tasks: member.plan.tasks.map((task) => ({ ...task, design_memo: 'updated' })) };
+  const revision = compilePlanRevision({ member, input: { schema: 'lattice.plan_revise_input.v1', desired,
+    continuity: [{ task_id: 'task', policy: 'carry', reason: 'same task' }] } });
+  const revise = opScope(repoRoot);
+  await applyPhaseTodoRevision({ repoRoot, writer, revision, actor, recordedAt: recorded_at,
+    operation: writeContext((await admitTodoOperation(revise, binding)).handle, primary('plan', 'plan backchain', [planTarget])) });
+  assert.ok((await stat(path.join(repoRoot, '.lattice/todo/plans/main/v1/compact.json.gz'))).isFile());
+  assert.deepEqual(await Promise.all([create, start].map(readTodoOperation)), captured);
+  assert.equal((await readTodoOperation(revise)).reference.revision_digest, revision.revision_digest);
+});
+
+test('ledger removal proves the original ordered endpoints, not the latest edge state', async (t) => {
+  const repoRoot = await fixture(t);
+  await appendAuthoredTodoPlan(request(repoRoot));
+  const from = { project_id: 'project', plan_key: 'second', task_id: 'task' };
+  from.expected_topology_digest = todoTaskPin(from);
+  const to = { project_id: 'project', plan_key: 'main', task_id: 'task', expected_topology_digest: plan().topology_digest };
+  const targets = [{ ...taskTarget, role: 'successor' }, { ...taskTarget, role: 'predecessor', planKey: 'second' }];
+  const add = opScope(repoRoot);
+  const remove = opScope(repoRoot);
+  const append = async (scope, action, kind, payload) => appendTodoEvent({ repoRoot, writer, planKey: 'main',
+    operation: writeContext((await admitTodoOperation(scope, binding)).handle, primary('event', action, targets)),
+    event: { kind, actor, recorded_at, payload: { ...payload, reason: 'test' } } });
+  const { event } = await append(add, 'todo predecessor add', 'cross_plan_dependency', { from, to });
+  await append(remove, 'todo predecessor remove', 'cross_plan_dependency_removed', { target_event_digest: event.event_digest });
+  assert.equal((await readTodoOperation(add)).reference.event_digest, event.event_digest);
+  assert.deepEqual((await readTodoOperation(remove)).reference.targets, targets);
+});
+
+test('a folded witness proof survives a later replacement', async (t) => {
+  const repoRoot = await fixture(t);
+  const scope = opScope(repoRoot);
+  const witnessSet = { schema: TODO_WITNESS_SET_SCHEMA, project_id: 'project', plan_key: 'main', capacity: { executors: 2 },
+    sensor_query_set: { queries: [{ id: 'q-status', operation: 'status' }] },
+    manual_witness: { task: { owns: [], reads: [], writes: [], resources: [], state_effects: [],
+      sensor_provenance: { queries: [] }, affected_tests: [], unknowns: [] } }, witness_set_digest: '' };
+  const digest = todoSelfDigest(witnessSet, 'witness_set_digest');
+  witnessSet.witness_set_digest = digest;
+  const effect = { ...primary('witness', 'declare'), id: 'declaration:0' };
+  await transactTodoRelations({ repoRoot, planKey: 'main', writer: createTodoStoreWriter({ caller: 'todo-relations' }),
+    update: () => ({ witnessSet }), operation: writeContext((await admitTodoOperation(scope, binding)).handle, effect) });
+  witnessSet.capacity.executors = 3;
+  witnessSet.witness_set_digest = todoSelfDigest(witnessSet, 'witness_set_digest');
+  await writeTodoWitnessSet({ repoRoot, witnessSet });
+  assert.equal((await readTodoOperation(scope)).reference.artifact_digest, digest);
+});
+
+test('Git rollback cannot certify a scoped action', async (t) => {
+  const repoRoot = await fixture(t);
+  const git = (...args) => execFileSync('git', args, { cwd: repoRoot });
+  git('add', '.lattice');
+  git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture');
+  const scope = opScope(repoRoot);
+  const { handle } = await admitTodoOperation(scope, binding);
+  await assert.rejects(commitTodoStoreMutation({ repoRoot, argv: ['start', '--plan', 'main', '--task', 'task'],
+    action: () => appendTodoEvent({ repoRoot, writer, planKey: 'main',
+      operation: writeContext(handle, primary('event', 'todo start')),
+      event: { kind: 'start', task_id: 'task', actor, recorded_at, payload: { override_reason: null } } }),
+  }), /Invalid Todo operation evidence/u);
+  assert.equal((await readTodoOperation(scope)).status, 'unknown');
 });

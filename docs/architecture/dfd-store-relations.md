@@ -19,6 +19,12 @@ ADR 0202 removed). Precedent: `witness/<plan_key>.json` and `notes/<plan_key>/`.
 
 ## Write path
 
+For an [L20 declaration](dfd-store-operation.md), Plan passes operation to
+transactTodoRelations. Take the project transaction lock before the relations
+lock, then use the existing Todo lock for witness publication. A stale callback
+returning no witness leaves that effect outstanding. Relation projections
+remain recomputable and cannot prove the witness write.
+
 | Owner / step | Input / read | Output / decision | Failure / recovery |
 |---|---|---|---|
 | Store `transactTodoRelations({repoRoot, planKey, writer, update})` (writer caller `todo-relations`) | Takes the relations lock, then reads the Store (unfinished task ids = every task not done/retired), every `open/<task_id>.json` (the open relation per `{task_a, task_b, path}`; one present in only one of its two tasks' files is completed from the other, the higher `sequence` wins), the summary and the witness set. Never the log | Calls `update({witnessSet, openRelations, logSequence, unfinishedTaskIds})`; the callback only compares resolved ranges (no Resolve, sensor or git inside) and returns `{witnessSet?, relations?, gone?, headSha?, unresolvedCount?, computedAt?}` | An invalid return is TypeError and nothing is written |

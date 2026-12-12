@@ -9,7 +9,7 @@ import {
 } from './todo-contracts.mjs';
 import {
   TodoStoreError, atomicWrite, readTodoStore, readTodoWitnessSet, rejectNewerTodoSchema, requireTodoStoreWriter,
-  writeTodoWitnessSet,
+  withTodoOperation, writeTodoWitnessSetUnderOperation,
 } from './todo-store.mjs';
 
 const ROOT_REF = '.lattice/todo/relations';
@@ -185,7 +185,11 @@ async function appendHistory(repoRoot, logRef, lastSequence, events) {
  * closes by key, and a relation of a task that is no longer unfinished is closed without being asked.
  * Never call this while holding the Todo Store lock: this takes the relations lock first, then reads the Store.
  */
-export async function transactTodoRelations({ repoRoot = process.cwd(), planKey, writer, update } = {}) {
+export async function transactTodoRelations(options = {}) {
+  return withTodoOperation(options, transactUnderOperation);
+}
+
+async function transactUnderOperation({ repoRoot = process.cwd(), planKey, writer, update, operation }) {
   requireTodoStoreWriter(writer, 'todo-relations');
   planKeyOf(planKey);
   if (typeof update !== 'function') throw new TypeError('update must be a function');
@@ -276,7 +280,7 @@ export async function transactTodoRelations({ repoRoot = process.cwd(), planKey,
       await assertHeld();
       let writtenWitness = witnessSet;
       if (result?.witnessSet !== undefined && result.witnessSet !== null) {
-        writtenWitness = (await writeTodoWitnessSet({ repoRoot: root, witnessSet: result.witnessSet })).witnessSet;
+        writtenWitness = (await writeTodoWitnessSetUnderOperation({ repoRoot: root, witnessSet: result.witnessSet, operation })).witnessSet;
       }
       for (const id of [...dirty].sort()) {
         const target = path.resolve(root, refs(planKey).task(id));

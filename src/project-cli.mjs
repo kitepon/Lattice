@@ -1,3 +1,4 @@
+import { publication, planEffects, scoped } from './plan-operation.mjs';
 import { withTodoExternalTasks } from './todo-external.mjs';
 import { withTodoPriorityWaits } from './todo-notices.mjs';
 import { gitSync } from './git-process.mjs';
@@ -852,7 +853,7 @@ export async function runPlanCreate({
       next_action: `Omit project_id (the machine fills "${projectId}") or set it to "${projectId}".`,
     });
   }
-  const { input: authored, touches } = splitTouches(given);
+  const { input: authored, touches } = splitTouches(given, '', scoped());
   const input = completeCreateInput(authored, { env, now: new Date(), projectId, planVersion: 'v1' });
   validatePlanCreateInput(input);
   // a27: 同じplanの中の無いtaskを指す辺と循環は、入力の誤りとして作業を名指して返す。
@@ -872,7 +873,9 @@ export async function runPlanCreate({
     hardDependencies: input.hard_dependencies,
     joins: input.joins,
   });
+  planEffects({ declarations: touches });
   const options = {
+    ...publication('plan'),
     repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
     plan: buildTodoPlan({
       schema: planSchemaForCreateInput(input.schema), project_id: input.project_id,

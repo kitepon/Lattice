@@ -193,3 +193,23 @@ test('b6: 分割待ち on every member of an unfinished split (the one in progre
   assert.equal('labels' in success(root, ['session-context']), false);
   assert.equal('labels' in success(root, ['todo', 'show', '--plan', 'dev', '--task', 'T']), false);
 });
+
+test('scoped start proves the hold revision and never a start on the held task', async (context) => {
+  const root = await repo(context);
+  for (const id of ['U', 'T']) declare(root, id, '--owns', 'src/a.js#alpha');
+  start(root, 'U');
+  const invoke = (args, invocation) => {
+    const env = { ...ENV, LATTICE_TODO_ACTOR_AGENT: 'owner', LATTICE_INVOCATION_ID: invocation,
+      LATTICE_OPERATION_ID: 'd5d197c5-468f-40ca-b0e1-f869adc077ad' };
+    const result = spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8', env });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  assert.equal(invoke(['todo', 'start', '--plan', 'dev', '--task', 'T'], 'first').status, 'pending');
+  const receipt = invoke(['todo', 'operation', 'show', '--json']);
+  assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  assert.equal(receipt.reference.kind, 'plan');
+  assert.equal(receipt.reference.targets[0].taskId, 'T');
+  assert.deepEqual(receipt.completedEffects.filter((e) => e.reference.kind === 'event')
+    .map((e) => e.reference.targets[0].taskId), ['U']);
+});

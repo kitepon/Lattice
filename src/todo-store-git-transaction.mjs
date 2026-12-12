@@ -7,6 +7,7 @@ import {
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { settleTodoOperation } from './todo-store.mjs';
 import { selfDigest } from './runtime-contracts.mjs';
 import { LOCK_WAIT_MS, StoreLockError, holdStoreLocks } from './store-lock.mjs';
 import {
@@ -234,7 +235,8 @@ async function storeLockSpecs(repoRoot, waitMs) {
   await mkdir(path.join(store, 'notices'), { recursive: true });
   const directories = [...await subdirectories('relations'), ...await subdirectories('splits'), store,
     path.join(store, 'notes'), path.join(store, 'notices')];
-  return directories.map((directory) => ({ lockPath: path.join(directory, '.write.lock'), createParent: false, waitMs }));
+  return [{ lockPath: path.join(repoRoot, '.lattice', '.operation.lock'), createParent: false, waitMs },
+    ...directories.map((directory) => ({ lockPath: path.join(directory, '.write.lock'), createParent: false, waitMs }))];
 }
 
 async function restoreStore({ repoRoot, saved, headBefore, env }) {
@@ -418,6 +420,8 @@ export async function commitTodoStoreMutation({
     return await holdStoreLocks(await storeLockSpecs(repoRoot, storeLockWaitMs), async () => {
     entered = true;
     try {
+      await settleTodoOperation(repoRoot, 'todo');
+      await settleTodoOperation(repoRoot, 'notes');
       transactionDir = await mkdtemp(path.join(commonDir, 'lattice-todo-rollback-'));
       backupStore = path.join(transactionDir, 'todo');
       const dirty = await storeStatus(repoRoot, gitEnv);

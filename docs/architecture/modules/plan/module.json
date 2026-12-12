@@ -11,6 +11,10 @@
   "uses": [
     {
       "module": "store",
+      "port": "admitTodoOperation, finishTodoOperation and readTodoOperation"
+    },
+    {
+      "module": "store",
       "port": "readTodoStore"
     },
     {
@@ -70,6 +74,8 @@
     "bin/lattice.mjs",
     "src/chart-cli.mjs",
     "src/cli-help.mjs",
+    "src/plan-operation.mjs",
+    "src/plan-operation-cli.mjs",
     "src/plan-backchain.mjs",
     "src/plan-binding-carry.mjs",
     "src/plan-draft.mjs",

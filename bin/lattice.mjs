@@ -7,18 +7,20 @@ import packageJson from '../package.json' with { type: 'json' };
 
 installPipeCloseGuard();
 
+const operation = process.env.LATTICE_OPERATION_ID !== undefined || process.env.LATTICE_INVOCATION_ID !== undefined
+  || (process.argv[2] === 'todo' && process.argv[3] === 'operation');
 let args = withImpliedJson(process.argv.slice(2));
 // 作業ディレクトリを読まないsurface。cwdが消えた席（閉じたworktree）からでも動かす。
 const CWD_FREE_COMMANDS = new Set(['runtime-errors', 'bridge', 'hooks', 'setup', 'factory-diagnostics', 'charts']);
 // 内部故障の観測（下のobserveInternalFailure）が終わるのを、exit前に待つための置き場。
 let pendingObservation = Promise.resolve();
 installSqliteExperimentalWarningFilter();
-const help = renderCliHelp(args);
+const help = operation ? null : renderCliHelp(args);
 // K8/K5 (a101, docs/architecture/dfd-charts-read.md): a host addresses a chart by project id; a Store-creating
 // command makes it, and a failed run removes only the dir it made (below the dispatch).
 let chartCreated = null;
 let chartRefusal = null;
-if (help === null && args[0] !== '--version' && !CWD_FREE_COMMANDS.has(args[0])
+if (!operation && help === null && args[0] !== '--version' && !CWD_FREE_COMMANDS.has(args[0])
   && process.env.LATTICE_CHARTS_ROOT && process.env.LATTICE_PROJECT_ID) {
   const { enterAddressedChart } = await import('../src/chart-cli.mjs');
   try {
@@ -31,7 +33,10 @@ if (help === null && args[0] !== '--version' && !CWD_FREE_COMMANDS.has(args[0])
   }
 }
 
-if (help !== null) {
+if (operation) {
+  const { runOperationCli } = await import('../src/plan-operation-cli.mjs');
+  process.exitCode = await runOperationCli(process.argv.slice(2), process.env, process.stdout, process.stderr);
+} else if (help !== null) {
   process.stdout.write(help);
 } else if (args.length === 1 && args[0] === '--version') {
   process.stdout.write(`${packageJson.version}\n`);
@@ -300,7 +305,7 @@ if (chartCreated !== null && ((process.exitCode ?? 0) !== 0 || args.includes('--
   process.chdir(process.env.LATTICE_CHARTS_ROOT);
   await rm(chartCreated, { recursive: true, force: true });
 }
-await scheduleRuntimeErrorReport();
+if (!operation) await scheduleRuntimeErrorReport();
 
 /**
  * 未受領のruntime error記録を、切り離した子processで送らせる（ADR 0193）。このCLIの応答は待たせない。
