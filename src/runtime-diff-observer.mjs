@@ -68,7 +68,8 @@ function run(command, args, cwd, { allowExitCodes = [0] } = {}) {
 }
 
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
-const MAX_PATH_BYTES = 1_024;
+// Protects against paths no filesystem accepts (Linux PATH_MAX).
+const MAX_PATH_BYTES = 4_096;
 
 // receipt契約（runtime-contracts repoRelativePath）と同じbyte-safe規律を使う。
 function safeRelativePath(value) {

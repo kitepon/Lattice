@@ -101,7 +101,8 @@ function positiveInteger(value) {
 }
 
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
-const MAX_PATH_BYTES = 1024;
+// Protects against paths no filesystem accepts (Linux PATH_MAX).
+const MAX_PATH_BYTES = 4096;
 
 /**
  * repo相対pathだけを受理する（不正pathのfail closed、ADR 0044 Decision 2）。

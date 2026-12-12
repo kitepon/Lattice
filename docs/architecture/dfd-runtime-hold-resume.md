@@ -320,6 +320,6 @@ control journal events, request ledger entries, gate-store journal, task-migrati
 adapter argv, controller-protocol lists (digests, unmet, running bindings), driver-state `waiting_on`, multi-epoch finding lists,
 run-request collections and plan nodes, changed files per diff checkpoint, git output buffers (`maxBuffer: Infinity`).
 Kept, each with a one-line comment naming its protection: byte caps on external input files/documents (memory), the tracked-file
-byte cap in the diff observer (memory), the `io_warning_observed` list (artifact-contracts cannot digest more than 256 items).
-Still limiting, not owned by Runtime: `src/artifact-contracts.mjs` (256 items/keys per collection, 10,000 nodes, 1 MiB) caps every
-canonicalized artifact (event payloads, ledger digest, run-request digest); it has no module owner and needs a ruling.
+byte cap in the diff observer (memory), path length 4096 (PATH_MAX), canonicalization depth 32 (stack overflow on a nested external artifact).
+`src/artifact-contracts.mjs` (Runtime's; CodeGraph seam files use its `digestArtifact`) no longer caps collection size, node count, string or
+canonical bytes, so ledger digests, event payloads and run-request digests follow the unbounded stores above.

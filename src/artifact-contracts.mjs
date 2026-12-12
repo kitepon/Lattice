@@ -1,12 +1,7 @@
 import { createHash } from 'node:crypto';
 
+// Protects the process from stack overflow when canonicalizing a deeply nested external artifact.
 const MAX_DEPTH = 32;
-const MAX_NODES = 10_000;
-const MAX_COLLECTION_ITEMS = 256;
-const MAX_STRING_BYTES = 16_384;
-const MAX_TEXT_BYTES = 4_096;
-const MAX_PATH_BYTES = 1_024;
-const MAX_CANONICAL_BYTES = 1_048_576;
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const SHA1 = /^[0-9a-f]{40}$/;
@@ -97,16 +92,6 @@ function invalidArtifact(reason) {
   throw new TypeError(`artifact契約違反: ${reason}`);
 }
 
-function byteLength(value) {
-  return Buffer.byteLength(value, 'utf8');
-}
-
-function requireBoundedString(value, label = 'string') {
-  if (byteLength(value) > MAX_STRING_BYTES) {
-    invalidArtifact(`${label}が上限を超えている`);
-  }
-}
-
 function inspectArray(value, state, depth) {
   if (Object.getPrototypeOf(value) !== Array.prototype) {
     invalidArtifact('array prototypeが不正');
@@ -141,16 +126,12 @@ function inspectObject(value, state, depth) {
   }
 
   const ownKeys = Reflect.ownKeys(value);
-  if (ownKeys.length > MAX_COLLECTION_ITEMS) {
-    invalidArtifact('object key数が上限を超えている');
-  }
   if (ownKeys.some((key) => typeof key !== 'string')) {
     invalidArtifact('objectにsymbol keyがある');
   }
 
   const entries = [];
   for (const key of ownKeys.sort()) {
-    requireBoundedString(key, 'object key');
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (descriptor === undefined || !descriptor.enumerable || !('value' in descriptor)) {
       invalidArtifact('object propertyがenumerable data propertyではない');
@@ -161,10 +142,6 @@ function inspectObject(value, state, depth) {
 }
 
 function canonicalPart(value, state, depth) {
-  state.nodes += 1;
-  if (state.nodes > MAX_NODES) {
-    invalidArtifact('node数が上限を超えている');
-  }
   if (depth > MAX_DEPTH) {
     invalidArtifact('nestingが上限を超えている');
   }
@@ -172,7 +149,6 @@ function canonicalPart(value, state, depth) {
   if (value === null) return 'null';
   if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (typeof value === 'string') {
-    requireBoundedString(value);
     return JSON.stringify(value);
   }
   if (typeof value === 'number') {
@@ -204,10 +180,7 @@ function canonicalPart(value, state, depth) {
  * @returns {string}
  */
 export function canonicalizeArtifact(value) {
-  const canonical = canonicalPart(value, { nodes: 0, seen: new Set() }, 0);
-  if (byteLength(canonical) > MAX_CANONICAL_BYTES) {
-    invalidArtifact('canonical byte列が上限を超えている');
-  }
+  const canonical = canonicalPart(value, { seen: new Set() }, 0);
   return canonical;
 }
 
@@ -233,12 +206,11 @@ function exactRecord(value, keys) {
     && actual.every((key, index) => key === expected[index]);
 }
 
-function boundedText(value, maxBytes = MAX_TEXT_BYTES) {
+function boundedText(value) {
   return typeof value === 'string'
     && value.length > 0
     && value === value.trim()
-    && !CONTROL_CHARACTER.test(value)
-    && byteLength(value) <= maxBytes;
+    && !CONTROL_CHARACTER.test(value);
 }
 
 function identifier(value) {
@@ -259,7 +231,7 @@ function positiveInteger(value) {
 
 function repoPath(value, { allowDot = false } = {}) {
   if (allowDot && value === '.') return true;
-  if (!boundedText(value, MAX_PATH_BYTES)
+  if (!boundedText(value)
     || value.startsWith('/')
     || value.endsWith('/')
     || value.includes('\\')
@@ -271,7 +243,7 @@ function repoPath(value, { allowDot = false } = {}) {
     && segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..');
 }
 
-function boundedArray(value, validator, { min = 0, max = MAX_COLLECTION_ITEMS } = {}) {
+function boundedArray(value, validator, { min = 0, max = Infinity } = {}) {
   return Array.isArray(value)
     && value.length >= min
     && value.length <= max
@@ -296,7 +268,7 @@ function disjoint(...arrays) {
 function resource(value, allowedKinds = RESOURCE_KINDS) {
   return exactRecord(value, ['kind', 'target'])
     && allowedKinds.has(value.kind)
-    && (value.kind === 'path' ? repoPath(value.target) : boundedText(value.target, 512));
+    && (value.kind === 'path' ? repoPath(value.target) : boundedText(value.target));
 }
 
 function resources(value, { min = 0, allowedKinds = RESOURCE_KINDS } = {}) {
@@ -323,7 +295,7 @@ function planTodo(value) {
     && boundedText(value.outcome)
     && identifier(value.concern)
     && exactRecord(value.anchor, ['symbol', 'path'])
-    && boundedText(value.anchor.symbol, 512)
+    && boundedText(value.anchor.symbol)
     && repoPath(value.anchor.path);
 }
 
@@ -440,7 +412,7 @@ export function validateBoundaryManifest(value) {
       || !digest(manifest.source.code_snapshot_digest)
       || !digest(manifest.source.query_set_digest)
       || !digest(manifest.source.manual_evidence_digest)
-      || !boundedText(manifest.source.sensor_version, 128)) {
+      || !boundedText(manifest.source.sensor_version)) {
       return false;
     }
     if (!boundedArray(manifest.graph_evidence, graphEvidence, { min: 1 })
@@ -709,8 +681,8 @@ function verificationReceipt(value) {
     'stderr_digest',
   ])
     && identifier(value.id)
-    && boundedText(value.command, 512)
-    && boundedArray(value.args, (entry) => boundedText(entry, 1_024))
+    && boundedText(value.command)
+    && boundedArray(value.args, (entry) => boundedText(entry))
     && RECEIPT_OUTCOMES.has(value.outcome)
     && nonNegativeInteger(value.exit_code)
     && digest(value.stdout_digest)
@@ -821,7 +793,7 @@ function changeSet(value, keys) {
 function invalidatedContext(value) {
   return exactRecord(value, ['kind', 'ref', 'reason'])
     && INVALIDATION_KINDS.has(value.kind)
-    && boundedText(value.ref, 512)
+    && boundedText(value.ref)
     && boundedText(value.reason);
 }
 

@@ -161,8 +161,7 @@ export function validateRuntimeControlEventPayload(kind, value) {
   if (kind === 'io_warning_observed') {
     return exact(value, ['warning_kind', 'todo_ids', 'path', 'probe_outcome', 'warning_digest'])
       && ['io_overlap_warning', 'io_undeclared_write_warning'].includes(value.warning_kind)
-      // The digest below is canonicalized by artifact-contracts, which throws past 256 items per collection.
-      && Array.isArray(value.todo_ids) && value.todo_ids.length >= 1 && value.todo_ids.length <= 256
+      && Array.isArray(value.todo_ids) && value.todo_ids.length >= 1
       && value.todo_ids.every(identifier)
       && value.todo_ids.every((id, index) => index === 0 || value.todo_ids[index - 1] < id)
       && typeof value.path === 'string' && value.path.length > 0 && value.path.length <= 4096

@@ -23,6 +23,7 @@
     }
   ],
   "source": [
+    "src/artifact-contracts.mjs",
     "src/runtime-adapter-registry.mjs",
     "src/runtime-cli.mjs",
     "src/runtime-contracts.mjs",
@@ -30,6 +31,7 @@
     "src/runtime-controller-protocol.mjs",
     "src/runtime-decision-verifier.mjs",
     "src/runtime-diff-observer.mjs",
+    "src/runtime-direct-os-observer.mjs",
     "src/runtime-driver-state.mjs",
     "src/runtime-engine.mjs",
     "src/runtime-error-reporting.mjs",
@@ -43,6 +45,8 @@
     "src/runtime-multi-epoch-store.mjs",
     "src/runtime-pull-intake.mjs",
     "src/runtime-scripted-adapter-controller.mjs",
+    "src/runtime-seam-resolve.mjs",
+    "src/runtime-seam-treatment.mjs",
     "src/runtime-work-order-controller.mjs"
   ]
 }

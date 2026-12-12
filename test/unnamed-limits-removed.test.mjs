@@ -6,15 +6,16 @@ import test from 'node:test';
 
 import { validateBridgeHubRegistrationRequest } from '../src/bridge-hub-protocol.mjs';
 import { validateAdapterRegistry } from '../src/runtime-controller-protocol.mjs';
+import { canonicalizeArtifact, digestArtifact } from '../src/artifact-contracts.mjs';
 import { selfDigest } from '../src/runtime-contracts.mjs';
 import {
   validateRuntimeControlEventPayload,
+  validateRuntimeControlRequestLedger,
   validateRuntimeControlJournal,
 } from '../src/runtime-control-store.mjs';
 import { validateRuntimeDriverState } from '../src/runtime-driver-state.mjs';
 import { recordRuntimeError, runtimeErrorsSnapshot } from '../src/runtime-errors.mjs';
 
-// Not covered: the request ledger. Its self-digest goes through artifact-contracts (10,000 nodes, unowned file), so a ledger past ~1,600 requests still fails there.
 // Owner ruling 2026-12-12: count caps on state that only grows protected nothing and broke
 // healthy stores permanently. Each test goes one past the old cap.
 const DIGEST = 'a'.repeat(64);
@@ -94,4 +95,31 @@ test('runtime error store has no record cap (was 256, then store_overflow)', asy
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('control request ledger has no entry-count cap (was 100,000, and 10,000 nodes in artifact-contracts)', () => {
+  const entries = ids(100_001, 'r').map((requestId) => ({
+    request_id: requestId, request_digest: DIGEST, intent_digest: DIGEST, state: 'in_progress', response: null,
+  }));
+  const ledger = { schema: 'lattice.runtime_control_request_ledger.v1', run_id: 'run-1', entries, ledger_digest: '' };
+  ledger.ledger_digest = selfDigest(ledger, 'ledger_digest');
+  assert.equal(validateRuntimeControlRequestLedger(ledger, 'run-1'), true);
+});
+
+test('artifact canonicalization has no collection, node, string or size cap; depth stays guarded', () => {
+  const wide = Object.fromEntries(ids(300, 'k').map((key) => [key, 1]));
+  assert.ok(canonicalizeArtifact(wide).length > 0, 'object with 300 keys (was 256)');
+  assert.ok(canonicalizeArtifact(ids(20_000)).length > 0, 'array with 20,000 items (was 256 items / 10,000 nodes)');
+  assert.ok(canonicalizeArtifact({ text: 'x'.repeat(2_000_000) }).length > 1_048_576, 'string and total bytes (were 16 KiB / 1 MiB)');
+  assert.match(digestArtifact(wide), /^[0-9a-f]{64}$/);
+  let deep = 1;
+  for (let level = 0; level < 40; level += 1) deep = { deep };
+  assert.throws(() => canonicalizeArtifact(deep), /nesting/);
+});
+
+test('io_warning_observed list past the old 256 validates with its digest', () => {
+  const todoIds = ids(300);
+  const base = { warning_kind: 'io_overlap_warning', todo_ids: todoIds, path: 'a.txt', probe_outcome: 'observed' };
+  assert.equal(validateRuntimeControlEventPayload('io_warning_observed', { ...base,
+    warning_digest: digestArtifact({ warning_kind: base.warning_kind, todo_ids: todoIds, path: base.path }) }), true);
 });
