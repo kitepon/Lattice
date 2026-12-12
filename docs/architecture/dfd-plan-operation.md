@@ -22,7 +22,12 @@ The external parent owns occurrence identity, dispatch fencing and reconciliatio
    Git wrapper or writes. Leave any old binding alone. Derive scope
    {repoRoot, projectId, actor, operationId} from existing trusted project
    resolution and stable principal owner, independent of host/session. Check
-   project consistency without bootstrap or repair. Resolve input once in memory.
+   project consistency without bootstrap or repair. After addressed chart entry
+   (including creation), use the physical chart directory for admission, dispatch
+   and lookup. Before admission it must match the Git top level. A missing chart
+   has no physical directory: lookup passes its requested path to Store for an
+   unknown receipt without creating it. Keep chart directory validation and
+   resolve input once in memory.
 3. Plan → Store.admitTodoOperation(scope,{invocationId,fingerprint}) before
    side effects or mutable-state decisions. Null handle → output receipt only,
    never call the action. Winner → validate current state, select the route,

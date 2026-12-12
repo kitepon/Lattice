@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { fingerprint } from '../src/plan-operation.mjs';
@@ -22,11 +22,16 @@ test('public v1 fingerprint vectors', () => {
   'v1:6cafb14f764c9cae232037ca1b42d93bda31ea06ca7c4e6d40e5938977decd27');
 });
 
-async function fixture(t) {
+async function fixture(t, linked = false) {
   const root = await mkdtemp(path.join(tmpdir(), 'operation-'));
   t.after(() => rm(root, { recursive: true, force: true }));
+  const charts = linked ? root + '-link' : root;
+  if (linked) {
+    await symlink(root, charts, 'junction');
+    t.after(() => rm(charts, { force: true }));
+  }
   const run = (args, id, invocation, ok = true, actor = 'owner') => {
-    const env = { ...process.env, LATTICE_CHARTS_ROOT: root, LATTICE_PROJECT_ID: 'p',
+    const env = { ...process.env, LATTICE_CHARTS_ROOT: charts, LATTICE_PROJECT_ID: 'p',
       LATTICE_TODO_ACTOR_AGENT: actor, LATTICE_OPERATION_ID: id, LATTICE_INVOCATION_ID: invocation,
       LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_RUNTIME_ERROR_REPORTING: '0' };
     const result = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/lattice.mjs'), ...args],
@@ -46,8 +51,8 @@ async function fixture(t) {
   return { root, run, show, write };
 }
 
-test('addressed CLI observations and writes across fresh processes', async (t) => {
-  const { root, run, show, write } = await fixture(t);
+test('addressed CLI observations and writes across fresh processes via a linked charts root', async (t) => {
+  const { root, run, show, write } = await fixture(t, true);
   const id = randomUUID();
   assert.equal(show(id).status, 'unknown');
   const create = ['plan', 'create', '--input', 'plan.json'];

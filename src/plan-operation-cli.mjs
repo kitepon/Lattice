@@ -83,16 +83,17 @@ export async function runOperationCli(argv, env, stdout, stderr) {
       && (lookup ? invocationId === undefined : invocationId?.trim()));
     const cwd = process.cwd();
     const addressed = env.LATTICE_CHARTS_ROOT && env.LATTICE_PROJECT_ID;
-    const repoRoot = addressed ? path.resolve(env.LATTICE_CHARTS_ROOT, addressed) : resolveRepoRoot(cwd);
+    let repoRoot = addressed ? path.resolve(env.LATTICE_CHARTS_ROOT, addressed) : resolveRepoRoot(cwd);
     const projectId = addressed || identifierFromRepoRoot(repoRoot, 'project');
     requireContext(isTodoIdentifier(projectId));
-    const scope = { repoRoot, projectId, actor, operationId };
     if (lookup) {
       if (addressed) {
-        try { await enterAddressedChart({ argv, cwd, env }); }
-        catch (error) { if (error.code !== 'CHART_NOT_FOUND') throw error; }
+        try {
+          const chart = await enterAddressedChart({ argv, cwd, env });
+          repoRoot = await realpath(chart.dir);
+        } catch (error) { if (error.code !== 'CHART_NOT_FOUND') throw error; }
       }
-      return print(await readTodoOperation(scope));
+      return print(await readTodoOperation({ repoRoot, projectId, actor, operationId }));
     }
     requireContext(argv[0] === 'todo' || argv[0] === 'plan');
     const ctx = argv[0] === 'todo' ? taskCommand(argv.slice(1), projectId)
@@ -100,8 +101,10 @@ export async function runOperationCli(argv, env, stdout, stderr) {
     if (addressed) {
       const chart = await enterAddressedChart({ env, argv, cwd, draftInput: ctx.input });
       argv = chart.argv;
-      requireContext(resolveRepoRoot(chart.dir) === await realpath(repoRoot));
+      repoRoot = await realpath(chart.dir);
+      requireContext(resolveRepoRoot(repoRoot) === repoRoot);
     }
+    const scope = { repoRoot, projectId, actor, operationId };
     const texts = new Map();
     for (const [flag, read] of [['input', readNoteTextInput], ['evidence', readEvidenceText], ['test-result', readTestResultInput]]) {
       const ref = ctx.args[flag];
