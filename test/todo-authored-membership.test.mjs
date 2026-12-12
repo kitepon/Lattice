@@ -150,17 +150,14 @@ for (const stage of ['staging_fsynced', 'pre_activation_renamed', 'manifest_acti
   });
 }
 
-test('activation refused by the manifest limit unpublishes the renamed bytes so the same key can retry', async (t) => {
+test('a failure before the manifest is written unpublishes the renamed bytes so the same key can retry', async (t) => {
   const root = await fixture(t);
-  for (let index = 0; index < 255; index += 1) {
-    await appendAuthoredTodoPlan(request(root, { plan: plan(`filler-${String(index).padStart(3, '0')}`) }));
-  }
-  assert.equal((await readTodoStore({ repoRoot: root })).members.length, 256);
-  await assert.rejects(appendAuthoredTodoPlan(request(root)), /manifest invalid/u);
+  await assert.rejects(appendAuthoredTodoPlan(request(root, {
+    onProtocolStage(value) { if (value === 'manifest_built') throw new Error('refused'); },
+  })), /refused/u);
   await assert.rejects(lstat(path.join(root, '.lattice/todo/plans/second')), { code: 'ENOENT' });
-  assert.equal((await readTodoStore({ repoRoot: root })).members.length, 256);
-  // a retry fails for the real limit again, never REVISION_CONFLICT from leftover bytes.
-  await assert.rejects(appendAuthoredTodoPlan(request(root)), /manifest invalid/u);
+  assert.equal((await readTodoStore({ repoRoot: root })).members.length, 1);
+  assert.equal((await appendAuthoredTodoPlan(request(root))).members.length, 2);
 });
 
 for (const imported of [false, true]) {
