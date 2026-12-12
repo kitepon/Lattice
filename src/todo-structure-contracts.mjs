@@ -15,22 +15,10 @@ export const TODO_STRUCTURE_COMPILE_ARTIFACT_SCHEMA = 'lattice.todo_structure_co
 export const TODO_STRUCTURE_PROFILE = 'code-dataflow';
 export const TODO_STRUCTURE_CONTRACT_ERROR = 'TODO_STRUCTURE_CONTRACT_INVALID';
 
+// No count caps on growing state (unnamed-limits audit 2026-12-12); only byte sizes of one text value remain.
 export const TODO_STRUCTURE_LIMITS = Object.freeze({
-  tasks: 512,
-  externalContracts: 256,
-  portsPerTask: 256,
-  operationsPerTask: 256,
-  anchorsPerTask: 256,
-  sinksPerOutput: 256,
-  identifiersPerList: 256,
-  textList: 128,
-  textBytes: 4_096,
-  constantBytes: 16_384,
-  commitsPerRealization: 256,
-  totalAnchors: 512,
-  totalPorts: 4_096,
-  totalOperations: 2_048,
-  totalSinks: 4_096,
+  textBytes: 4_096, // protects: size of one text field (memory / store line)
+  constantBytes: 16_384, // protects: size of one embedded constant value
 });
 
 const GIT_SHA = /^[0-9a-f]{40}$/u;
@@ -45,8 +33,7 @@ const boundedText = (value, maximumBytes = TODO_STRUCTURE_LIMITS.textBytes) => t
 const compareText = (left, right) => left < right ? -1 : left > right ? 1 : 0;
 const strictlySorted = (values, key = (value) => value) => values.every((value, index) => index === 0
   || compareText(key(values[index - 1]), key(value)) < 0);
-const boundedList = (value, limit, predicate) => Array.isArray(value) && value.length <= limit
-  && value.every(predicate);
+const boundedList = (value, predicate) => Array.isArray(value) && value.every(predicate);
 const pointerPart = (value) => String(value).replaceAll('~', '~0').replaceAll('/', '~1');
 
 function rejection(reason, path = '', detail = undefined) {
@@ -59,13 +46,13 @@ function rejection(reason, path = '', detail = undefined) {
   };
 }
 
-function sortedIdentifiers(value, { minimum = 0, maximum = TODO_STRUCTURE_LIMITS.identifiersPerList } = {}) {
+function sortedIdentifiers(value, { minimum = 0, maximum = Infinity } = {}) {
   return Array.isArray(value) && value.length >= minimum && value.length <= maximum
     && value.every(isTodoIdentifier) && strictlySorted(value);
 }
 
 function sortedText(value) {
-  return boundedList(value, TODO_STRUCTURE_LIMITS.textList, (entry) => boundedText(entry))
+  return boundedList(value, (entry) => boundedText(entry))
     && strictlySorted(value);
 }
 
@@ -206,7 +193,7 @@ function outputPort(value, at) {
   if (!isTodoIdentifier(value.data_id)) return rejection('invalid_identifier', `${at}/data_id`);
   const contract = dataContract(value.contract, `${at}/contract`);
   if (!contract.valid) return contract;
-  if (!boundedList(value.sinks, TODO_STRUCTURE_LIMITS.sinksPerOutput, () => true)) {
+  if (!boundedList(value.sinks, () => true)) {
     return rejection('bounded_collection_violation', `${at}/sinks`);
   }
   for (const [index, sink] of value.sinks.entries()) {
@@ -241,7 +228,7 @@ function transform(value, at) {
   ])) return rejection('unexpected_or_missing_keys', at);
   if (!boundedText(value.outcome)) return rejection('invalid_text', `${at}/outcome`);
   if (!boundedText(value.first_live_e2e)) return rejection('invalid_text', `${at}/first_live_e2e`);
-  if (!boundedList(value.inputs, TODO_STRUCTURE_LIMITS.portsPerTask, () => true)) {
+  if (!boundedList(value.inputs, () => true)) {
     return rejection('bounded_collection_violation', `${at}/inputs`);
   }
   for (const [index, entry] of value.inputs.entries()) {
@@ -251,7 +238,7 @@ function transform(value, at) {
   if (!strictlySorted(value.inputs, (entry) => entry.port_id)) {
     return rejection('unsorted_or_duplicate_collection', `${at}/inputs`);
   }
-  if (!boundedList(value.operations, TODO_STRUCTURE_LIMITS.operationsPerTask, () => true)) {
+  if (!boundedList(value.operations, () => true)) {
     return rejection('bounded_collection_violation', `${at}/operations`);
   }
   for (const [index, entry] of value.operations.entries()) {
@@ -261,7 +248,7 @@ function transform(value, at) {
   if (!strictlySorted(value.operations, (entry) => entry.operation_id)) {
     return rejection('unsorted_or_duplicate_collection', `${at}/operations`);
   }
-  if (!boundedList(value.outputs, TODO_STRUCTURE_LIMITS.portsPerTask, () => true)) {
+  if (!boundedList(value.outputs, () => true)) {
     return rejection('bounded_collection_violation', `${at}/outputs`);
   }
   for (const [index, entry] of value.outputs.entries()) {
@@ -271,7 +258,7 @@ function transform(value, at) {
   if (!strictlySorted(value.outputs, (entry) => entry.port_id)) {
     return rejection('unsorted_or_duplicate_collection', `${at}/outputs`);
   }
-  if (!boundedList(value.code_anchors, TODO_STRUCTURE_LIMITS.anchorsPerTask, () => true)) {
+  if (!boundedList(value.code_anchors, () => true)) {
     return rejection('bounded_collection_violation', `${at}/code_anchors`);
   }
   for (const [index, entry] of value.code_anchors.entries()) {
@@ -394,7 +381,7 @@ export function explainTodoStructureSet(value, { expectedTaskIds = null } = {}) 
     if (!isTodoDigest(value.topology_digest)) return rejection('invalid_digest', '/topology_digest');
     if (value.profile !== TODO_STRUCTURE_PROFILE) return rejection('invalid_enum', '/profile');
     if (!isGitSha(value.baseline_sha)) return rejection('invalid_git_sha', '/baseline_sha');
-    if (!boundedList(value.external_contracts, TODO_STRUCTURE_LIMITS.externalContracts, () => true)) {
+    if (!boundedList(value.external_contracts, () => true)) {
       return rejection('bounded_collection_violation', '/external_contracts');
     }
     for (const [index, entry] of value.external_contracts.entries()) {
@@ -404,8 +391,7 @@ export function explainTodoStructureSet(value, { expectedTaskIds = null } = {}) 
     if (!strictlySorted(value.external_contracts, (entry) => entry.contract_id)) {
       return rejection('unsorted_or_duplicate_collection', '/external_contracts');
     }
-    if (!Array.isArray(value.tasks) || value.tasks.length < 1
-      || value.tasks.length > TODO_STRUCTURE_LIMITS.tasks) {
+    if (!Array.isArray(value.tasks) || value.tasks.length < 1) {
       return rejection('bounded_collection_violation', '/tasks');
     }
     for (const [index, entry] of value.tasks.entries()) {
@@ -414,27 +400,6 @@ export function explainTodoStructureSet(value, { expectedTaskIds = null } = {}) 
     }
     if (!strictlySorted(value.tasks, (entry) => entry.task_id)) {
       return rejection('unsorted_or_duplicate_collection', '/tasks');
-    }
-    const graphTasks = value.tasks.filter(({ applicability }) => applicability === 'graph');
-    const totals = {
-      anchors: graphTasks.reduce((sum, task) => sum + task.planned.code_anchors.length, 0),
-      ports: graphTasks.reduce((sum, task) => sum
-        + task.planned.inputs.length + task.planned.outputs.length, 0),
-      operations: graphTasks.reduce((sum, task) => sum + task.planned.operations.length, 0),
-      sinks: graphTasks.reduce((sum, task) => sum
-        + task.planned.outputs.reduce((count, output) => count + output.sinks.length, 0), 0),
-    };
-    for (const [kind, limit] of [
-      ['anchors', TODO_STRUCTURE_LIMITS.totalAnchors],
-      ['ports', TODO_STRUCTURE_LIMITS.totalPorts],
-      ['operations', TODO_STRUCTURE_LIMITS.totalOperations],
-      ['sinks', TODO_STRUCTURE_LIMITS.totalSinks],
-    ]) {
-      if (totals[kind] > limit) {
-        return rejection('bounded_total_collection_violation', '/tasks', {
-          collection: kind, limit, actual: totals[kind],
-        });
-      }
     }
     const references = validateStructureReferences(value);
     if (!references.valid) return references;
@@ -492,7 +457,6 @@ export function explainTodoStructureRealization(value, { structureSet = null, pr
     if (!isTodoDigest(value.planned_digest)) return rejection('invalid_digest', '/planned_digest');
     if (!isGitSha(value.head_sha)) return rejection('invalid_git_sha', '/head_sha');
     if (!Array.isArray(value.commit_oids) || value.commit_oids.length < 1
-      || value.commit_oids.length > TODO_STRUCTURE_LIMITS.commitsPerRealization
       || !value.commit_oids.every(isGitSha)) return rejection('bounded_collection_violation', '/commit_oids');
     if (!strictlySorted(value.commit_oids)) return rejection('unsorted_or_duplicate_collection', '/commit_oids');
     const realized = transform(value.realized, '/realized');
@@ -600,8 +564,8 @@ function realizationHead(value, at) {
 
 /** realization chainの現行headだけをportableな鮮度identityへ畳む。 */
 export function digestTodoStructureRealizationHeads(heads) {
-  if (!Array.isArray(heads) || heads.length > TODO_STRUCTURE_LIMITS.tasks) {
-    throw new TypeError('realization heads must be a bounded array');
+  if (!Array.isArray(heads)) {
+    throw new TypeError('realization heads must be an array');
   }
   for (const [index, head] of heads.entries()) {
     const result = realizationHead(head, `/realization_heads/${index}`);
@@ -660,8 +624,7 @@ export function explainTodoStructureCompileArtifact(value) {
       || provenance.provenance_digest !== todoSelfDigest(provenance, 'provenance_digest')) {
       return rejection('git_provenance_invalid', '/git_provenance');
     }
-    if (!Array.isArray(value.realization_heads)
-      || value.realization_heads.length > TODO_STRUCTURE_LIMITS.tasks) {
+    if (!Array.isArray(value.realization_heads)) {
       return rejection('bounded_collection_violation', '/realization_heads');
     }
     for (const [index, head] of value.realization_heads.entries()) {

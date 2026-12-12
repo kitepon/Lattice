@@ -26,7 +26,7 @@ Also removed by the unnamed-limits audit (2026-12-12, after the 256-member manif
 the manifest `members`/`repositories` counts, the note context entry count (`noteContextEntries`), the per-entry
 `evidence_digests` count, the backchain/revision continuity count, the revision-set length, the split `members`/`map`
 counts, the migration `notes`/`evidence_refs`/`heading_path` counts, the `project status` `active_plans`/`active_runs`
-counts, and every status list refusal (`TODO_SCALE_EXCEEDED`).
+counts, and every status list refusal (`TODO_SCALE_EXCEEDED`); the structure caps (`TODO_STRUCTURE_LIMITS` task/port/operation/anchor/sink/commit counts and totals, `TODO_STRUCTURE_GIT_LIMITS` commit/change/changed-line counts) and the independence task/list counts.
 
 Kept: `noteContextBytes` and `TODO_STATUS_LIST_LIMIT`/`TODO_STATUS_CAPTURE_LIMIT`, which only cut printed output and record
 the cut (`overflow_count`, `truncated`); they refuse nothing.

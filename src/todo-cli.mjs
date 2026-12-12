@@ -101,7 +101,6 @@ import {
 } from './todo-store.mjs';
 import {
   TODO_STRUCTURE_BINDING_SCHEMA,
-  TODO_STRUCTURE_LIMITS,
   TODO_STRUCTURE_REALIZATION_SCHEMA,
   digestTodoStructureTransform,
   explainTodoStructureTransform,
@@ -3514,12 +3513,6 @@ async function structureRealize({ repoRoot, env, planKey, taskId, inputRef }) {
 
 function resolveStructureRealizationCommits(repoRoot, refs) {
   const requested = refs.length === 0 ? ['HEAD'] : refs;
-  if (requested.length > TODO_STRUCTURE_LIMITS.commitsPerRealization) {
-    throw new TodoStoreError('STRUCTURE_REALIZATION_COMMIT_REF_INVALID',
-      'commit_ref_count_exceeds_limit', undefined, {
-        actual: requested.length, limit: TODO_STRUCTURE_LIMITS.commitsPerRealization,
-      });
-  }
   const resolved = [];
   for (const ref of requested) {
     if (!(ref === 'HEAD' || /^[0-9a-f]{40}$/u.test(ref))) {

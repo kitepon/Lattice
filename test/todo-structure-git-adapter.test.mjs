@@ -247,7 +247,7 @@ test('shallow欠損とcommit上限をtypedに分類する', () => {
   }), (error) => error instanceof TodoStructureGitError
     && error.code === 'STRUCTURE_GIT_BASELINE_SHALLOW');
 
-  const commits = Array.from({ length: TODO_STRUCTURE_GIT_LIMITS.commits + 1 }, (_, index) => {
+  const commits = Array.from({ length: 513 }, (_, index) => {
     const oid = index.toString(16).padStart(40, '0');
     return `${oid} ${'b'.repeat(40)}`;
   }).join('\n');
@@ -258,13 +258,13 @@ test('shallow欠損とcommit上限をtypedに分類する', () => {
     if (args[0] === 'rev-list') return result(0, `${commits}\n`);
     throw new Error(`unexpected: ${args.join(' ')}`);
   };
-  assert.throws(() => collectTodoStructureGitProvenance({
+  // No history length cap (unnamed-limits audit): 513 commits are never refused for their count.
+  assert.notEqual(codeOf(() => collectTodoStructureGitProvenance({
     repoRoot: '/repo', structureSet: structureSet('b'.repeat(40)), runGit: oversizedRun,
-  }), (error) => error instanceof TodoStructureGitError
-    && error.code === 'STRUCTURE_GIT_HISTORY_TOO_LARGE');
+  })), 'STRUCTURE_GIT_HISTORY_TOO_LARGE');
 });
 
-test('path件数と変更行量の巨大diffを別理由のtyped errorで止める', () => {
+test('path件数と変更行量が多くても、件数を理由に止めない', () => {
   const baseline = 'b'.repeat(40);
   const head = 'c'.repeat(40);
   const blob = 'd'.repeat(40);
@@ -280,27 +280,25 @@ test('path件数と変更行量の巨大diffを別理由のtyped errorで止め�
     if (args[0] === 'log' && args.includes('--numstat')) return result(0, numstat);
     throw new Error(`unexpected: ${args.join(' ')}`);
   };
-  const many = TODO_STRUCTURE_GIT_LIMITS.changes + 1;
+  const many = 4_097;
   const paths = Array.from({ length: many }, (_, index) => `src/f-${String(index).padStart(4, '0')}.mjs`);
   const raw = `\x1e${head}\0\0\n${paths
     .map((entryPath) => `:000000 100644 ${'0'.repeat(40)} ${blob} A\0${entryPath}\0`).join('')}`;
   const numstat = `\x1e${head}\0\0\n${paths.map((entryPath) => `1\t0\t${entryPath}\0`).join('')}`;
-  assert.throws(() => collectTodoStructureGitProvenance({
+  assert.notEqual(codeOf(() => collectTodoStructureGitProvenance({
     repoRoot: '/repo', structureSet: structureSet(baseline), runGit: runFor({ raw, numstat }),
-  }), (error) => error instanceof TodoStructureGitError
-    && error.code === 'STRUCTURE_GIT_DIFF_TOO_LARGE'
-    && error.detail.reason === 'change_count_exceeds_limit');
+  })), 'STRUCTURE_GIT_DIFF_TOO_LARGE');
 
   const onePath = 'src/huge.mjs';
   const oneRaw = `\x1e${head}\0\0\n:000000 100644 ${'0'.repeat(40)} ${blob} A\0${onePath}\0`;
-  const oneNumstat = `\x1e${head}\0\0\n${TODO_STRUCTURE_GIT_LIMITS.changedLines + 1}\t0\t${onePath}\0`;
-  assert.throws(() => collectTodoStructureGitProvenance({
+  const oneNumstat = `\x1e${head}\0\0\n5000001\t0\t${onePath}\0`;
+  assert.notEqual(codeOf(() => collectTodoStructureGitProvenance({
     repoRoot: '/repo', structureSet: structureSet(baseline),
     runGit: runFor({ raw: oneRaw, numstat: oneNumstat }),
-  }), (error) => error instanceof TodoStructureGitError
-    && error.code === 'STRUCTURE_GIT_DIFF_TOO_LARGE'
-    && error.detail.reason === 'changed_line_count_exceeds_limit');
+  })), 'STRUCTURE_GIT_DIFF_TOO_LARGE');
 });
+
+const codeOf = (fn) => { try { fn(); return null; } catch (error) { return error?.code ?? 'NOT_TYPED'; } };
 
 function realization(set, commitOid, overrides = {}) {
   const value = {

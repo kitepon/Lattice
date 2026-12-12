@@ -53,9 +53,6 @@
     "src/plan-revise.mjs",
     "src/plan-scope-review.mjs",
     "src/project-cli.mjs",
-    "src/todo-cli.mjs#dependencyRevision",
-    "src/todo-cli.mjs#updateTask",
-    "src/todo-cli.mjs#displayRead",
     "src/todo-chart-audit.mjs",
     "src/todo-connection-push.mjs",
     "src/todo-independence.mjs",
@@ -71,6 +68,14 @@
     "src/todo-store-view.mjs#compactDisplayStore",
     "src/todo-store-view.mjs#openDisplayResult",
     "src/todo-contracts.mjs",
-    "src/todo-trees.mjs"
+    "src/todo-trees.mjs",
+    "src/todo-structure-contracts.mjs",
+    "src/todo-structure-git-adapter.mjs",
+    "src/todo-structure-overlay.mjs",
+    "src/todo-structure-source-adapter.mjs",
+    "src/todo-structure-store.mjs",
+    "src/todo-structure-authoritative-observation.mjs",
+    "src/todo-structure-presentation.mjs",
+    "src/todo-cli.mjs"
   ]
 }
