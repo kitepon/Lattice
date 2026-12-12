@@ -3207,7 +3207,7 @@ async function writePlanScopedChain(repoRoot, chain, { fresh = false } = {}) {
   else await atomicWrite(absolute, chain.activeBytes);
 }
 
-async function appendPlanScopedEvent({ repoRoot, member, input, assertHeld, options }) {
+async function appendPlanScopedEvent({ repoRoot, member, input, assertHeld, options = {} }) {
   const event = buildPlanScopedEvent(member, input);
   const chain = stagePlanScopedChain(member.plan_scoped);
   pushPlanScopedEvent(chain, event);
@@ -7296,6 +7296,7 @@ async function operationDirectory(root, create) {
       throw error;
     });
     if (!state) return false;
+    if (name === '.lattice' && !state.isDirectory()) fail('STORE_INCONSISTENT', 'unsafe_lattice_root');
     requireOperation(state.isDirectory());
   }
   return true;

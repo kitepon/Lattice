@@ -6,6 +6,11 @@ policy, existing responses or unscoped artifact schemas.
 
 ## Functions and data flow
 
+Waiting-chart resolution → appendPlanScopedEvent without operation context →
+ordinary chain publication. Bootstrap checks the shared .lattice parent before
+operations lookup and reports STORE_INCONSISTENT / unsafe_lattice_root
+for a non-directory, without staging a write.
+
 Authorized Plan → admitTodoOperation(scope, binding) → winner only → Plan
 validation and effect selection → existing Store writers with operation
 context → finishTodoOperation → Plan. Independent observation:
