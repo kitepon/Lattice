@@ -5,6 +5,7 @@
   "scope": "Durable plan, task, chart and derived records. Publishes Store transactions and handles locking, recovery, journal lineage and versioned readers.",
   "external": false,
   "provides": [
+    "admitTodoOperation, finishTodoOperation and readTodoOperation",
     "readTodoStore",
     "appendTodoEvent and plan revision publication",
     "readTodoChartMeta and writeTodoChartMeta",
