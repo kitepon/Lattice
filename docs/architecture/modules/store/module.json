@@ -14,6 +14,12 @@
   ],
   "uses": [],
   "source": [
+    "src/fs-dir-sync.mjs",
+    "src/fs-publish.mjs",
+    "src/hash-chain.mjs",
+    "src/todo-source-line-eol.mjs",
+    "src/todo-store-view.mjs",
+    "src/todo-version-compact.mjs",
     "src/store-lock.mjs",
     "src/todo-cli.mjs#appendNote",
     "src/todo-note-store.mjs",
