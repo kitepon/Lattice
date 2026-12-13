@@ -88,4 +88,4 @@ installed package patchへ逃げず、index不在・破損・version不整合は
 
 現在の工程状態は本repoのLattice storeを正本とする。文書の役割と現行導線は
 [docs/README.md](docs/README.md)、公開contractは[docs/00_product-contract.md](docs/00_product-contract.md)、
-研究証拠は[rag/INDEX.md](rag/INDEX.md)を正とする。
+過去の研究証拠は Git 履歴に保持する（#349 で作業木から撤去済み）。
