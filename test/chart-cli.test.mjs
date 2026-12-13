@@ -121,6 +121,23 @@ test('K7: chart repo bind/sync moves only from the accepted tip and never over l
   assert.notEqual(git(chart, 'rev-parse', 'HEAD'), diverged.tip);
 });
 
+test('sweepStaleTmpPacks removes only dead fetches\' partial packs', async () => {
+  const { mkdtempSync, mkdirSync, existsSync, utimesSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { sweepStaleTmpPacks } = await import('../src/chart-cli.mjs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'tmp-pack-'));
+  const pack = path.join(dir, '.git', 'objects', 'pack');
+  mkdirSync(pack, { recursive: true });
+  const old = path.join(pack, 'tmp_pack_old'), fresh = path.join(pack, 'tmp_pack_fresh'), real = path.join(pack, 'pack-1.pack');
+  for (const file of [old, fresh, real]) writeFileSync(file, 'x');
+  const past = new Date(Date.now() - 3_600_000);
+  utimesSync(old, past, past); utimesSync(real, past, past);
+  assert.equal(await sweepStaleTmpPacks(dir), 1);
+  assert.deepEqual([existsSync(old), existsSync(fresh), existsSync(real)], [false, true, true]);
+  assert.equal(await sweepStaleTmpPacks(path.join(dir, 'none')), 0);
+  rmSync(dir, { recursive: true });
+});
+
 test('g1: a later chart repo sync keeps the previous tip an ancestor of the new one', async (context) => {
   const { base, root, ok } = await workspace(context);
   const code = { LATTICE_PROJECT_ID: 'code' };
