@@ -23,7 +23,18 @@ test('PR scope runs only the suites that reach the change and skips untouched Se
   assert.equal(scope.full, false);
   assert.deepEqual(scope.tests, ['b.test.mjs']);
   assert.equal(scope.sensor, false);
-  assert.deepEqual(scopedSteps(ciSteps, scope), ciSteps.filter((step) => step !== 'test:sensor'));
+  assert.deepEqual(scopedSteps(ciSteps, scope), ciSteps.filter((step) => step !== 'build:sensor' && step !== 'test:sensor'));
+  // Module ownership manifests and schema JSON stay scoped instead of forcing full+sensor CI.
+  const manifestScope = selectScope({ changed: ['src/a.mjs', 'docs/architecture/modules/store/module.json'], tests, importers, isImported });
+  assert.equal(manifestScope.full, false);
+  assert.equal(manifestScope.sensor, false);
+  assert.equal(manifestScope.buildSensor, false);
+  assert.deepEqual(manifestScope.tests, ['b.test.mjs']);
+  const schemaTests = [...tests, 'packaged-schemas.test.mjs'];
+  const schemaScope = selectScope({ changed: ['docs/schemas/lattice.plan_create_input.v7.schema.json'], tests: schemaTests, importers, isImported });
+  assert.equal(schemaScope.full, false);
+  assert.equal(schemaScope.sensor, false);
+  assert.deepEqual(schemaScope.tests, ['packaged-schemas.test.mjs']);
   assert.equal(selectScope({ changed: ['sensor/src/x.ts'], tests, importers, isImported }).sensor, true);
   assert.equal(selectScope({ changed: ['scripts/run-ci.mjs'], tests, importers, isImported }).full, true);
   assert.equal(selectScope({ changed: ['src/orphan.mjs'], tests, importers, isImported }).full, true);
