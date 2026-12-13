@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.128.0 — 2026-12-13
+
+Unified cross-chart materialized wait graph and deadlock detection (`lattice.wait_graph.v1`). [DFD #378](https://github.com/kitepon/Lattice/pull/378) · [Store #379](https://github.com/kitepon/Lattice/pull/379) · [Plan #382](https://github.com/kitepon/Lattice/pull/382)
+
+- **Unified materialized wait graph (`$LATTICE_CHARTS_ROOT/.lattice-wait-graph.json`):** Updated incrementally on post-commit writes under a leaf lock (`.lattice-wait-graph.lock`) with token-equality swap (never overwrites a newer chart state; non-fatal skip on lock contention; standalone mode evaluates in memory without writing untracked files). Benchmarked at 200 charts × 12 tasks: 525 KiB index, 8 ms single-chart swap + global recompute.
+- **`lattice todo waits [--plan <key>] [--task <id>] [--all-charts] [--json]`:** Lists open waits (readiness-backed), cross-chart deadlocks (Tarjan SCC with stable `id`, starved `affected_downstream`, and `{project_id, argv, display}` `remove_command`s), `broken_waits` (including `closed_unaudited`/`rejected` phase gates with open waiters and unreadable charts), and `unread_charts`.
+- **O(1) `wait_alerts` & host pull port:** `session-context`, `todo status`, and write results surface compact `wait_alerts` from one lock-free index read when the current chart is in a deadlock or has a broken wait. `lattice charts list --json` and `lattice charts source --json` expose top-level `wait_alerts` (rebuilding only stale/missing slices) so hosts can notify lanes or coordinators once per deadlock `id`.
+
 ## 0.127.1 — 2026-12-13
 
 - **Chart repo sync (`tmp_pack_*` leak fix):** `lattice chart repo sync` now sweeps stale `tmp_pack_*` partial pack files older than 10 minutes before fetching and enforces a 90-second `SIGTERM` fetch timeout so git cleans up partials before a host 120-second `SIGKILL`. [PR #375](https://github.com/kitepon/Lattice/pull/375)
