@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { renamePublishedFile, syncPublishedFile } from './fs-publish.mjs';
 import { StoreLockError, withStoreLock } from './store-lock.mjs';
-import { readTodoStoreDisplaySource } from './todo-store.mjs';
+import { readTodoStoreDisplaySource } from './todo-store-display.mjs';
 
 export const WAIT_GRAPH_SCHEMA = 'lattice.wait_graph.v1';
 export const WAIT_GRAPH_CHARTS_ROOT_ENV = 'LATTICE_CHARTS_ROOT';
