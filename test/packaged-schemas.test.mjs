@@ -9,7 +9,7 @@ import test from 'node:test';
 test('CLIが読むschemaはすべて配布物のfilesへ列挙されている', async () => {
   const [pkg, todoCli, projectCli, runtimeCli] = await Promise.all([
     readFile(new URL('../package.json', import.meta.url), 'utf8').then(JSON.parse),
-    readFile(new URL('../src/todo-cli.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../src/todo-cli-core.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../src/project-cli.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../src/runtime-cli.mjs', import.meta.url), 'utf8'),
   ]);
