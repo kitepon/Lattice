@@ -7651,3 +7651,6 @@ export async function publishTodoOperation(options, absolute, bytes, kind, items
   await protocolStage(options, 'operation_published');
   await settleTodoOperation(root, domain, options);
 }
+
+// Wait graph index ports (dfd-wait-graph.md): Store public surface, implemented in its own module.
+export { listChartsUnderRoot, observeChartWaitToken, readWaitGraphIndex, replaceWaitGraphSlices, resolveWaitGraphPaths, swapWaitGraphChartSlice } from './todo-wait-graph-store.mjs';
