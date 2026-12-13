@@ -96,6 +96,14 @@ whole); `initializeAuthoredTodoStore({..., chartCreator})` stamps the creator ri
 K1 and K2 run in one process for all charts (a95: in-process reads of 37 charts took 10-40 ms in production). They read
 only the manifest-level display source and `.lattice/chart.json`, never full Stores (n2: plus, for a chart with a plan-scoped chain, the Store's cheap `readTodoOutgoingConnections`: manifest and plan-scoped chain, no replay).
 
+## Host Pull Port for Wait-Graph Alerts (`lattice.wait_graph.v1`)
+
+`lattice charts list --json` and `lattice charts source --json` also surface top-level `wait_alerts` from the unified `$LATTICE_CHARTS_ROOT/.lattice-wait-graph.json` index (checked against cheap per-chart `observeDisplaySource` tokens with stale-only slice rebuild outside the leaf lock; see [dfd-wait-graph.md](dfd-wait-graph.md)):
+
+- `wait_alerts: { deadlocks: [{ id, charts_involved, cycle }], broken_waits: [{ id, task_ref, kind }] }`
+- Stable `id` (`sha256` of sorted canonical node refs) lets the host (BellTeam) notify lanes or coordinators once per deadlock even when zero tasks are startable, and clear the alert once resolved.
+- External alerts never alter any chart's `display source` token or Store digests.
+
 ## Release
 
-Trees (K3) in 0.100.0. K1, K2, K4, K5, K7, K8 in 0.101.0.
+Trees (K3) in 0.100.0. K1, K2, K4, K5, K7, K8 in 0.101.0. Wait-graph `wait_alerts` pull port in 0.128.0.
