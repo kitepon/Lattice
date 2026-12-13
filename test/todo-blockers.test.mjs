@@ -31,7 +31,7 @@ test('every blocked task with title, lane, full reason, when and by whom; any se
     await writeFile(path.join(dir, `${key}.json`), JSON.stringify({
       schema: 'lattice.plan_create_input.v5', plan_key: key, phases: [{ phase_id: 'p', title: 'phase' }],
       tasks: [['T', 'bot-a'], ['U', 'bot-b']].map(([task_id, lane]) => ({
-        task_id, title: `${key} ${task_id}`, phase_id: 'p', lane, design_memo: 'NO_PLAN' })),
+        task_id, title: `${key} ${task_id}`, phase_id: 'p', lane, kind: 'task', design_memo: 'NO_PLAN' })),
     }));
     success(dir, ['plan', 'create', '--input', `${key}.json`]);
   }
@@ -71,7 +71,7 @@ test('a task blocked before revisions keeps blocked_at and blocked_by', async (c
   execFileSync('git', ['init', '--quiet'], { cwd: dir, stdio: 'pipe' });
   await writeFile(path.join(dir, 'c.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'c', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: [{ task_id: 'T', title: 'T', phase_id: 'p', lane: 'bot-a', design_memo: 'NO_PLAN' }],
+    tasks: [{ task_id: 'T', title: 'T', phase_id: 'p', lane: 'bot-a', kind: 'task', design_memo: 'NO_PLAN' }],
   }));
   success(dir, ['plan', 'create', '--input', 'c.json']);
   success(dir, ['todo', 'start', '--plan', 'c', '--task', 'T'], 'bot-a');

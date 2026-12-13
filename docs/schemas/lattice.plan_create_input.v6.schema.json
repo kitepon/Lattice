@@ -137,6 +137,7 @@
       "required": [
         "task_id",
         "title",
+        "kind",
         "phase_id",
         "design_memo"
       ],
@@ -157,18 +158,11 @@
           ]
         },
         "kind": {
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "enum": [
-                "task",
-                "bug"
-              ]
-            }
+          "enum": [
+            "task",
+            "bug"
           ],
-          "description": "Omitted: task. Task classification ('task' for normal work, 'bug' for bug/incident/rejection/vulnerability fixes)."
+          "description": "Required. Task classification: 'task' for normal work, 'bug' for bug/incident/rejection/vulnerability fixes. Omitted or null is refused."
         },
         "lane": {
           "$ref": "#/$defs/identifier",

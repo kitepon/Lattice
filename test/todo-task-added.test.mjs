@@ -29,7 +29,7 @@ test('a task has an entry from the revision that added it, plan-create tasks the
   execFileSync('git', ['init', '--quiet'], { cwd: root, stdio: 'pipe' });
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'work', phases: [{ phase_id: 'p1', title: 'phase' }],
-    tasks: ['a', 'b'].map((id) => ({ task_id: id, title: id, phase_id: 'p1', lane: 'bot-c', design_memo: 'NO_PLAN' })),
+    tasks: ['a', 'b'].map((id) => ({ task_id: id, title: id, phase_id: 'p1', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' })),
     hard_dependencies: [],
   }));
   run(root, 'creator', ['plan', 'create', '--input', 'plan.json']);
@@ -95,7 +95,7 @@ async function fixtureRoot(context) {
   execFileSync('git', ['init', '--quiet'], { cwd: root, stdio: 'pipe' });
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'work', phases: [{ phase_id: 'p1', title: 'phase' }],
-    tasks: [{ task_id: 'a', title: 'a', phase_id: 'p1', lane: 'bot-c', design_memo: 'NO_PLAN' }], hard_dependencies: [],
+    tasks: [{ task_id: 'a', title: 'a', phase_id: 'p1', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' }], hard_dependencies: [],
   }));
   run(root, 'creator', ['plan', 'create', '--input', 'plan.json']);
   return root;

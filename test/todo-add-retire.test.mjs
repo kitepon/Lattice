@@ -22,7 +22,7 @@ async function chart(context) {
   return { root, run, write };
 }
 const result = (name) => ({ capability: name + ' result', acceptance: name + ' seen' });
-const step = (before, id, extra = {}) => ({ before, task: { task_id: id, title: id, phase_id: 'p', design_memo: id + ' memo', ...extra }, result: result(id) });
+const step = (before, id, extra = {}) => ({ before, task: { task_id: id, title: id, phase_id: 'p', kind: 'task', design_memo: id + ' memo', ...extra }, result: result(id) });
 
 async function addAll(run, write, plan, steps, file) {
   await write(file, { schema: 'lattice.plan_draft.v1', plan_key: plan, steps });
@@ -38,7 +38,7 @@ async function addAll(run, write, plan, steps, file) {
 test('a task is added to a plan with no goal: lane, phase, memo, done condition, two downstream tasks, reason and who already feeds', async (context) => {
   const { run, write } = await chart(context);
   await write('plan.json', { schema: 'lattice.plan_create_input.v5', plan_key: 'old', phases: [{ phase_id: 'p', title: 'p' }],
-    tasks: ['a', 'b', 'c'].map((id) => ({ task_id: id, title: id, phase_id: 'p', design_memo: 'NO_PLAN' })),
+    tasks: ['a', 'b', 'c'].map((id) => ({ task_id: id, title: id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' })),
     hard_dependencies: [{ from: { task_id: 'a' }, to: { task_id: 'c' } }] });
   assert.equal(run(['plan', 'create', '--input', 'plan.json']).status, 0);
   const { dry, shown } = await addAll(run, write, 'old', [step(['b', 'c'], 'n', { lane: 'bot-x', done: 'n ok', reason: 'found in review' })], 'd.json');
@@ -53,7 +53,7 @@ test('a task is added to a plan with no goal: lane, phase, memo, done condition,
 test('a task is added to a plan bound to a goal; the goal reads back and the new task is assessed', async (context) => {
   const { run, write } = await chart(context);
   await write('new.json', { schema: 'lattice.plan_draft.v1', plan_key: 'bound', phases: [{ phase_id: 'p', title: 'p' }], goal: { purpose: 'p', outcome: 'o', acceptance: 'a' },
-    final: { task: { task_id: 'goal', title: 'goal', phase_id: 'p', design_memo: 'goal memo' }, result: result('goal') }, steps: [] });
+    final: { task: { task_id: 'goal', title: 'goal', phase_id: 'p', kind: 'task', design_memo: 'goal memo' }, result: result('goal') }, steps: [] });
   assert.equal(run(['plan', 'backchain', '--draft', 'new.json']).status, 0);
   const { dry, shown } = await addAll(run, write, 'bound', [step('goal', 'extra', { lane: 'bot-y' })], 'd.json');
   assert.equal(dry.draft.mode, 'revise');

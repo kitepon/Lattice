@@ -20,7 +20,7 @@ async function chart(context, extraEnv = {}) {
   const write = (name, value) => writeFile(path.join(root, name), JSON.stringify(value));
   return { root, run, write };
 }
-const task = (id, lane) => ({ task_id: id, title: id, phase_id: 'p', design_memo: id + ' memo', lane });
+const task = (id, lane) => ({ task_id: id, title: id, phase_id: 'p', kind: 'task', design_memo: id + ' memo', lane });
 const result = (name) => ({ capability: name + ' result', acceptance: name + ' seen' });
 const audit = (notices) => (notices ?? []).filter(({ kind }) => kind === 'audit_finding');
 

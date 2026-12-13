@@ -37,7 +37,7 @@ test('a revision whose genesis passes one segment is written, read, sealed by th
   const tasks = Array.from({ length: 1900 }, (_, index) => `${String(index).padStart(5, '0')}${'t'.repeat(122)}`);
   await writeFile(path.join(chart, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'g', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: tasks.map((id) => ({ task_id: id, title: 'x', phase_id: 'p', lane: 'bot-c', design_memo: 'NO_PLAN' })),
+    tasks: tasks.map((id) => ({ task_id: id, title: 'x', phase_id: 'p', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' })),
     hard_dependencies: [],
   }));
   ok(['plan', 'create', '--input', 'plan.json']);

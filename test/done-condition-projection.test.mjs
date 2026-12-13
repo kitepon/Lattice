@@ -21,7 +21,7 @@ const ref = (task_id) => ({ project_id: 'project-1', plan_key: 'main', task_id }
 
 function readFixture(extra) {
   const tasks = ['A', 'B'].map((task_id) => ({ task_id, title: task_id, lane: 'lane', narrative_ref: null,
-    compile_binding: null, design_memo: '設計', ...(extra[task_id] ?? {}) }));
+    compile_binding: null, kind: 'task', design_memo: '設計', ...(extra[task_id] ?? {}) }));
   return {
     schema: 'lattice.todo_store_read.v1', project_id: 'project-1',
     members: [{
@@ -89,7 +89,7 @@ function authored(schema) {
   const v5 = schema === 'lattice.plan_create_input.v5';
   return { schema, project_id: 'example', plan_key: 'work', plan_version: 'v1',
     actor: { host: 'fixture', session: 'fixture', agent: 'fixture' }, recorded_at: '2026-11-08T00:00:00.000Z',
-    tasks: ['a', 'b'].map((task_id) => ({ task_id, title: task_id, lane: 'main', design_memo: 'NO_PLAN',
+    tasks: ['a', 'b'].map((task_id) => ({ task_id, title: task_id, lane: 'main', kind: 'task', design_memo: 'NO_PLAN',
       ...(v5 ? { done_condition: task_id === 'a' ? 'aは全部通る' : null } : {}),
       narrative_ref: null, narrative_anchor: null, compile_binding: null, parent_task_id: null, phase_id: 'p' })),
     phases: [{ phase_id: 'p', title: 'phase', gate_policy: 'heavy',

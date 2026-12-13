@@ -61,7 +61,7 @@ test('addressed CLI observations and writes across fresh processes via a linked 
   assert.equal(run([...create, '--commit-store'], id, 'inv', false).code, 'OPERATION_COMMIT_STORE_UNSUPPORTED');
   assert.deepEqual(await readdir(root), []);
   const plan = { schema: 'lattice.plan_create_input.v6', plan_key: 'a', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: ['t', 'u', 'v'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', design_memo: 'NO_PLAN', lane: 'owner' })) };
+    tasks: ['t', 'u', 'v'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN', lane: 'owner' })) };
   plan.tasks[0].touches = { owns: [] };
   await writeFile(path.join(root, 'plan.json'), JSON.stringify(plan));
   assert.deepEqual(write(create).completedEffects.map((e) => e.id), ['primary', 'declaration:0']);
@@ -107,7 +107,7 @@ test('addressed CLI observations and writes across fresh processes via a linked 
 
 test('final-only draft and revision freeze history and declarations', async (t) => {
   const { root, write, show, run } = await fixture(t);
-  const step = (id) => ({ task: { task_id: id, title: id, design_memo: 'NO_PLAN', lane: 'approval-box' },
+  const step = (id) => ({ task: { task_id: id, title: id, kind: 'task', design_memo: 'NO_PLAN', lane: 'approval-box' },
     result: { capability: id, acceptance: 'verified' } });
   const draft = async (input, status) => {
     await writeFile(path.join(root, 'draft.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1',

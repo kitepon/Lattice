@@ -33,7 +33,7 @@ test('a 600-task plan with 150 joins and 3000 edges accepts todo add and replays
   for (let index = 590; edges.length < 3000; index -= 1) edges.push({ from: ref(ids[index - 20]), to: ref(ids[index]) });
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'big', phases: [{ phase_id: 'ph', title: 'phase' }],
-    tasks: ids.map((id) => ({ task_id: id, title: id, phase_id: 'ph', lane: 'bot-c', design_memo: 'NO_PLAN' })),
+    tasks: ids.map((id) => ({ task_id: id, title: id, phase_id: 'ph', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' })),
     hard_dependencies: edges,
     joins: Array.from({ length: 150 }, (_, index) => ({ id: `j${index}`, after: [ref(ids[index]), ref(ids[index + 1])], before: ref(ids[index + 300]) })),
   }));

@@ -40,9 +40,9 @@ async function fixture(context, mode = 'enforced') {
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'dev',
     phases: [{ phase_id: 'p', title: 'phase' }, { phase_id: 'q', title: 'light', gate_policy: 'light' }],
-    tasks: [{ task_id: 'P', title: 'P', phase_id: 'p', design_memo: 'NO_PLAN' },
-      { task_id: 'Q', title: 'Q', phase_id: 'p', design_memo: 'NO_PLAN' },
-      { task_id: 'L', title: 'L', phase_id: 'q', design_memo: 'NO_PLAN' }],
+    tasks: [{ task_id: 'P', title: 'P', phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' },
+      { task_id: 'Q', title: 'Q', phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' },
+      { task_id: 'L', title: 'L', phase_id: 'q', kind: 'task', design_memo: 'NO_PLAN' }],
   }));
   success(root, ['plan', 'create', '--input', 'plan.json']);
   success(root, ['todo', 'independence', 'mode', '--plan', 'dev', '--set', mode, '--reason', 'adr0200']);
@@ -125,8 +125,8 @@ test('gate 5 exit without evidence: phase accept|reject with an optional --messa
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'dev',
     phases: [{ phase_id: 'p', title: 'heavy' }, { phase_id: 'r', title: 'heavy too' }],
-    tasks: [{ task_id: 'P', title: 'P', phase_id: 'p', design_memo: 'NO_PLAN' },
-      { task_id: 'R', title: 'R', phase_id: 'r', design_memo: 'NO_PLAN' }],
+    tasks: [{ task_id: 'P', title: 'P', phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' },
+      { task_id: 'R', title: 'R', phase_id: 'r', kind: 'task', design_memo: 'NO_PLAN' }],
   }));
   success(root, ['plan', 'create', '--input', 'plan.json']);
   success(root, ['todo', 'independence', 'mode', '--plan', 'dev', '--set', 'enforced', '--reason', 'gates']);
@@ -169,7 +169,7 @@ test('g4: a todo add keeps the record of unchanged tasks; only the new undeclare
   for (const [id, file] of [['P', 'src/a.js'], ['Q', 'src/b.js'], ['L', 'src/c.js']]) success(root, declare(id, '--owns', file));
   // the addition goes through a draft (todo add is retired); the published revision carries the record like plan revise does
   await writeFile(path.join(root, 'x-draft.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dev', steps: [{ before: 'L',
-    task: { task_id: 'X', title: 'X', phase_id: 'p', design_memo: 'NO_PLAN', reason: 'new work' }, result: { capability: 'x', acceptance: 'x seen' } }] }));
+    task: { task_id: 'X', title: 'X', phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN', reason: 'new work' }, result: { capability: 'x', acceptance: 'x seen' } }] }));
   success(root, ['plan', 'backchain', '--draft', 'x-draft.json']);
   assert.equal(success(root, start('P')).advisory.coverage, 'verified');
   const refused = refusal(root, start('X'));

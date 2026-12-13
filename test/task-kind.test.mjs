@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { completeCreateInput } from '../src/todo-authoring-input.mjs';
+import { completeCreateInput, dropDefaultTaskKinds } from '../src/todo-authoring-input.mjs';
 import { splitTouches } from '../src/todo-declaration.mjs';
 import { validatePlanCreateInput } from '../src/project-cli.mjs';
 
@@ -47,6 +47,19 @@ test('plan create / revise / show / display read / display history support task 
   assert.equal(bad.err.code, 'INPUT_INVALID');
   assert.equal(bad.err.detail.pointer, '/tasks/0/kind');
 
+  // Owner decision 2026-12-13: omitted or null kind is refused on create (no default "task").
+  for (const [name, extra] of [['omitted', {}], ['null', { kind: null }]]) {
+    await writeFile(path.join(root, name + '.json'), JSON.stringify({
+      plan_key: 'p1', phases: [{ phase_id: 'ph1', title: 'Phase 1' }],
+      tasks: [{ task_id: 't1', title: 'No kind', phase_id: 'ph1', design_memo: 'memo', ...extra }],
+    }));
+    const refused = run(root, ['plan', 'create', '--input', name + '.json', '--json']);
+    assert.notEqual(refused.status, 0, name);
+    assert.equal(refused.err.code, 'INPUT_INVALID');
+    assert.equal(refused.err.detail.pointer, '/tasks/0/kind');
+    assert.match(refused.err.detail.next_action, /"task".*"bug"/u);
+  }
+
   const createPath = path.join(root, 'create.json');
   await writeFile(createPath, JSON.stringify({
     plan_key: 'p1',
@@ -54,7 +67,7 @@ test('plan create / revise / show / display read / display history support task 
     tasks: [
       { task_id: 't1', title: 'Fix crash', kind: 'bug', phase_id: 'ph1', design_memo: 'prove upstream cause' },
       { task_id: 't2', title: 'Explicit normal', kind: 'task', phase_id: 'ph1', design_memo: 'normal work' },
-      { task_id: 't3', title: 'Omitted normal', phase_id: 'ph1', design_memo: 'default normal work' },
+      { task_id: 't3', title: 'Second normal', kind: 'task', phase_id: 'ph1', design_memo: 'default normal work' },
     ],
   }));
   const created = run(root, ['plan', 'create', '--input', 'create.json', '--json']);
@@ -76,19 +89,27 @@ test('plan create / revise / show / display read / display history support task 
   assert.equal(openTasks.find((x) => x.task_id === 't1').kind, 'bug');
   assert.equal(Object.hasOwn(openTasks.find((x) => x.task_id === 't2'), 'kind'), false);
 
-  // Revise t1 from bug -> task and t3 from omitted -> bug; check revision note records changed: kind
+  // Revise t1 from bug -> task and t3 from task -> bug; check revision note records changed: kind
   const revisePath = path.join(root, 'revise.json');
   await writeFile(revisePath, JSON.stringify({
     plan_key: 'p1',
     phases: [{ phase_id: 'ph1', title: 'Phase 1' }],
     tasks: [
       { task_id: 't1', title: 'Fix crash', kind: 'task', phase_id: 'ph1', design_memo: 'prove upstream cause' },
-      { task_id: 't2', title: 'Explicit normal', phase_id: 'ph1', design_memo: 'normal work' },
-      { task_id: 't3', title: 'Omitted normal', kind: 'bug', phase_id: 'ph1', design_memo: 'default normal work' },
+      { task_id: 't2', title: 'Explicit normal', kind: 'task', phase_id: 'ph1', design_memo: 'normal work' },
+      { task_id: 't3', title: 'Second normal', kind: 'bug', phase_id: 'ph1', design_memo: 'default normal work' },
     ],
   }));
   const revised = run(root, ['plan', 'revise', '--input', 'revise.json', '--json']);
   assert.equal(revised.status, 0, revised.rawErr);
+
+  await writeFile(path.join(root, 'revise-nokind.json'), JSON.stringify({
+    plan_key: 'p1', phases: [{ phase_id: 'ph1', title: 'Phase 1' }],
+    tasks: [{ task_id: 't1', title: 'Fix crash', phase_id: 'ph1', design_memo: 'prove upstream cause' }],
+  }));
+  const reviseRefused = run(root, ['plan', 'revise', '--input', 'revise-nokind.json', '--json']);
+  assert.notEqual(reviseRefused.status, 0);
+  assert.equal(reviseRefused.err.detail.pointer, '/tasks/0/kind');
 
   const afterRevise = run(root, ['plan', 'show', 'p1', '--json']);
   assert.equal(Object.hasOwn(afterRevise.out.tasks.find((x) => x.task_id === 't1'), 'kind'), false);
@@ -113,7 +134,7 @@ test('plan backchain --draft supports kind: "bug" on new and existing plans and 
   const root = await makeRepo(t);
   const template = run(root, ['plan', 'backchain', '--template', '--json']);
   assert.equal(template.status, 0);
-  assert.equal(template.out.steps[0].task.kind, '<task | bug, optional>');
+  assert.equal(template.out.steps[0].task.kind, '<task | bug>');
 
   const badDraft = path.join(root, 'bad-draft.json');
   await writeFile(badDraft, JSON.stringify({
@@ -121,7 +142,7 @@ test('plan backchain --draft supports kind: "bug" on new and existing plans and 
     plan_key: 'inc',
     goal: { purpose: 'p', outcome: 'o', acceptance: 'a' },
     final: {
-      task: { task_id: 'verify', title: 'Verify', design_memo: 'verify fix' },
+      task: { task_id: 'verify', title: 'Verify', kind: 'task', design_memo: 'verify fix' },
       result: { capability: 'verified', acceptance: 'green' },
     },
     steps: [{
@@ -134,13 +155,21 @@ test('plan backchain --draft supports kind: "bug" on new and existing plans and 
   assert.notEqual(badRes.status, 0);
   assert.equal(badRes.err.detail.pointer, '/steps/0/task/kind');
 
+  // A draft task without kind is refused with the same pointer.
+  const noKind = JSON.parse(await readFile(badDraft, 'utf8'));
+  delete noKind.steps[0].task.kind;
+  await writeFile(badDraft, JSON.stringify(noKind));
+  const noKindRes = run(root, ['plan', 'backchain', '--draft', 'bad-draft.json', '--json']);
+  assert.notEqual(noKindRes.status, 0);
+  assert.equal(noKindRes.err.detail.pointer, '/steps/0/task/kind');
+
   const draft1 = path.join(root, 'draft1.json');
   await writeFile(draft1, JSON.stringify({
     schema: 'lattice.plan_draft.v1',
     plan_key: 'inc',
     goal: { purpose: 'p', outcome: 'o', acceptance: 'a' },
     final: {
-      task: { task_id: 'verify', title: 'Verify', design_memo: 'verify fix' },
+      task: { task_id: 'verify', title: 'Verify', kind: 'task', design_memo: 'verify fix' },
       result: { capability: 'verified', acceptance: 'green' },
     },
     steps: [{
@@ -185,15 +214,19 @@ test('create schemas and CLI agree on task kind and preserve ordinary input dige
     const schema = 'lattice.plan_create_input.v' + version;
     const file = new URL('../docs/schemas/' + schema + '.schema.json', import.meta.url);
     const { $defs: { task } } = JSON.parse(await readFile(file, 'utf8'));
-    assert.equal(task.required.includes('kind'), false);
-    assert.deepEqual(task.properties.kind.oneOf, [{ type: 'null' }, { enum: ['task', 'bug'] }]);
+    assert.equal(task.required.includes('kind'), true);
+    assert.deepEqual(task.properties.kind.enum, ['task', 'bug']);
     const complete = (extra) => completeCreateInput(splitTouches({
       schema, plan_key: 'p1', phases: [{ phase_id: 'ph1', title: 'Phase' }],
       tasks: [{ task_id: 't1', title: 'Fix', design_memo: 'memo', phase_id: 'ph1', ...extra }],
     }).input, { env: ENV, now: new Date(0), projectId: 'test', planVersion: 'v1' });
-    const ordinary = complete({});
+    const ordinary = complete({ kind: 'task' });
     validatePlanCreateInput(ordinary);
-    for (const kind of [null, 'task']) assert.deepEqual(complete({ kind }), ordinary);
+    // "task" is canonicalized to the stored shape (kind omitted) so ordinary input digests are unchanged.
+    assert.equal(Object.hasOwn(dropDefaultTaskKinds(ordinary).tasks[0], 'kind'), false);
+    for (const extra of [{}, { kind: null }]) {
+      assert.throws(() => validatePlanCreateInput(complete(extra)), (error) => error.detail.pointer === '/tasks/0/kind');
+    }
     const bug = complete({ kind: 'bug' });
     validatePlanCreateInput(bug);
     assert.equal(bug.tasks[0].kind, 'bug');
@@ -201,4 +234,19 @@ test('create schemas and CLI agree on task kind and preserve ordinary input dige
     assert.throws(() => validatePlanCreateInput(complete({ kind: 'other' })),
       (error) => error.detail.pointer === '/tasks/0/kind');
   }
+});
+
+test('plans stored before kind was required still read and display without kind', async (t) => {
+  const root = await makeRepo(t);
+  await writeFile(path.join(root, 'plan.json'), JSON.stringify({
+    plan_key: 'old', phases: [{ phase_id: 'ph1', title: 'Phase 1' }],
+    tasks: [{ task_id: 't1', title: 'Old normal', kind: 'task', phase_id: 'ph1', design_memo: 'stored without kind' }],
+  }));
+  assert.equal(run(root, ['plan', 'create', '--input', 'plan.json', '--json']).status, 0);
+  // The stored task has no kind field; every reader keeps working and a light revision (todo update) re-states it.
+  const shown = run(root, ['plan', 'show', 'old', '--json']);
+  assert.equal(Object.hasOwn(shown.out.tasks[0], 'kind'), false);
+  assert.equal(run(root, ['todo', 'display', 'read', '--open', '--json']).status, 0);
+  const updated = run(root, ['todo', 'update', '--plan', 'old', '--task', 't1', '--title', 'Renamed', '--reason', 'kind-free stored plan', '--json']);
+  assert.equal(updated.status, 0, updated.rawErr);
 });

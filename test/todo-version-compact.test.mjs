@@ -62,7 +62,7 @@ test('every revision after the first keeps only a compact record; history rebuil
   const ids = Array.from({ length: 120 }, (_, index) => `t${String(index).padStart(3, '0')}`);
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'big', phases: [{ phase_id: 'ph', title: 'phase' }],
-    tasks: ids.map((id) => ({ task_id: id, title: id, phase_id: 'ph', lane: 'bot-c', design_memo: `NO_PLAN ${'m'.repeat(200)}` })),
+    tasks: ids.map((id) => ({ task_id: id, title: id, phase_id: 'ph', lane: 'bot-c', kind: 'task', design_memo: `NO_PLAN ${'m'.repeat(200)}` })),
     hard_dependencies: ids.slice(1).map((id, index) => ({ from: { task_id: ids[index] }, to: { task_id: id } })), joins: [],
   }));
   run(['plan', 'create', '--input', 'plan.json']);

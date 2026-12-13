@@ -45,7 +45,7 @@ async function split(context) {
   git('add', '-A'); git('commit', '-q', '-m', 'base');
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: [['U', 'lane-a'], ['T', 'lane-b']].map(([task_id, lane]) => ({ task_id, title: task_id, phase_id: 'p', design_memo: 'NO_PLAN', lane })) }));
+    tasks: [['U', 'lane-a'], ['T', 'lane-b']].map(([task_id, lane]) => ({ task_id, title: task_id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN', lane })) }));
   success(root, ['plan', 'create', '--input', 'plan.json']);
   success(root, ['todo', 'independence', 'mode', '--plan', 'dev', '--set', 'witness', '--reason', 'fixture']);
   for (const id of ['U', 'T']) success(root, ['todo', 'independence', 'witness', 'declare', '--plan', 'dev', '--task', id, '--owns', 'src/lib.mjs#work']);

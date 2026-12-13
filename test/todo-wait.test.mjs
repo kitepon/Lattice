@@ -28,7 +28,7 @@ async function fixture(context) {
   await writeFile(path.join(root, 'a.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'a', phases: [{ phase_id: 'p', title: 'phase' }],
     tasks: [['P', 'bot-a'], ['Q', 'bot-b'], ['S', 'bot-b']]
-      .map(([task_id, lane]) => ({ task_id, title: task_id, phase_id: 'p', lane, design_memo: 'NO_PLAN' })),
+      .map(([task_id, lane]) => ({ task_id, title: task_id, phase_id: 'p', lane, kind: 'task', design_memo: 'NO_PLAN' })),
     hard_dependencies: [{ from: { task_id: 'P' }, to: { task_id: 'Q' } }],
   }));
   success(root, ['plan', 'create', '--input', 'a.json']);

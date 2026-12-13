@@ -49,8 +49,9 @@ function result(value, pointer, withId) {
 function newTask(task, pointer) {
   only(task, ['task_id', 'title', 'lane', 'design_memo', 'phase_id', 'done', 'reason', 'owns', 'reads', 'kind'], pointer, ['task_id', 'title', 'design_memo']);
   const names = (value) => value === undefined || typeof value === 'string' || (Array.isArray(value) && value.every((v) => typeof v === 'string'));
-  if (task.kind !== undefined && task.kind !== null && !isTodoTaskKind(task.kind)) {
-    fail('draft_task_invalid', `${pointer}/kind`, { expected: ['task', 'bug'], actual: task.kind });
+  if (!isTodoTaskKind(task.kind)) {
+    fail('draft_task_invalid', `${pointer}/kind`, { expected: ['task', 'bug'], actual: task.kind ?? null,
+      next_action: 'Set kind to "task" (normal work) or "bug" (bug, incident, rejection or vulnerability fix).' });
   }
   if (!isTodoIdentifier(task.task_id) || !text(task.title) || !text(task.design_memo)
     || (task.done !== undefined && !text(task.done)) || (task.reason !== undefined && !text(task.reason))
@@ -458,7 +459,7 @@ async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope, e
 export async function draftTemplate({ repoRoot, member, store }) {
   const projectId = store?.project_id ?? (await import('./project-cli.mjs')).identifierFromRepoRoot(repoRoot, 'project');
   const step = { before: '<downstream task id already in the plan or an earlier step>',
-    task: { task_id: '<new task id>', title: '<title>', kind: '<task | bug, optional>', design_memo: '<what to do>', done: '<completion condition>', lane: '<lane, optional>', phase_id: '<phase, optional>', reason: '<why it is added, optional>', owns: [], reads: [] },
+    task: { task_id: '<new task id>', title: '<title>', kind: '<task | bug>', design_memo: '<what to do>', done: '<completion condition>', lane: '<lane, optional>', phase_id: '<phase, optional>', reason: '<why it is added, optional>', owns: [], reads: [] },
     result: { capability: '<what the downstream task needs from this one>', acceptance: '<how to tell it is there>' },
     after: ['<existing upstream task id to link, optional>'], unlink: [] };
   if (member === null || member === undefined) {

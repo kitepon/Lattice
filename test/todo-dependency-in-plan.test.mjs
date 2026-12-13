@@ -20,7 +20,7 @@ function createInput(schema) {
   return { schema, project_id: 'example', plan_key: 'work', plan_version: 'v1', actor: ACTOR,
     recorded_at: new Date().toISOString(),
     tasks: ['a', 'b', 'c'].map((task_id) => ({ task_id, title: task_id, lane: 'main',
-      design_memo: 'NO_PLAN', narrative_ref: null, narrative_anchor: null, parent_task_id: null,
+      ...(/v[45]$/u.test(schema) ? { kind: 'task' } : {}), design_memo: 'NO_PLAN', narrative_ref: null, narrative_anchor: null, parent_task_id: null,
       compile_binding: null, phase_id: 'p',
       ...(schema.endsWith('v5') ? { done_condition: null } : {}) })),
     phases: [{ phase_id: 'p', title: 'phase', gate_policy: 'heavy',
@@ -163,7 +163,7 @@ test('same-plan connect on a plan the light route cannot express (create v3) use
   execFileSync('git', ['init', '--quiet'], { cwd: root });
   const input = createInput(SCHEMAS[0]);
   input.schema = 'lattice.plan_create_input.v3';
-  for (const task of input.tasks) delete task.design_memo;
+  for (const task of input.tasks) { delete task.design_memo; delete task.kind; }
   await writeFile(path.join(root, 'plan.json'), JSON.stringify(input));
   success(root, ['plan', 'create', '--input', 'plan.json']);
   const before = await readWork(root);

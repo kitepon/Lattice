@@ -10,7 +10,7 @@ import { planSeed } from '../src/plan-backchain.mjs';
 import { buildTodoPlan } from '../src/todo-store.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
-const task = (task_id) => ({ task_id, title: task_id, lane: 'main', design_memo: 'NO_PLAN',
+const task = (task_id) => ({ task_id, title: task_id, lane: 'main', kind: 'task', design_memo: 'NO_PLAN',
   phase_id: 'p', parent_task_id: null, narrative_ref: null, narrative_anchor: null, compile_binding: null });
 const continuity = (task_id, policy = 'carry') => ({ task_id, policy, reason: '明示した作業状態を引き継ぐ' });
 function desired(ids = ['a', 'b', 'c']) {
@@ -22,7 +22,7 @@ function desired(ids = ['a', 'b', 'c']) {
     hard_dependencies: [], joins: [], phase_accept_dependencies: [] };
 }
 function member() {
-  return { plan: buildTodoPlan({ ...planSeed(desired(), null), plan_version: 'v1' }),
+  return { plan: buildTodoPlan({ ...planSeed({ ...desired(), tasks: desired().tasks.map(({ kind: _kind, ...rest }) => rest) }, null), plan_version: 'v1' }),
     tasks: ['a', 'b', 'c'].map((task_id) => ({ task_id, status: 'pending' })),
     journal: { events: [{ schema: 'lattice.todo_event.v3', event_digest: 'a'.repeat(64) }] } };
 }

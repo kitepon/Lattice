@@ -42,9 +42,9 @@ async function workspace(context) {
     actor: { host: 'host-1', session: 'session-1', agent: 'agent-1' },
     recorded_at: new Date().toISOString(),
     tasks: [
-      { task_id: 'T1', title: '設計', lane: 'main', design_memo: '設計内容を検証可能に記録する。',
+      { task_id: 'T1', title: '設計', lane: 'main', kind: 'task', design_memo: '設計内容を検証可能に記録する。',
         narrative_ref: null, narrative_anchor: null, compile_binding: null, parent_task_id: null, phase_id: 'phase-1' },
-      { task_id: 'T2', title: '実装', lane: 'main', design_memo: '設計と独立に着手可能な実装を進める。',
+      { task_id: 'T2', title: '実装', lane: 'main', kind: 'task', design_memo: '設計と独立に着手可能な実装を進める。',
         narrative_ref: null, narrative_anchor: null, compile_binding: null, parent_task_id: null, phase_id: 'phase-2' },
     ],
     phases: [

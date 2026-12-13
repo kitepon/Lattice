@@ -30,7 +30,7 @@ async function fixture(context) {
   execFileSync('git', ['init', '--quiet'], { cwd: root, stdio: 'pipe' });
   const plan = (planKey, tasks, edges = []) => writeFile(path.join(root, `${planKey}.json`), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: planKey, phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: tasks.map(([task_id, lane]) => ({ task_id, title: task_id, phase_id: 'p', lane, design_memo: 'NO_PLAN' })),
+    tasks: tasks.map(([task_id, lane]) => ({ task_id, title: task_id, phase_id: 'p', lane, kind: 'task', design_memo: 'NO_PLAN' })),
     hard_dependencies: edges.map(([from, to]) => ({ from: { task_id: from }, to: { task_id: to } })),
   }));
   await plan('a', [['P', 'bot-a'], ['Q', 'bot-b'], ['S', 'bot-a']], [['P', 'Q']]);

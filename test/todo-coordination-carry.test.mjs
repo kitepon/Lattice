@@ -33,7 +33,7 @@ test('a revision carries the coordination declaration, so a read needs no retain
   };
   await writeFile(path.join(chart, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'd', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: [{ task_id: 'A', title: 'A', phase_id: 'p', lane: 'bot-c', design_memo: 'NO_PLAN' }], hard_dependencies: [],
+    tasks: [{ task_id: 'A', title: 'A', phase_id: 'p', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' }], hard_dependencies: [],
   }));
   ok(['plan', 'create', '--input', 'plan.json']);
   ok(['todo', 'independence', 'mode', '--plan', 'd', '--set', 'conversation', '--reason', 'talk first']);

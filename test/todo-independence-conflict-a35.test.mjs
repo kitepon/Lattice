@@ -25,7 +25,7 @@ function planInput(taskIds) {
   return { schema: 'lattice.plan_create_input.v5', project_id: 'example', plan_key: 'cf',
     plan_version: 'v1', actor: { host: 'fixture', session: 'fixture', agent: 'fixture' },
     recorded_at: '2026-11-10T00:00:00.000Z',
-    tasks: taskIds.map((task_id) => ({ task_id, title: task_id, lane: 'main', design_memo: 'NO_PLAN',
+    tasks: taskIds.map((task_id) => ({ task_id, title: task_id, lane: 'main', kind: 'task', design_memo: 'NO_PLAN',
       done_condition: null, narrative_ref: null, narrative_anchor: null, compile_binding: null,
       parent_task_id: null, phase_id: 'p' })),
     phases: [{ phase_id: 'p', title: 'phase', gate_policy: 'heavy',

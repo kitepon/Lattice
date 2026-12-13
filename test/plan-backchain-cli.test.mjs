@@ -38,10 +38,10 @@ function createInput() {
     schema: 'lattice.plan_create_input.v4', project_id: 'example', plan_key: 'search',
     plan_version: 'v1', actor: ACTOR, recorded_at: new Date().toISOString(),
     tasks: [
-      { task_id: 'index', title: '索引', lane: 'implementation', design_memo: '索引を作る。',
+      { task_id: 'index', title: '索引', lane: 'implementation', kind: 'task', design_memo: '索引を作る。',
         narrative_ref: null, narrative_anchor: null, compile_binding: null,
         parent_task_id: null, phase_id: 'delivery' },
-      { task_id: 'search', title: '検索', lane: 'implementation', design_memo: '検索を作る。',
+      { task_id: 'search', title: '検索', lane: 'implementation', kind: 'task', design_memo: '検索を作る。',
         narrative_ref: null, narrative_anchor: null, compile_binding: null,
         parent_task_id: null, phase_id: 'delivery' },
     ],

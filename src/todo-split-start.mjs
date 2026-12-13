@@ -85,7 +85,7 @@ export function planSplitHold({ member, taskId, read }) {
     const mark = { path: found.path, symbol: found.symbol, start_line: found.start_line, end_line: found.end_line,
       members: [...owners, taskId].sort(compare) };
     const lead = byId.get(owners[0]);
-    tasks.push({ task_id: id, title: `Split ${found.path}#${found.symbol}`, lane: lead.lane, phase_id: lead.phase_id,
+    tasks.push({ task_id: id, title: `Split ${found.path}#${found.symbol}`, lane: lead.lane, phase_id: lead.phase_id, kind: 'task',
       design_memo: `Added by Lattice (ADR 0205): ${owners.join(', ')} (lane ${lead.lane}) is in progress and ${taskId} (lane ${self.lane}) is starting,`
         + ` both writing ${found.path}#${found.symbol}. ${taskId} waits for this task.\n\n${splitGuide({ planKey, taskId: id, mark })}` });
     for (const owner of owners) edge(id, owner);

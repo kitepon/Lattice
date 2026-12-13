@@ -31,7 +31,7 @@ function run(root, args) {
 }
 
 const GOAL = { purpose: '利用者が結果を受け取る。', outcome: '結果が届く。', acceptance: '届いたことを観測できる。' };
-const task = (id, extra = {}) => ({ task_id: id, title: id, design_memo: `${id}を作る。`, ...extra });
+const task = (id, extra = {}) => ({ task_id: id, title: id, kind: 'task', design_memo: `${id}を作る。`, ...extra });
 const result = (name) => ({ capability: `${name}の結果`, acceptance: `${name}を確認できる`});
 
 async function draft(root, name, value) {
@@ -160,7 +160,7 @@ test('a plan that carries function-split metadata (v9) is revised by a draft and
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
     tasks: [['U', 'lane-a'], ['T', 'lane-b'], ['W', 'lane-a']].map(([task_id, lane]) => ({
-      task_id, title: task_id, phase_id: 'p', design_memo: 'NO_PLAN', lane })) }));
+      task_id, title: task_id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN', lane })) }));
   const ok = (args) => { const r = run(root, args); assert.equal(r.status, 0, JSON.stringify(r.err)); return r.out; };
   ok(['plan', 'create', '--input', 'plan.json']);
   ok(['todo', 'independence', 'mode', '--plan', 'dev', '--set', 'witness', '--reason', 'fixture']);
@@ -289,8 +289,8 @@ test('a task a light edit added to a bound plan (empty chain entry) can still be
   assert.equal(run(root, ['plan', 'backchain', '--draft', 'base.json']).status, 0);
   // a light revision adds a task to the bound plan: its chain entry provides nothing
   const shown = run(root, ['plan', 'show', 'maint']).out;
-  const tasks = [...shown.tasks.map(({ task_id: id, title, lane, phase_id: ph, design_memo: memo }) => ({ task_id: id, title, lane, phase_id: ph, design_memo: memo })),
-    { task_id: 'extra', title: 'extra', lane: 'main', phase_id: 'main', design_memo: 'extra memo' }];
+  const tasks = [...shown.tasks.map(({ task_id: id, title, lane, phase_id: ph, design_memo: memo }) => ({ task_id: id, title, lane, phase_id: ph, kind: 'task', design_memo: memo })),
+    { task_id: 'extra', title: 'extra', lane: 'main', phase_id: 'main', kind: 'task', design_memo: 'extra memo' }];
   await writeFile(path.join(root, 'rev.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v5', plan_key: 'maint',
     phases: shown.phases.map(({ phase_id: id, title }) => ({ phase_id: id, title })), tasks, hard_dependencies: shown.hard_dependencies }));
   const revised = run(root, ['plan', 'revise', '--input', path.join(root, 'rev.json'), '--json']);
@@ -313,7 +313,7 @@ test('a draft that adds several steps declares each owns/reads cleanly (no .writ
   git('-c', 'user.name=f', '-c', 'user.email=f@f', 'commit', '--quiet', '-m', 'base');
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: [{ task_id: 'W', title: 'W', phase_id: 'p', design_memo: 'NO_PLAN', lane: 'lane-a' }] }));
+    tasks: [{ task_id: 'W', title: 'W', phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN', lane: 'lane-a' }] }));
   const ok = (args) => { const r = run(root, args); assert.equal(r.status, 0, JSON.stringify(r.err)); return r.out; };
   ok(['plan', 'create', '--input', 'plan.json']);
   ok(['todo', 'independence', 'mode', '--plan', 'dev', '--set', 'witness', '--reason', 'fixture']);

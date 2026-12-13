@@ -23,7 +23,7 @@ async function workspace(context) {
 
 function draft(mutate = (value) => value) {
   const task = {
-    task_id: 't1', title: '仕事', lane: 'main', design_memo: 'NO_PLAN', narrative_ref: null,
+    task_id: 't1', title: '仕事', lane: 'main', kind: 'task', design_memo: 'NO_PLAN', narrative_ref: null,
     narrative_anchor: null, compile_binding: null, parent_task_id: null, phase_id: 'p1',
   };
   const value = mutate({

@@ -14,7 +14,7 @@ function desired(ids) {
   return { schema: 'lattice.plan_create_input.v4', project_id: 'example', plan_key: 'work',
     plan_version: 'v1', actor: { host: 'fixture', session: 'fixture', agent: 'fixture' },
     recorded_at: new Date().toISOString(), tasks: ids.map((task_id) => ({ task_id,
-      title: task_id, lane: 'main', design_memo: 'NO_PLAN', narrative_ref: null,
+      title: task_id, lane: 'main', kind: 'task', design_memo: 'NO_PLAN', narrative_ref: null,
       narrative_anchor: null, parent_task_id: null, compile_binding: null, phase_id: 'p' })),
     phases: [{ phase_id: 'p', title: 'phase', gate_policy: 'heavy',
       predecessor_phase_ids: [], required_evidence_slots: ['proof'] }],

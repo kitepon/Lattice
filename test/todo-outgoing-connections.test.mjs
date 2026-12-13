@@ -29,7 +29,7 @@ async function charts(context) {
     execFileSync('git', ['init', '--quiet'], { cwd: dir, stdio: 'pipe' });
     await writeFile(path.join(dir, 'plan.json'), JSON.stringify({
       schema: 'lattice.plan_create_input.v5', plan_key: planKey, phases: [{ phase_id: 'p', title: 'phase' }],
-      tasks: tasks.map((id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-c', design_memo: 'NO_PLAN' })),
+      tasks: tasks.map((id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' })),
       hard_dependencies: [],
     }));
     run(path.join(root, chart), ['plan', 'create', '--input', 'plan.json']);

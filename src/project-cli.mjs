@@ -52,7 +52,7 @@ import {
 import { splitTouches } from './todo-declaration.mjs';
 import { readTodoRelationSummary } from './todo-relation-store.mjs';
 import { splitLabels } from './todo-split-labels.mjs';
-import { completeCreateInput, explainFlagCommand, readAuthoringJsonFile, resolveTodoActor } from './todo-authoring-input.mjs';
+import { completeCreateInput, dropDefaultTaskKinds, explainFlagCommand, readAuthoringJsonFile, resolveTodoActor } from './todo-authoring-input.mjs';
 import { publicRefusalCode, withRefusalGuidance } from './cli-refusal-guidance.mjs';
 
 const STORE_REF = '.lattice/todo';
@@ -543,9 +543,11 @@ function describePlanShapeViolation(value, { phaseInput }) {
     const expectedTaskKeys = hasKind ? [...TASK_KEYS, 'kind'] : TASK_KEYS;
     if (!exactRecord(task, expectedTaskKeys)) problems.push(keyShapeViolation(`/tasks/${index}`, task, expectedTaskKeys));
     if (!isPlainRecord(task)) continue;
-    if (hasKind && !isTodoTaskKind(task.kind)) {
-      problems.push({ violation_kind: 'enum_mismatch', pointer: `/tasks/${index}/kind`,
-        expected: { one_of: [...TODO_TASK_KINDS], nullable: true }, actual: task.kind });
+    // Owner decision 2026-12-13: authors must state "task" or "bug"; omission no longer defaults to "task".
+    if (kindAllowed && !isTodoTaskKind(task.kind)) {
+      problems.push({ violation_kind: hasKind ? 'enum_mismatch' : 'required_missing', pointer: `/tasks/${index}/kind`,
+        expected: { one_of: [...TODO_TASK_KINDS] }, actual: hasKind ? task.kind : { missing: true },
+        next_action: `Set /tasks/${index}/kind to "task" (normal work) or "bug" (bug, incident, rejection or vulnerability fix).` });
     }
     for (const field of ['task_id', 'lane', 'phase_id']) {
       if (field in task && !isTodoIdentifier(task[field])) {
@@ -721,7 +723,7 @@ function describeCreateInputViolations(value) {
       buildTodoPlan({
         schema: planSchemaForCreateInput(value.schema), project_id: value.project_id,
         plan_key: value.plan_key, plan_version: value.plan_version,
-        predecessor_plan_digest: null, tasks: value.tasks,
+        predecessor_plan_digest: null, tasks: dropDefaultTaskKinds(value).tasks,
         hard_dependencies: value.hard_dependencies, joins: value.joins,
         ...(phaseInput ? { phases: value.phases } : {}),
         ...(decoupledPhaseInput ? { phase_accept_dependencies: value.phase_accept_dependencies } : {}),
@@ -830,7 +832,7 @@ export function validatePlanCreateInput(input) {
     first.rank === RANK.done ? 'plan_create_done_condition_invalid' : 'plan_create_schema_invalid',
     undefined, {
       ...violation, problems,
-      next_action: 'correct_the_reported_pointer_then_rerun_plan_create',
+      next_action: violation.next_action ?? 'correct_the_reported_pointer_then_rerun_plan_create',
     });
 }
 
@@ -862,8 +864,9 @@ export async function runPlanCreate({
     });
   }
   const { input: authored, touches } = splitTouches(given, '', scoped());
-  const input = completeCreateInput(authored, { env, now: new Date(), projectId, planVersion: 'v1' });
-  validatePlanCreateInput(input);
+  const completed = completeCreateInput(authored, { env, now: new Date(), projectId, planVersion: 'v1' });
+  validatePlanCreateInput(completed);
+  const input = dropDefaultTaskKinds(completed);
   // a27: 同じplanの中の無いtaskを指す辺と循環は、入力の誤りとして作業を名指して返す。
   // createだけで見る（revise・dependency connectは自分の辺を名指す拒否を持つ）。Storeの検査は最後の砦のまま。
   const graphProblems = describeCreateGraphViolations(input);
@@ -980,9 +983,10 @@ export const PLAN_CREATE_TEMPLATE = Object.freeze({
   ],
   tasks: [
     // The author writes each memo (or NO_PLAN); Lattice never writes one (memo-no-fabrication).
-    { task_id: 't1', title: 'First task', phase_id: 'p1', design_memo: '' },
-    { task_id: 't2', title: 'Second task', phase_id: 'p1', design_memo: '' },
-    { task_id: 't3', title: 'Third task', phase_id: 'p2', design_memo: '' },
+    // kind is required: "task" for normal work, "bug" for bug/incident/rejection/vulnerability fixes.
+    { task_id: 't1', title: 'First task', kind: 'task', phase_id: 'p1', design_memo: '' },
+    { task_id: 't2', title: 'Second task', kind: 'task', phase_id: 'p1', design_memo: '' },
+    { task_id: 't3', title: 'Third task', kind: 'task', phase_id: 'p2', design_memo: '' },
   ],
   // from is the prerequisite; to starts after from is done.
   hard_dependencies: [{ from: { task_id: 't1' }, to: { task_id: 't3' } }],

@@ -1561,7 +1561,7 @@ async function carriedBlocksFixture(context) {
   };
   await writeFile(path.join(root, 'c.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v5', plan_key: 'c',
     phases: [{ phase_id: 'p', title: 'p' }], tasks: ['T', 'S'].map((id) => ({ task_id: id, title: id, phase_id: 'p',
-      design_memo: 'NO_PLAN' })) }));
+      kind: 'task', design_memo: 'NO_PLAN' })) }));
   cli(['plan', 'create', '--input', 'c.json']);
   const add = (id) => cli(['todo', 'add', '--plan', 'c', '--task', id, '--title', id, '--phase', 'p', '--design-memo', 'NO_PLAN'], 'bot-z');
   const carried = async (taskIds) => {

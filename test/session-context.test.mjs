@@ -39,7 +39,7 @@ function createInput(taskIds) {
     actor: { host: 'host-1', session: 'session-1', agent: 'agent-1' },
     recorded_at: new Date().toISOString(),
     tasks: taskIds.map((taskId) => ({
-      task_id: taskId, title: taskId, lane: 'main', design_memo: 'NO_PLAN',
+      task_id: taskId, title: taskId, lane: 'main', kind: 'task', design_memo: 'NO_PLAN',
       narrative_ref: null, narrative_anchor: null, compile_binding: null,
       parent_task_id: null, phase_id: 'phase-1',
     })),
