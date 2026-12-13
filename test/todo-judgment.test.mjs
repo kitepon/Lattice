@@ -107,7 +107,7 @@ async function repo(context) {
   git('-c', 'user.name=f', '-c', 'user.email=f@f', 'commit', '--quiet', '-m', 'base');
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: ['P', 'Q', 'R'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', design_memo: 'NO_PLAN' })) }));
+    tasks: ['P', 'Q', 'R'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' })) }));
   success(root, ['plan', 'create', '--input', 'plan.json']);
   return root;
 }
@@ -145,7 +145,7 @@ test('a draft task with owns judges the new task; a finished task leaves no open
   const root = await repo(context);
   declare(root, 'P', '--owns', 'src/a.js#alpha');
   await writeFile(path.join(root, 'n.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dev', steps: [{ before: 'R',
-    task: { task_id: 'N', title: 'N', phase_id: 'p', design_memo: 'NO_PLAN', owns: 'src/a.js#alpha' }, result: { capability: 'n', acceptance: 'n seen' } }] }));
+    task: { task_id: 'N', title: 'N', phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN', owns: 'src/a.js#alpha' }, result: { capability: 'n', acceptance: 'n seen' } }] }));
   const added = { declaration: success(root, ['plan', 'backchain', '--draft', 'n.json']).declarations.N };
   assert.deepEqual(added.declaration.conflicts.map(({ with: other }) => other), ['P']);
   assert.equal((await summaryOf(root)).relation_count, 1);

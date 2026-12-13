@@ -88,7 +88,7 @@ test('a reopen returns to unstarted and the redo records a start; a legacy reope
 test('a task carried in progress by a revision is retracted by any seat', async (context) => {
   const root = await bare(context);
   await writeFile(path.join(root, 'p.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v5', plan_key: 'p',
-    phases: [{ phase_id: 'x', title: 'x' }], tasks: [{ task_id: 'T', title: 'T', phase_id: 'x', design_memo: 'NO_PLAN' }] }));
+    phases: [{ phase_id: 'x', title: 'x' }], tasks: [{ task_id: 'T', title: 'T', phase_id: 'x', kind: 'task', design_memo: 'NO_PLAN' }] }));
   success(root, ['plan', 'create', '--input', 'p.json']);
   success(root, ['todo', 'start', ...on('T')], 'seat-a');
   success(root, ['todo', 'add', ...on('V'), '--title', 'V', '--phase', 'x', '--design-memo', 'NO_PLAN'], 'seat-c');

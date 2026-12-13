@@ -23,7 +23,7 @@ async function workspace(context) {
   execFileSync('git', ['init', '--quiet'], { cwd: root });
   execFileSync('git', ['-c', 'user.name=f', '-c', 'user.email=f@example.invalid',
     'commit', '--quiet', '--allow-empty', '-m', 'base'], { cwd: root });
-  const task = (task_id) => ({ task_id, title: task_id, lane: 'main', design_memo: 'NO_PLAN',
+  const task = (task_id) => ({ task_id, title: task_id, lane: 'main', kind: 'task', design_memo: 'NO_PLAN',
     narrative_ref: null, narrative_anchor: null, compile_binding: null, parent_task_id: null, phase_id: 'p1' });
   const input = {
     schema: 'lattice.plan_create_input.v4', project_id: 'probe', plan_key: 'main', plan_version: 'v1',

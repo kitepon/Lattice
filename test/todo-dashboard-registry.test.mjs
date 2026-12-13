@@ -905,7 +905,7 @@ test('F20: 成功した書込みは、書込みのあとでprojectを登録す�
   spawnSync('git', ['init', '--quiet', repo]);
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'a', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: [{ task_id: 'T', title: 'T', phase_id: 'p', lane: 'root', design_memo: 'NO_PLAN' }], hard_dependencies: [],
+    tasks: [{ task_id: 'T', title: 'T', phase_id: 'p', lane: 'root', kind: 'task', design_memo: 'NO_PLAN' }], hard_dependencies: [],
   }));
   const created = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/lattice.mjs'), 'plan', 'create',
     '--input', path.join(root, 'plan.json')], { cwd: repo, encoding: 'utf8', env: { ...env, LATTICE_DASHBOARD_AUTOSTART: '0' } });

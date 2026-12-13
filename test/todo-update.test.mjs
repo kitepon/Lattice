@@ -8,7 +8,7 @@ import test from 'node:test';
 // todo update: a pending task's title / design_memo through the light revision (Owner option B, 2026-12-08).
 const BIN = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 const GOAL = { purpose: '利用者が結果を受け取る。', outcome: '結果が届く。', acceptance: '届いたことを観測できる。' };
-const task = (id, extra = {}) => ({ task_id: id, title: id, design_memo: `${id}を作る。`, ...extra });
+const task = (id, extra = {}) => ({ task_id: id, title: id, kind: 'task', design_memo: `${id}を作る。`, ...extra });
 const result = (name) => ({ capability: `${name}の結果`, acceptance: `${name}を確認できる` });
 
 async function repo(context) {
@@ -32,7 +32,7 @@ test('plain plan: title and memo of a pending task change; in-progress sibling a
   const { root, run, ok } = await repo(context);
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'p', phases: [{ phase_id: 'ph', title: 'phase' }],
-    tasks: ['A', 'B', 'C'].map((id) => ({ task_id: id, title: id, phase_id: 'ph', lane: 'bot-c', design_memo: 'NO_PLAN' })),
+    tasks: ['A', 'B', 'C'].map((id) => ({ task_id: id, title: id, phase_id: 'ph', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' })),
     hard_dependencies: [{ from: { plan_key: 'p', task_id: 'A' }, to: { plan_key: 'p', task_id: 'B' } }] }));
   ok(['plan', 'create', '--input', 'plan.json']);
   ok(['todo', 'start', '--plan', 'p', '--task', 'C']);

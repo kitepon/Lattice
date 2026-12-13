@@ -35,7 +35,7 @@ async function chart(context) {
   };
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'p1', phases: [{ phase_id: 'ph', title: 'phase' }],
-    tasks: ['A', 'B'].map((id) => ({ task_id: id, title: id, phase_id: 'ph', lane: 'bot-c', design_memo: 'NO_PLAN' })),
+    tasks: ['A', 'B'].map((id) => ({ task_id: id, title: id, phase_id: 'ph', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' })),
     hard_dependencies: [],
   }));
   ok(['plan', 'create', '--input', 'plan.json']);

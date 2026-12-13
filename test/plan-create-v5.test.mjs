@@ -19,7 +19,7 @@ const phaseRef = (phase_id) => ({ project_id: 'probe', plan_key: 'main', phase_i
 
 function task(task_id, extra = {}) {
   return {
-    task_id, title: task_id, lane: 'main', design_memo: 'NO_PLAN', done_condition: null,
+    task_id, title: task_id, lane: 'main', kind: 'task', design_memo: 'NO_PLAN', done_condition: null,
     narrative_ref: null, narrative_anchor: null, compile_binding: null, parent_task_id: null,
     phase_id: 'p1', ...extra,
   };
@@ -210,9 +210,9 @@ function bareInput(mutate = (v) => v) {
     project_id: 'probe', plan_key: 'main', plan_version: 'v1',
     phases: [{ phase_id: 'p1', title: 'P1' }, { phase_id: 'p2', title: 'P2' }],
     tasks: [
-      { task_id: 't1', title: 'T1', phase_id: 'p1', design_memo: 'NO_PLAN' },
-      { task_id: 't2', title: 'T2', phase_id: 'p1', design_memo: 'NO_PLAN' },
-      { task_id: 't3', title: 'T3', phase_id: 'p2', design_memo: 'NO_PLAN' }],
+      { task_id: 't1', title: 'T1', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' },
+      { task_id: 't2', title: 'T2', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' },
+      { task_id: 't3', title: 'T3', phase_id: 'p2', kind: 'task', design_memo: 'NO_PLAN' }],
     hard_dependencies: [{ from: { task_id: 't1' }, to: { task_id: 't2' } }],
   });
 }
@@ -224,7 +224,7 @@ test('a11: completeCreateInput fills schema, constant keys and in-plan edge refs
   assert.deepEqual(done.joins, []);
   assert.deepEqual(done.phase_accept_dependencies, []);
   assert.deepEqual(done.tasks[0], {
-    task_id: 't1', title: 'T1', phase_id: 'p1', lane: 'main', design_memo: 'NO_PLAN', done_condition: null,
+    task_id: 't1', title: 'T1', phase_id: 'p1', lane: 'main', kind: 'task', design_memo: 'NO_PLAN', done_condition: null,
     narrative_ref: null, narrative_anchor: null, compile_binding: null, parent_task_id: null,
   });
   assert.deepEqual(done.phases[0], {

@@ -34,7 +34,7 @@ async function charts(context) {
     execFileSync('git', ['init', '--quiet'], { cwd: dir, stdio: 'pipe' });
     await writeFile(path.join(dir, 'plan.json'), JSON.stringify({
       schema: 'lattice.plan_create_input.v5', plan_key: planKey, phases: [{ phase_id: 'p', title: 'phase' }],
-      tasks: tasks.map((id) => ({ task_id: id, title: id, phase_id: 'p', lane: chart === 'alpha' ? 'bot-a' : 'bot-' + id.toLowerCase(), design_memo: 'NO_PLAN' })),
+      tasks: tasks.map((id) => ({ task_id: id, title: id, phase_id: 'p', lane: chart === 'alpha' ? 'bot-a' : 'bot-' + id.toLowerCase(), kind: 'task', design_memo: 'NO_PLAN' })),
       hard_dependencies: [] }));
     ok(chart, ['plan', 'create', '--input', 'plan.json']);
   }
@@ -77,7 +77,7 @@ test('R2: removing the task by a revision, or changing its content, removes the 
   const { root, ok } = await charts(context);
   const shown = ok('alpha', ['plan', 'show', 'a', '--json']);
   const tasks = shown.tasks.filter(({ task_id: id }) => id !== 'S').map(({ task_id, title, lane, phase_id, design_memo }) => (
-    { task_id, title: task_id === 'U' ? 'U renamed' : title, lane, phase_id, design_memo }));
+    { task_id, title: task_id === 'U' ? 'U renamed' : title, lane, phase_id, kind: 'task', design_memo }));
   await writeFile(path.join(root, 'revise.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v5', plan_key: 'a',
     phases: [{ phase_id: 'p', title: 'phase' }], tasks, hard_dependencies: [] }));
   // the revision continuity retires S (removed from the plan)

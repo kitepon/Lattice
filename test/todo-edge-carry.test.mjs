@@ -22,7 +22,7 @@ function run(cwd, args, extra) {
 
 const planInput = (planKey, tasks) => JSON.stringify({
   schema: 'lattice.plan_create_input.v5', plan_key: planKey, phases: [{ phase_id: 'p', title: 'phase' }],
-  tasks: tasks.map((id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-c', design_memo: 'NO_PLAN' })),
+  tasks: tasks.map((id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' })),
   hard_dependencies: [],
 });
 

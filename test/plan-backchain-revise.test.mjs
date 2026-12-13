@@ -34,14 +34,14 @@ function run(root, args) {
 
 function plan({ revised = false } = {}) {
   const tasks = [
-    { task_id: 'index', title: '索引', lane: 'implementation', design_memo: '文書を索引に登録する。',
+    { task_id: 'index', title: '索引', lane: 'implementation', kind: 'task', design_memo: '文書を索引に登録する。',
       narrative_ref: null, narrative_anchor: null, compile_binding: null,
       parent_task_id: null, phase_id: 'delivery' },
-    { task_id: 'search', title: '検索', lane: 'implementation', design_memo: '結果を表示する。',
+    { task_id: 'search', title: '検索', lane: 'implementation', kind: 'task', design_memo: '結果を表示する。',
       narrative_ref: null, narrative_anchor: null, compile_binding: null,
       parent_task_id: null, phase_id: 'delivery' },
   ];
-  if (revised) tasks.unshift({ task_id: 'export', title: '持出し', lane: 'implementation',
+  if (revised) tasks.unshift({ task_id: 'export', title: '持出し', kind: 'task', lane: 'implementation',
     design_memo: '結果を書き出す。', narrative_ref: null, narrative_anchor: null,
     compile_binding: null, parent_task_id: null, phase_id: 'delivery' });
   return {

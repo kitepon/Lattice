@@ -17,7 +17,7 @@ function desired(ids, mutate = (value) => value) {
   return mutate({
     schema: 'lattice.plan_create_input.v5', project_id: 'example', plan_key: 'work', plan_version: 'v1',
     actor: { host: 'fixture', session: 'fixture', agent: 'fixture' }, recorded_at: '2026-11-08T00:00:00.000Z',
-    tasks: ids.map((task_id) => ({ task_id, title: task_id, lane: 'main', design_memo: 'NO_PLAN',
+    tasks: ids.map((task_id) => ({ task_id, title: task_id, lane: 'main', kind: 'task', design_memo: 'NO_PLAN',
       done_condition: null, narrative_ref: null, narrative_anchor: null, parent_task_id: null,
       compile_binding: null, phase_id: 'p' })),
     phases: [{ phase_id: 'p', title: 'phase', gate_policy: 'heavy',
@@ -222,7 +222,7 @@ test('phase migration: carry unless the definition changed or an unfinished task
 });
 
 test('history notes list only changed carried tasks and removed tasks, with the exact changed fields', () => {
-  const task = (id, extra = {}) => ({ task_id: id, title: id, lane: 'main', design_memo: 'm',
+  const task = (id, extra = {}) => ({ task_id: id, title: id, lane: 'main', kind: 'task', design_memo: 'm',
     done_condition: null, narrative_ref: null, parent_task_id: null, phase_id: 'p', ...extra });
   const plan = (version, tasks, extra = {}) => ({ plan_key: 'k', plan_version: version, tasks,
     hard_dependencies: [], joins: [], phase_accept_dependencies: [], ...extra });

@@ -34,7 +34,7 @@ async function workspace(context) {
   // Relative to the caller's cwd (base): K8 keeps --input meaning that file after moving into the chart.
   await writeFile(path.join(base, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'a', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: [{ task_id: 'T', title: 'T', phase_id: 'p', lane: 'bot-a', design_memo: 'NO_PLAN' }], hard_dependencies: [],
+    tasks: [{ task_id: 'T', title: 'T', phase_id: 'p', lane: 'bot-a', kind: 'task', design_memo: 'NO_PLAN' }], hard_dependencies: [],
   }));
   return { base, root, run, ok, refused };
 }
@@ -211,7 +211,7 @@ function writeFileSync(target, text) {
 test('plan backchain with a new-plan draft creates the missing chart like plan create; a revision draft or a dry-run leaves none', async (context) => {
   const { base, root, ok, refused, run } = await workspace(context);
   const delta = { LATTICE_PROJECT_ID: 'delta' };
-  const task = (id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-a', design_memo: id + ' memo' });
+  const task = (id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-a', kind: 'task', design_memo: id + ' memo' });
   const draft = { schema: 'lattice.plan_draft.v1', plan_key: 'dp', phases: [{ phase_id: 'p', title: 'p' }],
     goal: { purpose: 'p', outcome: 'the goal result', acceptance: 'seen' },
     final: { task: task('goal'), result: { capability: 'goal', acceptance: 'goal seen' } }, steps: [] };

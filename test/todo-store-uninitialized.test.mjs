@@ -65,7 +65,7 @@ test('a Store that exists but lost its manifest stays STORE_INCONSISTENT/artifac
   const root = await gitRoot(context);
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: [{ task_id: 'P', title: 'P', phase_id: 'p', design_memo: 'NO_PLAN' }],
+    tasks: [{ task_id: 'P', title: 'P', phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' }],
   }));
   assert.equal(run(root, ['plan', 'create', '--input', 'plan.json']).status, 0);
   await rm(path.join(root, '.lattice', 'todo', 'manifest.json'));

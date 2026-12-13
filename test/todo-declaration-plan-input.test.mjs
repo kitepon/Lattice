@@ -23,7 +23,7 @@ function success(root, args) {
 const SOURCE = 'export function alpha() { return 1; }\n\nexport function beta() { return 2; }\n';
 const plan = (schema, touches) => ({
   schema, plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
-  tasks: ['P', 'Q'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', design_memo: 'NO_PLAN',
+  tasks: ['P', 'Q'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN',
     ...(touches[task_id] === undefined ? {} : { touches: touches[task_id] }) })),
 });
 

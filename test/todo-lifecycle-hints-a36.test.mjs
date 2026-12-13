@@ -47,7 +47,7 @@ async function fixture(context) {
   const input = { schema: 'lattice.plan_create_input.v5', project_id: 'example', plan_key: 'work',
     plan_version: 'v1', actor: { host: 'fixture', session: 'fixture', agent: 'fixture' },
     recorded_at: '2026-11-08T00:00:00.000Z',
-    tasks: ['a', 'b'].map((task_id) => ({ task_id, title: task_id, lane: 'main', design_memo: 'NO_PLAN',
+    tasks: ['a', 'b'].map((task_id) => ({ task_id, title: task_id, lane: 'main', kind: 'task', design_memo: 'NO_PLAN',
       done_condition: null, narrative_ref: null, narrative_anchor: null, compile_binding: null,
       parent_task_id: null, phase_id: 'p' })),
     phases: [{ phase_id: 'p', title: 'phase', gate_policy: 'heavy',

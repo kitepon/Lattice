@@ -28,7 +28,7 @@ async function charts(context) {
     execFileSync('git', ['init', '--quiet'], { cwd: dir, stdio: 'pipe' });
     await writeFile(path.join(dir, 'plan.json'), JSON.stringify({
       schema: 'lattice.plan_create_input.v5', plan_key: planKey, phases: [{ phase_id: 'p', title: 'phase' }],
-      tasks: [{ task_id: taskId, title: taskId, phase_id: 'p', lane: 'bot-c', design_memo: 'NO_PLAN' }], hard_dependencies: [],
+      tasks: [{ task_id: taskId, title: taskId, phase_id: 'p', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' }], hard_dependencies: [],
     }));
     ok(chart, ['plan', 'create', '--input', 'plan.json']);
   };
@@ -128,7 +128,7 @@ test('target content: a digest of title, done condition, lane and split rides ea
   const first = digestOf();
   assert.match(first, /^[0-9a-f]{64}$/u);
   const base = { schema: 'lattice.plan_create_input.v5', phases: [{ phase_id: 'p', title: 'phase' }], hard_dependencies: [] };
-  const task = { task_id: 'P', title: 'P', phase_id: 'p', lane: 'bot-c', design_memo: 'NO_PLAN' };
+  const task = { task_id: 'P', title: 'P', phase_id: 'p', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' };
   const revise = async (patch, more = []) => {
     await writeFile(path.join(root, 'alpha', 'revise.json'), JSON.stringify({ ...base, tasks: [{ ...task, ...patch }, ...more] }));
     ok('alpha', ['plan', 'revise', '--plan', 'a', '--input', 'revise.json']);
@@ -145,7 +145,7 @@ test('target content: a digest of title, done condition, lane and split rides ea
     seen = next;
   }
   // a child task of the target (what `todo split` extracts) is part of its content; the design memo is not
-  const child = { task_id: 'Q', title: 'Q', phase_id: 'p', lane: 'bot-c', design_memo: 'NO_PLAN', parent_task_id: 'P' };
+  const child = { task_id: 'Q', title: 'Q', phase_id: 'p', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN', parent_task_id: 'P' };
   const withChild = await revise({ lane: 'bot-d' }, [child]);
   assert.notEqual(withChild[0], seen[0]);
   assert.notEqual(withChild[1], seen[1]);
@@ -154,7 +154,7 @@ test('target content: a digest of title, done condition, lane and split rides ea
 
 test('todoTaskContentDigest covers title, done condition, lane, children and the split mark; nothing else', async () => {
   const { todoTaskContentDigest } = await import('../src/todo-store-view.mjs');
-  const task = { task_id: 'T', title: 'T', done_condition: 'D', lane: 'L', function_split: null, design_memo: 'm', status: 'pending' };
+  const task = { task_id: 'T', title: 'T', done_condition: 'D', lane: 'L', function_split: null, kind: 'task', design_memo: 'm', status: 'pending' };
   const kids = [{ task_id: 'c2', parent_task_id: 'T' }, { task_id: 'c1', parent_task_id: 'T' }, { task_id: 'x', parent_task_id: 'c1' }];
   const digest = todoTaskContentDigest(task, kids);
   assert.match(digest, /^[0-9a-f]{64}$/u);

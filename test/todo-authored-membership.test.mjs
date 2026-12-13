@@ -558,7 +558,7 @@ test('bootstrap, lifecycle and revision receipts survive compacted predecessor j
   const member = (await readTodoStore({ repoRoot })).members[0];
   const desired = { schema: 'lattice.plan_create_input.v4', project_id: 'project', plan_key: 'main',
     plan_version: 'v1', actor, recorded_at, phases: member.plan.phases, hard_dependencies: [], joins: [],
-    phase_accept_dependencies: [], tasks: member.plan.tasks.map((task) => ({ ...task, design_memo: 'updated' })) };
+    phase_accept_dependencies: [], tasks: member.plan.tasks.map((task) => ({ ...task, kind: 'task', design_memo: 'updated' })) };
   const revision = compilePlanRevision({ member, input: { schema: 'lattice.plan_revise_input.v1', desired,
     continuity: [{ task_id: 'task', policy: 'carry', reason: 'same task' }] } });
   const revise = opScope(repoRoot);

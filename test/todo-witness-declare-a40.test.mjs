@@ -37,7 +37,7 @@ async function fixture(context) {
   git('-c', 'user.name=f', '-c', 'user.email=f@f', 'commit', '--quiet', '-m', 'base');
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: ['P', 'Q', 'R'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', design_memo: 'NO_PLAN' })),
+    tasks: ['P', 'Q', 'R'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' })),
     hard_dependencies: [{ from: { task_id: 'P' }, to: { task_id: 'R' } }],
   }));
   success(root, ['plan', 'create', '--input', 'plan.json']);
@@ -88,7 +88,7 @@ test('declare-without-git: on a Store root with no commit the row is recorded an
   execFileSync('git', ['init', '--quiet'], { cwd: root, stdio: 'pipe' });
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: ['P', 'Q'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', design_memo: 'NO_PLAN' })),
+    tasks: ['P', 'Q'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' })),
   }));
   success(root, ['plan', 'create', '--input', 'plan.json']);
   success(root, ['todo', 'independence', 'mode', '--plan', 'dev', '--set', 'enforced', '--reason', 'gates']);
@@ -109,7 +109,7 @@ test('declare-hint-knows-order: the hint offers start only for a ready task and 
   execFileSync('git', ['init', '--quiet'], { cwd: root, stdio: 'pipe' });
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: ['P', 'Q'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', design_memo: 'NO_PLAN' })),
+    tasks: ['P', 'Q'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' })),
     hard_dependencies: [{ from: { task_id: 'P' }, to: { task_id: 'Q' } }],
   }));
   success(root, ['plan', 'create', '--input', 'plan.json']);

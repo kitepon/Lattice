@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import {
   canonicalizeTodoArtifact, exactRecord, isTodoDesignMemo, isTodoDigest,
-  isTodoIdentifier, isTodoRef,
+  isTodoIdentifier, isTodoRef, isTodoTaskKind,
   digestTodoArtifact, todoSelfDigest,
 } from './todo-contracts.mjs';
 import {
@@ -13,7 +13,7 @@ import {
 } from './todo-store.mjs';
 import { gitSync } from './git-process.mjs';
 import { findingHandoff, planEditAdvice } from './plan-edit-advice.mjs';
-import { completeCreateInput, readAuthoringJsonFile } from './todo-authoring-input.mjs';
+import { completeCreateInput, declareTaskKinds, dropDefaultTaskKinds, readAuthoringJsonFile } from './todo-authoring-input.mjs';
 import {
   explainPhaseTodoRevision, phaseTodoRevisionPlanVersion, validatePhaseTodoRevision,
 } from './todo-revision.mjs';
@@ -668,9 +668,16 @@ export async function runPlanBackchain({ cwd, inputValue = null, inputRef = null
   } else {
     chain = given;
     failOnShape(chain);
-    authoring = completeCreateInput(await readAuthoringJsonFile(repoRoot, chain.authoring_ref, {
+    const completed = completeCreateInput(await readAuthoringJsonFile(repoRoot, chain.authoring_ref, {
       invalidCode: 'PLAN_BACKCHAIN_INVALID',
     }), { env, now: new Date() });
+    // Owner decision 2026-12-13: the authoring file states each task's kind; omission no longer defaults to "task".
+    const unkinded = (Array.isArray(completed?.tasks) ? completed.tasks : []).findIndex((task) => !isTodoTaskKind(task?.kind));
+    if (unkinded >= 0) {
+      fail('authoring_task_kind_required', `/authoring_ref/tasks/${unkinded}/kind`, { expected: ['task', 'bug'],
+        next_action: 'Set the task kind in the authoring file to "task" (normal work) or "bug" (bug, incident, rejection or vulnerability fix).' });
+    }
+    authoring = dropDefaultTaskKinds(completed);
     store = await loadStore();
   }
   const { findings: allFindings } = validatePlanBackchain(chain, authoring);
@@ -750,7 +757,7 @@ export async function runPlanBackchain({ cwd, inputValue = null, inputRef = null
     const { runPlanCreate } = await import('./project-cli.mjs');
     let output = '';
     await runPlanCreate({ cwd: repoRoot, inputRef: chain.authoring_ref,
-      inputValue: amended, featureChain: chain,
+      inputValue: declareTaskKinds(amended), featureChain: chain,
       stdout: { write(value) { output += value; } } });
     created = JSON.parse(output);
   } else {

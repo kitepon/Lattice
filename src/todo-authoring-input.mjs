@@ -240,6 +240,21 @@ function fillEach(next, key, fill) {
   next[key] = next[key].map((entry) => (isRecord(entry) ? fill(entry) : entry));
 }
 
+/** Stored plans keep only `bug` (omitted = "task"); a create input built from one states its kinds so the required-kind check holds. */
+export function declareTaskKinds(input) {
+  return { ...input, tasks: input.tasks.map((task) => ({ ...task, kind: task.kind ?? 'task' })) };
+}
+
+/** 検証を通ったcreate入力のtask `kind: 'task'` を既存のplan形(kind省略)へ正準化する。bugだけがplanに残る。 */
+export function dropDefaultTaskKinds(input) {
+  if (!Array.isArray(input?.tasks)) return input;
+  return repairAuthoringArtifact({ ...input, tasks: input.tasks.map((task) => {
+    if (task?.kind !== 'task') return task;
+    const { kind, ...rest } = task;
+    return rest;
+  }) });
+}
+
 // a17: project_id・plan_versionは機械が決める事実。書かなければ呼び出し側が渡した値(storeのid等)で埋める。
 export function completeCreateInput(value, { env, now, projectId, planVersion }) {
   if (!isRecord(value)) return value;
@@ -251,7 +266,6 @@ export function completeCreateInput(value, { env, now, projectId, planVersion })
   if (absent(next.plan_version) && planVersion !== undefined) next.plan_version = planVersion;
   const fillNode = (ref) => fillRef(ref, next.project_id, next.plan_key);
   const phaseInput = next.schema !== 'lattice.plan_create_input.v1';
-  const memoInput = ['lattice.plan_create_input.v4', 'lattice.plan_create_input.v5'].includes(next.schema);
   const decoupled = !['lattice.plan_create_input.v1', 'lattice.plan_create_input.v2'].includes(next.schema);
   if (absent(next.actor)) next.actor = resolveTodoActor(env);
   if (absent(next.recorded_at)) next.recorded_at = now.toISOString();
@@ -280,9 +294,6 @@ export function completeCreateInput(value, { env, now, projectId, planVersion })
     if (absent(filled.lane)) filled.lane = DEFAULT_LANE;
     if (next.schema === DEFAULT_CREATE_INPUT_SCHEMA && filled.done_condition === undefined) {
       filled.done_condition = null;
-    }
-    if (memoInput && (filled.kind === 'task' || filled.kind === null)) {
-      delete filled.kind;
     }
     return filled;
   });

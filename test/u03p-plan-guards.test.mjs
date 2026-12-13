@@ -41,7 +41,7 @@ async function write(root, name, value) {
   return name;
 }
 
-const taskV4 = (id, extra = {}) => ({ task_id: id, title: id, lane: 'main', design_memo: 'NO_PLAN',
+const taskV4 = (id, extra = {}) => ({ task_id: id, title: id, lane: 'main', kind: 'task', design_memo: 'NO_PLAN',
   narrative_ref: null, narrative_anchor: null, compile_binding: null, parent_task_id: null,
   phase_id: 'p', ...extra });
 const phase = { phase_id: 'p', title: 'phase', gate_policy: 'heavy',
@@ -108,6 +108,7 @@ test('plan create builds the older plan schemas from create input v1/v2/v3 (plan
     const input = bareInput(['b', 'a'], `lattice.plan_create_input.v${version}`);
     for (const task of input.tasks) {
       delete task.design_memo;
+      delete task.kind;
       if (version === 1) delete task.phase_id;
     }
     if (version === 1) { delete input.phases; delete input.phase_accept_dependencies; }
@@ -244,7 +245,7 @@ test('a defaulted phase row carries only when the phase gains no unfinished task
 
 const ACTOR = { host: 'fixture', session: 'fixture', agent: 'fixture' };
 const searchRef = (taskId) => ({ project_id: 'example', plan_key: 'search', task_id: taskId });
-const searchTask = (id, memo) => ({ task_id: id, title: id, lane: 'implementation', design_memo: memo,
+const searchTask = (id, memo) => ({ task_id: id, title: id, lane: 'implementation', kind: 'task', design_memo: memo,
   narrative_ref: null, narrative_anchor: null, compile_binding: null, parent_task_id: null, phase_id: 'delivery' });
 const searchPhase = { phase_id: 'delivery', title: '利用可能にする', gate_policy: 'heavy',
   predecessor_phase_ids: [], required_evidence_slots: ['proof'] };

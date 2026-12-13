@@ -63,7 +63,7 @@ async function workspace(context) {
     'commit', '--quiet', '-m', 'init'], { cwd: root });
 
   const task = (taskId, title) => ({
-    task_id: taskId, title, lane: 'main', design_memo: `${title}を実装し検証可能に記録する。`,
+    task_id: taskId, title, lane: 'main', kind: 'task', design_memo: `${title}を実装し検証可能に記録する。`,
     narrative_ref: null, narrative_anchor: null, compile_binding: null, parent_task_id: null,
     phase_id: 'phase-1',
   });

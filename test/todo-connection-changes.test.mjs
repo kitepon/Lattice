@@ -32,7 +32,7 @@ async function charts(context) {
     execFileSync('git', ['init', '--quiet'], { cwd: dir, stdio: 'pipe' });
     await writeFile(path.join(dir, 'plan.json'), JSON.stringify({
       schema: 'lattice.plan_create_input.v5', plan_key: planKey, phases: [{ phase_id: 'p', title: 'phase' }],
-      tasks: [{ task_id: taskId, title: taskId, phase_id: 'p', lane: 'bot-c', design_memo: 'NO_PLAN' }], hard_dependencies: [],
+      tasks: [{ task_id: taskId, title: taskId, phase_id: 'p', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' }], hard_dependencies: [],
     }));
     ok(chart, ['plan', 'create', '--input', 'plan.json']);
   }
@@ -79,7 +79,7 @@ test('removed carries a machine reason, frees the waiter, is idempotent and stay
   assert.deepEqual([resolution.kind, resolution.reason, resolution.target_event_digest], ['removed', 'target_content_changed', DONE]);
   await writeFile(path.join(beta, 'plan2.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'b', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: ['R', 'C'].map((id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-c', design_memo: 'NO_PLAN' })), hard_dependencies: [] }));
+    tasks: ['R', 'C'].map((id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' })), hard_dependencies: [] }));
   ok('beta', ['plan', 'revise', '--plan', 'b', '--input', 'plan2.json']);
   assert.deepEqual([entry(), ready()], [[], ['C', 'R']]);
   assert.deepEqual((await readTodoOutgoingConnections({ repoRoot: beta })).edges, []);
@@ -117,7 +117,7 @@ test('a settled and a removed entry stay ended across the target chart revision,
   const { root, beta, ok, apply, settled, removed } = await charts(context);
   const plan = (chart, key, ids) => writeFile(path.join(root, chart, 'plan2.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: key, phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: ids.map((id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-c', design_memo: 'NO_PLAN' })), hard_dependencies: [] }));
+    tasks: ids.map((id) => ({ task_id: id, title: id, phase_id: 'p', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' })), hard_dependencies: [] }));
   await plan('beta', 'b', ['R', 'S']);
   ok('beta', ['plan', 'revise', '--plan', 'b', '--input', 'plan2.json']);
   ok('beta', ['todo', 'connect', 'condition', 'add', '--plan', 'b', '--task', 'S', '--to', 'task:alpha/a/P', '--reason', 'S uses P']);

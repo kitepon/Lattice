@@ -35,7 +35,7 @@ async function repo(context, { mode = 'witness' } = {}) {
   git('-c', 'user.name=f', '-c', 'user.email=f@f', 'commit', '--quiet', '-m', 'base');
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: TASKS.map(([task_id, lane]) => ({ task_id, title: task_id, phase_id: 'p', design_memo: 'NO_PLAN', lane })) }));
+    tasks: TASKS.map(([task_id, lane]) => ({ task_id, title: task_id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN', lane })) }));
   success(root, ['plan', 'create', '--input', 'plan.json']);
   success(root, ['todo', 'independence', 'mode', '--plan', 'dev', '--set', mode, '--reason', 'fixture']);
   return root;
@@ -141,7 +141,7 @@ test('the mark survives later revisions and an author cannot write it', async (c
   const m = await member(root);
   assert.deepEqual(m.plan.tasks.find(({ task_id: id }) => id === splitId).function_split.members, ['T', 'U']);
   assert.equal(m.plan.tasks.find(({ task_id: id }) => id === 'later').function_split, null);
-  const authored = m.plan.tasks.map((task) => ({ task_id: task.task_id, title: task.title, phase_id: task.phase_id, design_memo: task.design_memo,
+  const authored = m.plan.tasks.map((task) => ({ task_id: task.task_id, title: task.title, phase_id: task.phase_id, kind: 'task', design_memo: task.design_memo,
     lane: task.lane, ...(task.task_id === 'U' ? { function_split: null } : {}) }));
   await writeFile(path.join(root, 'rev.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }], tasks: authored }));
   assert.notEqual(run(root, ['plan', 'revise', '--input', 'rev.json']).status, 0);

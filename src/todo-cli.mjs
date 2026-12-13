@@ -6178,7 +6178,7 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     action = () => {
       throw new TodoStoreError('INPUT_INVALID', 'todo_add_retired', undefined, {
         pointer: 'todo add', plan_key: planKey === '<key>' ? null : planKey,
-        next_action: `lattice plan backchain --template --plan ${planKey} --json (fill steps[]: before = the task that needs the result, task = {task_id, title, lane, phase_id, design_memo, done, reason, owns, reads}, after = upstream tasks), then lattice plan backchain --draft <file> --dry-run --json and without --dry-run to publish`,
+        next_action: `lattice plan backchain --template --plan ${planKey} --json (fill steps[]: before = the task that needs the result, task = {task_id, title, kind (task|bug), lane, phase_id, design_memo, done, reason, owns, reads}, after = upstream tasks), then lattice plan backchain --draft <file> --dry-run --json and without --dry-run to publish`,
       });
     };
   } else if (argv[0] === 'retire') {

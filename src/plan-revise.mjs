@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { canonicalizeTodoArtifact, exactRecord, isTodoIdentifier, todoSelfDigest } from './todo-contracts.mjs';
 import { gitSync } from './git-process.mjs';
-import { completeCreateInput, readAuthoringJsonFile, resolveTodoActor } from './todo-authoring-input.mjs';
+import { completeCreateInput, dropDefaultTaskKinds, readAuthoringJsonFile, resolveTodoActor } from './todo-authoring-input.mjs';
 import { validatePlanCreateInput } from './project-cli.mjs';
 import {
   carriedStartActors, compileBackchainRevision, planSeed, readPlanBackchainBinding, rebindCarriedWork,
@@ -191,16 +191,17 @@ export function resolvePlanRevision({ member, input, env = process.env, now = ne
     });
   }
   // a17: 改訂は既存planの上で行うので、project_id・plan_versionは書かなければ現行planの値で埋まる。
-  const desired = completeCreateInput(input.desired, {
+  const completed = completeCreateInput(input.desired, {
     env, now, projectId: member?.plan.project_id, planVersion: member?.plan.plan_version,
   });
-  try { validatePlanCreateInput(desired); }
+  try { validatePlanCreateInput(completed); }
   catch (error) {
     if (typeof error?.detail?.pointer === 'string') {
       error.detail.pointer = `/desired${error.detail.pointer === '/' ? '' : error.detail.pointer}`;
     }
     throw error;
   }
+  const desired = dropDefaultTaskKinds(completed);
   // 軽量改訂は設計メモを持つ現行plan(v7/v8)の後継を作る。v1〜v3入力は新規作成だけに使える。
   if (!['lattice.plan_create_input.v4', 'lattice.plan_create_input.v5'].includes(desired.schema)) {
     fail('plan_revise_desired_schema_unsupported', '/desired/schema', {
@@ -315,7 +316,7 @@ export function desiredFromPlan(plan, { env = process.env, now = new Date() } = 
     project_id: plan.project_id, plan_key: plan.plan_key, plan_version: plan.plan_version,
     actor: resolveTodoActor(env), recorded_at: now.toISOString(),
     // function_split is not authorable (ADR 0205 §2): planSeed carries it from the predecessor by task id.
-    tasks: plan.tasks.map(({ function_split: _split, ...task }) => task), phases: plan.phases,
+    tasks: plan.tasks.map(({ function_split: _split, ...task }) => ({ ...task, kind: task.kind ?? 'task' })), phases: plan.phases,
     hard_dependencies: plan.hard_dependencies.map(edge), joins: plan.joins,
     phase_accept_dependencies: plan.phase_accept_dependencies,
   };
