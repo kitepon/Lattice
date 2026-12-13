@@ -30,3 +30,13 @@ command `lattice-sensor touched` (JSON on stdin) and the public `lattice sensor 
 | Code graph: attribution (`touchedSymbols`) | Each hunk's NEW-side lines and the index of `to` | The innermost indexed symbols the lines overlap (a hunk inside `Bar.baz` is `Bar.baz`, not `Bar`; a one-line class and method resolve to the method): `touched[] {path, symbol, kind, start_line, end_line}` | Nothing is dropped: `unattributed[] {path, reason, old_range, new_range}` with reason `outside_any_symbol` (imports, top-level code), `partly_outside_any_symbol`, `deleted_outside_any_symbol` (a whole function removed between symbols; `old_range` names the lines), `file_not_indexed` (non-code or unindexed), `file_deleted`, `renamed`, `binary`. Plan/lifecycle reads unattributed as file-level, never as "touched nothing" |
 
 Not decided here: what Plan/lifecycle does with `unattributed` beyond treating it as file-level (a5/C).
+
+## Join briefing: predecessor wiring (0.130.0 prep, j2)
+
+Implemented by `src/sensor-join-briefing.mjs` (`inspectPredecessorWiring`). Caller: the join briefing (Plan/lifecycle side); it reads only this answer, never the index.
+
+| Owner / step | Input / read | Output / decision | Failure / recovery |
+|---|---|---|---|
+| Code graph: `inspectPredecessorWiring({repoRoot, baseRef?, headRef = HEAD, commits?, maxFunctions = 50})` | `commits` (each `<sha>^..<sha>`) or `baseRef..headRef`; the maintained index at `<repoRoot>/.lattice/sensor/sensor.db` | `{available: true, functions[], ranges[], truncated}`; per function: `Touched` fields plus `production_callers[]`, `test_callers[]` (direct callers from `resolveAnchors --related`; a path matching `(^|/)test(s)?/`, `__tests__`, `.test.`, `.spec.` is a test caller), `callers_known`, `callers_truncated` (related is capped at 20), `test_only_or_unwired` = resolved and no production caller | Never throws and never blocks: a missing/non-git repo, missing index, no range given, or no range resolvable answers `{available: false, reason, functions: []}`. One bad range in a list is `ranges[] {available: false, reason}` and the rest still answer. A function the index cannot resolve has `callers_known: false` and is never reported unwired |
+
+State it owns: none. It uses `touchedFunctions` (Touched) and `resolveAnchors` (Resolve) as written above and builds no index of its own.

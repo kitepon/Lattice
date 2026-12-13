@@ -19,6 +19,7 @@ import { readNoteTextInput, selectMembers, selectNoteTask } from './todo-cli-inp
 import { designMemoProjection, taskRelations } from './todo-cli-start.mjs';
 import { derivePurposeChain, liveInPlanEdges } from './todo-purpose-chain.mjs';
 import { waitersFields } from './todo-cli-waiters.mjs';
+import { taskBriefings } from './todo-join-briefing.mjs';
 
 export async function status({ repoRoot, env }) {
   // No plan yet is an empty project, not a broken store: answer zero plans and how to make one.
@@ -82,6 +83,7 @@ export async function todoDetail({ repoRoot, env, planKey, taskId }) {
   // the verify record is read by `todo show S` only (ADR 0205 §2); an unreadable one is named, never a refusal
   const splitRecord = task.function_split ? await readTodoSplit({ repoRoot, planKey, taskId: task.task_id })
     .catch((error) => ({ unreadable: error?.detail?.reason ?? error?.code ?? 'split_record_unreadable' })) : undefined;
+  const briefings = await taskBriefings({ repoRoot, store, planKey, taskId: task.task_id });
   const result = {
     schema: featureContext === null ? 'lattice.todo_detail_result.v3' : 'lattice.todo_detail_result.v4',
     project_id: store.project_id,
@@ -102,6 +104,7 @@ export async function todoDetail({ repoRoot, env, planKey, taskId }) {
     ...(labels.length === 0 ? {} : { labels }),
     ...(splitRecord === undefined ? {} : { split_record: splitRecord }),
     ...(featureContext === null ? {} : { feature_context: featureContext }),
+    ...briefings,
     result_digest: '',
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');
