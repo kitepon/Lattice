@@ -98,3 +98,34 @@ test('F5: a chart with no recorded creator still names who to report to (the age
   assert.match(note.summary, /Report this to bot-maker \(no chart owner is recorded; this agent made plan first\)\.$/u);
   assert.equal(note.lane, 'bot-a');
 });
+
+test('goal links clear an existing audit finding and add a terminal result without a downstream edge', async (context) => {
+  const { run, write } = await chart(context);
+  const base = { schema: 'lattice.plan_draft.v1', plan_key: 'ship' };
+  const publish = ['plan', 'backchain', '--input', 'link.json'];
+  await write('link.json', { ...base, phases: [{ phase_id: 'p', title: 'p' }],
+    goal: { purpose: 'p', outcome: 'o', acceptance: 'a' },
+    final: { task: task('goal', 'bot-g'), result: result('goal') },
+    steps: [{ before: 'goal', task: task('lab', 'bot-lab'), result: result('lab') }] });
+  assert.equal(run(publish).status, 0);
+  const cut = run(['todo', 'predecessor', 'remove', '--plan', 'ship', '--task', 'goal', '--after', 'ship/lab', '--reason', 'independent']);
+  assert.equal(audit(cut.out.notices)[0].finding, 'unused_output');
+  assert.ok(audit(cut.out.notices)[0].summary.includes('{"goal":true,"task_id":"lab"}'));
+  const notices = () => audit(run(['todo', 'notice', 'list', '--lane', 'bot-lab']).out.notices);
+  await write('link.json', { ...base, steps: [{ goal: true, task_id: 'lab' }] });
+  const dry = run([...publish, '--dry-run']);
+  assert.equal(dry.status, 0, dry.err);
+  assert.equal(notices().length, 1);
+  const linked = run(publish);
+  assert.equal(linked.status, 0, linked.err);
+  assert.deepEqual(notices(), []);
+  const { phase_id, ...report } = task('report', 'bot-lab');
+  await write('link.json', { ...base, steps: [{ goal: true, task_id: 'lab' },
+    { goal: true, task: report, result: { ...result('report'), feature_id: 'published' } }] });
+  const added = run(publish);
+  assert.equal(added.status, 0, added.err);
+  const shown = run(['plan', 'show', 'ship']).out;
+  assert.deepEqual(shown.goal.required_feature_ids, ['goal', 'lab', 'published']);
+  assert.deepEqual(shown.hard_dependencies, []);
+  assert.deepEqual(notices(), []);
+});
