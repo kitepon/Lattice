@@ -97,8 +97,8 @@ test('a v8 plan is promoted to v9 by one revision that carries state; v9 refuses
   await assert.rejects(apply(root, back), reason('REVISION_INVALID', 'function_split_schema_downgrade'));
 });
 
-test('the reader registration names the v9 plan and the split record', () => {
-  assert.equal(NEWEST_KNOWN_TODO_SCHEMA.todo_plan, 9);
+test('the reader registration names the newest plan and the split record', () => {
+  assert.equal(NEWEST_KNOWN_TODO_SCHEMA.todo_plan, 10);
   assert.equal(NEWEST_KNOWN_TODO_SCHEMA.todo_split_record, 1);
 });
 

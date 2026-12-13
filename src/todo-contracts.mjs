@@ -465,6 +465,17 @@ function taskV9(value) {
   ]) && taskV8(rest) && (split === null || functionSplit(split));
 }
 
+/** ADR 0208: v10 = v9 + `purpose`: `null` (a carried legacy task) or a non-blank string with the design_memo bounds (no escape token), as v8 `done_condition`. A revision may not clear a recorded purpose (`purpose_removed_on_revision`). */
+function taskV10(value) {
+  const { purpose, ...rest } = value ?? {};
+  const hasKind = value !== null && typeof value === 'object' && Object.hasOwn(value, 'kind');
+  return exactRecord(value, [
+    'task_id', 'title', 'lane', 'design_memo', 'narrative_ref', 'narrative_anchor',
+    'compile_binding', 'parent_task_id', 'phase_id', 'done_condition', 'function_split', 'purpose',
+    ...(hasKind ? ['kind'] : []),
+  ]) && taskV9(rest) && (purpose === null || isTodoDesignMemo(purpose));
+}
+
 function phaseV1(value) {
   return exactRecord(value, [
     'phase_id', 'title', 'gate_policy', 'predecessor_phase_ids', 'required_evidence_slots',
@@ -536,14 +547,15 @@ export function explainTodoPlan(value) {
             : value?.schema === 'lattice.todo_plan.v6' ? taskV5
               : value?.schema === 'lattice.todo_plan.v7' ? taskV6
                 : value?.schema === 'lattice.todo_plan.v8' ? taskV8
-                  : value?.schema === 'lattice.todo_plan.v9' ? taskV9 : null;
+                  : value?.schema === 'lattice.todo_plan.v9' ? taskV9
+                    : value?.schema === 'lattice.todo_plan.v10' ? taskV10 : null;
     const planKeys = [
       'schema', 'project_id', 'plan_key', 'plan_version', 'predecessor_plan_digest',
       'tasks', 'hard_dependencies', 'joins', 'topology_digest', 'plan_digest',
     ];
     const phased = ['lattice.todo_plan.v4', 'lattice.todo_plan.v5', 'lattice.todo_plan.v7',
-      'lattice.todo_plan.v8', 'lattice.todo_plan.v9'].includes(value?.schema);
-    const decoupled = ['lattice.todo_plan.v5', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9']
+      'lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(value?.schema);
+    const decoupled = ['lattice.todo_plan.v5', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10']
       .includes(value?.schema);
     if (phased) planKeys.push('phases');
     if (decoupled) planKeys.push('phase_accept_dependencies');
@@ -559,7 +571,7 @@ export function explainTodoPlan(value) {
     if (new Set(value.tasks.map(({ task_id }) => task_id)).size !== value.tasks.length) {
       return reject('duplicate_task_id', '/tasks');
     }
-    if (value.schema === 'lattice.todo_plan.v9') {
+    if (['lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(value.schema)) {
       const ids = new Set(value.tasks.map(({ task_id: id }) => id));
       const stray = value.tasks.findIndex(({ task_id: id, function_split: split }) => split !== null
         && (split.members.includes(id) || !split.members.every((member) => ids.has(member))));
@@ -582,7 +594,7 @@ export function explainTodoPlan(value) {
       if (!isTodoDigest(value[field])) return reject('digest_invalid', `/${field}`);
     }
     if (['lattice.todo_plan.v3', 'lattice.todo_plan.v4', 'lattice.todo_plan.v5',
-      'lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9'].includes(value.schema)
+      'lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(value.schema)
       && !validParentGraph(value.tasks)) return reject('parent_graph_invalid', '/tasks');
     if (phased) {
       if (!Array.isArray(value.phases) || value.phases.length === 0) return reject('bounded_collection_violation', '/phases');

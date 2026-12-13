@@ -363,10 +363,10 @@ export function materializeImportedNarrativeAnchors(repoRoot, planInput, sources
 export function verifyPlanNarrativeAnchors(repoRoot, plan, trustedPlan = null, cache = null) {
   if (!['lattice.todo_plan.v2', 'lattice.todo_plan.v3', 'lattice.todo_plan.v4',
     'lattice.todo_plan.v5', 'lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8',
-    'lattice.todo_plan.v9'].includes(plan.schema)) return;
+    'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(plan.schema)) return;
   const trusted = new Map((['lattice.todo_plan.v2', 'lattice.todo_plan.v3', 'lattice.todo_plan.v4',
     'lattice.todo_plan.v5', 'lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8',
-    'lattice.todo_plan.v9'].includes(trustedPlan?.schema)
+    'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(trustedPlan?.schema)
     ? trustedPlan.tasks : [])
     .map((task) => [task.task_id, task.narrative_anchor]));
   for (const task of plan.tasks) {

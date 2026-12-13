@@ -38,7 +38,7 @@ the same upgrade `next_action`.
 
 ## Registration
 
-ADR 0205 b2 registers `todo_plan` 9 (task `function_split`) and `todo_split_record` 1 (`splits/<plan>/<task>.json`, read by `readTodoSplit`).
+ADR 0208 registers `todo_plan` 10 (task `purpose`, required and non-blank; legacy v1-v9 read as `purpose: null`). ADR 0205 b2 registers `todo_plan` 9 (task `function_split`) and `todo_split_record` 1 (`splits/<plan>/<task>.json`, read by `readTodoSplit`).
 
 Teaching the validator a new event/plan/manifest schema version bumps
 `NEWEST_KNOWN_TODO_SCHEMA` in the same diff; `test/todo-newer-value.test.mjs`
