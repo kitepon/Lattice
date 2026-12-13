@@ -11,7 +11,8 @@
     "readTodoChartMeta and writeTodoChartMeta",
     "readTodoStoreForDisplay and readTodoStoreDisplaySource",
     "readTodoPlanCreatedBy",
-    "witness and task-relation artifacts"
+    "witness and task-relation artifacts",
+    "readWaitGraphIndex, observeChartWaitToken, listChartsUnderRoot, swapWaitGraphChartSlice and replaceWaitGraphSlices (lattice.wait_graph.v1 index)"
   ],
   "uses": [],
   "source": [
@@ -33,6 +34,8 @@
     "src/todo-store-worktree-eol.mjs",
     "src/todo-store.mjs",
     "src/todo-verified-receipts.mjs",
-    "src/todo-version-memo.mjs"
+    "src/todo-version-memo.mjs",
+    "src/todo-wait-graph-store.mjs",
+    "test/todo-wait-graph-store.test.mjs"
   ]
 }
