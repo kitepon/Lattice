@@ -31,6 +31,7 @@ permissions:
 jobs:
   classify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       product_change: ${{ steps.changes.outputs.product_change }}
       covered: ${{ steps.coverage.outputs.covered == 'true' }}
@@ -208,3 +209,17 @@ jobs:
         run: |
           $env:PATH = '${{ steps.windows_runtime.outputs.directory }};' + $env:PATH
           ${{ inputs.full-command }}
+      - name: Run affected tests via testgate (v0.3.37)
+        if: needs.classify.outputs.covered != 'true' && github.event_name == 'pull_request' && matrix.environment == 'linux-workstation'
+        shell: bash
+        run: |
+          export PATH='${{ steps.linux_runtime.outputs.directory }}/bin':"$PATH"
+          git fetch -q --depth 1 origin "${{ github.base_ref }}" || true
+          rm -rf "${{ runner.temp }}/testgate"
+          git init -q "${{ runner.temp }}/testgate"
+          git -C "${{ runner.temp }}/testgate" fetch -q --depth 1 https://github.com/kitepon/testgate.git a847b74301bb1324c9c64739795113c3f3637a1d
+          git -C "${{ runner.temp }}/testgate" checkout -q FETCH_HEAD
+          node "${{ runner.temp }}/testgate/bin/testgate.mjs" run \
+            --base "origin/${{ github.base_ref }}" \
+            -- node --test test/
+          tail -n 1 "${XDG_STATE_HOME:-$HOME/.local/state}/testgate/log.jsonl" || true
