@@ -14,7 +14,7 @@ import { canonicalLine, decodeUtf8, readArtifact } from './todo-store-journal.mj
 import { publishTodoOperation, withTodoOperation } from './todo-store-operation.mjs';
 import { readTodoStoreLocked } from './todo-store-read.mjs';
 import { replay } from './todo-store-replay.mjs';
-import { parseRevisionMarker, parseRevisionSetMarker, phaseStateMigrationFor, revisionResult, stateMigrationFor, verifyRevisionSources } from './todo-store-sources.mjs';
+import { parseRevisionMarker, parseRevisionSetMarker, phaseStateMigrationFor, rejectPurposeRemoved, revisionResult, stateMigrationFor, verifyRevisionSources } from './todo-store-sources.mjs';
 import { carriedPlanScopedChain, snapshotFor, withLock, writeCarriedPlanScopedChain } from './todo-store-write.mjs';
 
 /** G5 revision transaction: exact successor, state migration, and manifest-CAS activation. */
@@ -581,6 +581,7 @@ export async function createSuccessorTodoPlan(options = {}) {
     }
     verifyPlanNarrativeAnchors(repoRoot, plan, previous.plan);
     const migration = options.genesis.task_migration ?? [];
+    rejectPurposeRemoved(previous.plan, plan, migration);
     const oldIds = previous.plan.tasks.map(({ task_id }) => task_id).sort();
     const migrationIds = migration.map(({ from_task_id }) => from_task_id).sort();
     if (canonicalizeTodoArtifact(oldIds) !== canonicalizeTodoArtifact(migrationIds)

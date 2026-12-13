@@ -105,6 +105,7 @@ export function stateMigrationFor(previous, revision) {
       predecessor_schema: previous.plan.schema, desired_schema: revision.desired_plan.schema,
     });
   }
+  rejectPurposeRemoved(previous.plan, revision.desired_plan, revision.task_migration);
   const oldIds = previous.plan.tasks.map(({ task_id }) => task_id);
   const migrationIds = revision.task_migration.map(({ from_task_id }) => from_task_id);
   if (canonicalizeTodoArtifact([...oldIds].sort()) !== canonicalizeTodoArtifact([...migrationIds].sort())) {
@@ -131,6 +132,19 @@ export function stateMigrationFor(previous, revision) {
       ...(typeof state.test_result === 'string' ? { test_result: state.test_result } : {}),
     } };
   });
+}
+
+/** ADR 0208: a carried task keeps a recorded purpose; only a task that never had one may stay `null` on v10. */
+export function rejectPurposeRemoved(previousPlan, desiredPlan, migration) {
+  if (desiredPlan.schema !== 'lattice.todo_plan.v10') return;
+  const desired = new Map(desiredPlan.tasks.map((task) => [task.task_id, task]));
+  for (const { from_task_id: fromId, to_task_id: toId } of migration) {
+    if (toId === 'removed') continue;
+    const before = previousPlan.tasks.find(({ task_id: id }) => id === fromId)?.purpose ?? null;
+    if (before !== null && (desired.get(toId)?.purpose ?? null) === null) {
+      fail('REVISION_INVALID', 'purpose_removed_on_revision', { from_task_id: fromId, to_task_id: toId });
+    }
+  }
 }
 
 export function phaseStateMigrationFor(previous, revision) {

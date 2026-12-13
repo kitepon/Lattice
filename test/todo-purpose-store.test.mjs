@@ -27,6 +27,7 @@ const phases = [{ phase_id: 'p1', title: 'P1', gate_policy: 'heavy', predecessor
 const planInput = (schema, tasks) => ({ schema, project_id: 'project', plan_key: 'main', plan_version: 'v1',
   predecessor_plan_digest: null, tasks, phases, hard_dependencies: [], joins: [], phase_accept_dependencies: [] });
 const withPurpose = (text) => [task('a', { purpose: text }), task('b', { purpose: 'b is usable' })];
+const legacyCarried = () => [task('a', { purpose: null }), task('b', { purpose: null })];
 
 async function fixture(t, schema, tasks) {
   const root = await mkdtemp(path.join(tmpdir(), 'lattice-purpose-store-'));
@@ -57,16 +58,15 @@ function revisionTo(member, schema, tasks) {
 const apply = (root, revision) => applyPhaseTodoRevision({ repoRoot: root, writer: authoring, revision, actor, recordedAt });
 const current = async (root) => (await readTodoStore({ repoRoot: root })).members[0];
 
-test('v10 requires a non-blank purpose with the design_memo bounds; v9 and older refuse the key', () => {
-  const plan = buildTodoPlan(planInput(V10, withPurpose('a is usable')));
+test('v10 requires the purpose key: null (a carried legacy task) or a non-blank string with the design_memo bounds', () => {
+  const plan = buildTodoPlan(planInput(V10, [task('a', { purpose: 'a is usable' }), task('b', { purpose: null })]));
   assert.equal(validateTodoPlan(plan), true);
   const broken = (edit) => { const copy = structuredClone(plan); edit(copy.tasks[0]); return explainTodoPlan(copy); };
   assert.equal(broken((entry) => { delete entry.purpose; }).reason, 'task_shape_invalid');
-  for (const blank of [null, '', '   \n', 7, 'x'.repeat(70_000)]) {
-    assert.equal(broken((entry) => { entry.purpose = blank; }).path, '/tasks/0', JSON.stringify(blank)?.slice(0, 12));
+  for (const invalid of ['', '   \n', 7, 'x'.repeat(70_000), 'bad\u0000control']) {
+    assert.equal(broken((entry) => { entry.purpose = invalid; }).path, '/tasks/0', JSON.stringify(invalid)?.slice(0, 12));
   }
   assert.throws(() => buildTodoPlan(planInput(V9, withPurpose('a is usable'))));
-  assert.throws(() => buildTodoPlan(planInput(V10, [task('a')])));
 });
 
 test('a v9 plan is promoted to v10 by one revision that carries state and adds purpose; v10 refuses to go back', async (t) => {
@@ -81,8 +81,25 @@ test('a v9 plan is promoted to v10 by one revision that carries state and adds p
   const back = revisionTo(member, V9, [task('a'), task('b')]);
   assert.equal(validatePhaseTodoRevision(back), true);
   await assert.rejects(apply(root, back), reason('REVISION_INVALID', 'purpose_schema_downgrade'));
-  const older = revisionTo(member, 'lattice.todo_plan.v8', [task('a', { function_split: undefined }), task('b')].map(({ function_split: _s, ...rest }) => rest));
+  const older = revisionTo(member, 'lattice.todo_plan.v8', [task('a'), task('b')].map(({ function_split: _s, ...rest }) => rest));
   await assert.rejects(apply(root, older), (error) => error.code === 'REVISION_INVALID' && /schema_downgrade$/u.test(error.detail.reason));
+});
+
+test('a legacy v9 plan upgrades to v10 with purpose null on carried tasks and one new task that has a purpose', async (t) => {
+  const root = await fixture(t, V9, [task('a'), task('b')]);
+  const member = await current(root);
+  await apply(root, revisionTo(member, V10, [task('a', { purpose: null }), task('b', { purpose: null })]));
+  const upgraded = await current(root);
+  assert.deepEqual(upgraded.plan.tasks.map(({ purpose }) => purpose), [null, null]);
+  assert.equal(upgraded.tasks.find(({ task_id: id }) => id === 'a').status, 'in-progress');
+});
+
+test('a recorded purpose cannot be cleared back to null; a null purpose can be filled in', async (t) => {
+  const root = await fixture(t, V10, [task('a', { purpose: 'a is usable' }), task('b', { purpose: null })]);
+  const member = await current(root);
+  await assert.rejects(apply(root, revisionTo(member, V10, legacyCarried())), reason('REVISION_INVALID', 'purpose_removed_on_revision'));
+  await apply(root, revisionTo(member, V10, [task('a', { purpose: 'a is usable' }), task('b', { purpose: 'now b has one' })]));
+  assert.equal((await current(root)).plan.tasks[1].purpose, 'now b has one');
 });
 
 test('a purpose update carries state under carry_reconciled_metadata', async (t) => {

@@ -469,6 +469,9 @@ const REGISTRY = {
   purpose_schema_downgrade: {
     repair: (detail) => `The desired plan schema ${q(detail.desired_schema)} drops purpose from ${q(detail.predecessor_schema)}: build the desired plan with ${q(detail.predecessor_schema)}.`,
   },
+  purpose_removed_on_revision: {
+    repair: (detail) => `Task ${migratedTask(detail)} already has a purpose: keep it (or write a new non-blank one) in the desired plan; a purpose cannot be cleared back to null.`,
+  },
   acquire_phase_requires_unassigned_predecessor: {
     repair: (detail) => `Task ${migratedTask(detail)} already has a phase, so it cannot acquire one: migrate it with policy 'carry' or 'reset' instead.`,
   },

@@ -465,7 +465,7 @@ function taskV9(value) {
   ]) && taskV8(rest) && (split === null || functionSplit(split));
 }
 
-/** ADR 0208: v10 = v9 + the required, non-blank `purpose` (same bounds as design_memo; no escape token). Legacy plans project `purpose: null`. */
+/** ADR 0208: v10 = v9 + `purpose`: `null` (a carried legacy task) or a non-blank string with the design_memo bounds (no escape token), as v8 `done_condition`. A revision may not clear a recorded purpose (`purpose_removed_on_revision`). */
 function taskV10(value) {
   const { purpose, ...rest } = value ?? {};
   const hasKind = value !== null && typeof value === 'object' && Object.hasOwn(value, 'kind');
@@ -473,7 +473,7 @@ function taskV10(value) {
     'task_id', 'title', 'lane', 'design_memo', 'narrative_ref', 'narrative_anchor',
     'compile_binding', 'parent_task_id', 'phase_id', 'done_condition', 'function_split', 'purpose',
     ...(hasKind ? ['kind'] : []),
-  ]) && taskV9(rest) && isTodoDesignMemo(purpose);
+  ]) && taskV9(rest) && (purpose === null || isTodoDesignMemo(purpose));
 }
 
 function phaseV1(value) {
