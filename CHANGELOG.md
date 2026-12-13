@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.127.1 — 2026-12-13
+
+- **Chart repo sync (`tmp_pack_*` leak fix):** `lattice chart repo sync` now sweeps stale `tmp_pack_*` partial pack files older than 10 minutes before fetching and enforces a 90-second `SIGTERM` fetch timeout so git cleans up partials before a host 120-second `SIGKILL`. [PR #375](https://github.com/kitepon/Lattice/pull/375)
+- **Plan draft goal links:** `plan backchain --draft` now supports `{ "goal": true, "task_id": "..." }` for existing terminal tasks and `{ "goal": true, "task": {...}, "result": {...}, "after"?: [...] }` for new terminal tasks, and `unused_output` audit notices suggest the goal-link step. [PR #374](https://github.com/kitepon/Lattice/pull/374)
+- **Test isolation & internal Store prep:** Disabled dashboard autostart in `test/todo-migration.test.mjs` (`LATTICE_DASHBOARD_AUTOSTART=0`) and added the internal `lattice.wait_graph.v1` Store persistence module (`src/todo-wait-graph-store.mjs`) ahead of the `0.128.0` wait-graph CLI. [PR #380](https://github.com/kitepon/Lattice/pull/380) · [PR #379](https://github.com/kitepon/Lattice/pull/379)
+
 ## 0.127.0 — 2026-12-13
 
 Require explicit task `kind` (`"task"` or `"bug"`) on `plan create`, `plan revise`, and `plan backchain` inputs (CLI and JSON schemas `v4`/`v5`/`v6`). Omitted, empty, or `null` `kind` is now refused with a validation error naming `"task"` and `"bug"` instead of defaulting to `"task"`. Plans already stored on disk without `kind` continue to read and display without migration. [PR #376](https://github.com/kitepon/Lattice/pull/376)
