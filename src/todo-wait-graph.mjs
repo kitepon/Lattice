@@ -379,6 +379,8 @@ export async function readWaitAlerts({ repoRoot, env = process.env, projectId })
 export async function updateWaitGraphAfterCommit({ repoRoot, env = process.env, touchedProjectIds = [] }) {
   try {
     const { chartsRoot } = resolveWaitGraphPaths({ repoRoot, env });
+    // Without a charts root there is no other chart to wait on: the one chart is answered from memory and no file is left in its worktree.
+    if (chartsRoot === null) return { wait_alerts: null, warning: null };
     const prior = await readWaitGraphIndex({ repoRoot, env });
     const unreadable = new Map((prior.status === 'ok' ? prior.index.unread_charts ?? [] : []).map(({ project_id, reason }) => [project_id, reason]));
     const recomputeGlobal = makeRecompute(unreadable);
@@ -435,7 +437,7 @@ export async function refreshWaitGraph({ repoRoot, env = process.env }) {
   }
   for (const id of removed) delete charts[id];
   let report = { written: false };
-  if (updates.size + removed.size > 0) {
+  if (chartsRoot !== null && updates.size + removed.size > 0) {
     try {
       report = await replaceWaitGraphSlices({ repoRoot, env, updates, removedProjectIds: [...removed], recomputeGlobal: makeRecompute(unreadable) });
       if (report?.skipped !== undefined) warnings.push('wait_graph_' + report.skipped);
