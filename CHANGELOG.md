@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.127.0 — 2026-12-13
+
+Require explicit task `kind` (`"task"` or `"bug"`) on `plan create`, `plan revise`, and `plan backchain` inputs (CLI and JSON schemas `v4`/`v5`/`v6`). Omitted, empty, or `null` `kind` is now refused with a validation error naming `"task"` and `"bug"` instead of defaulting to `"task"`. Plans already stored on disk without `kind` continue to read and display without migration. [PR #376](https://github.com/kitepon/Lattice/pull/376)
+
 ## 0.126.0 — 2026-12-12
 
 Recover a lost reply without repeating the write. When a host passes `LATTICE_OPERATION_ID` and `LATTICE_INVOCATION_ID` to a note, lifecycle, predecessor, `plan create` or `plan backchain` command, Lattice records the outcome once per operation. A repeat with the same input returns the recorded result without writing again; different input returns `collision`. `lattice todo operation show --json` reads `lattice.operation_receipt.v1` (committed, refused, noop or unknown) without writing, and the proof survives restart, revision and compaction. Charts reached through a symlinked path work the same. [Store #366](https://github.com/kitepon/Lattice/pull/366) · [#368](https://github.com/kitepon/Lattice/pull/368) · [Plan #367](https://github.com/kitepon/Lattice/pull/367) · [#370](https://github.com/kitepon/Lattice/pull/370)
