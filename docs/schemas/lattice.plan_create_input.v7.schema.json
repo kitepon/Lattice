@@ -13,8 +13,8 @@
   ],
   "properties": {
     "schema": {
-      "const": "lattice.plan_create_input.v6",
-      "description": "Omitted: lattice.plan_create_input.v5 (v6 is written only when a task carries touches)."
+      "const": "lattice.plan_create_input.v7",
+      "description": "Omitted: lattice.plan_create_input.v7."
     },
     "project_id": {
       "$ref": "#/$defs/identifier"
@@ -136,7 +136,6 @@
       "additionalProperties": false,
       "required": [
         "task_id",
-        "purpose",
         "title",
         "kind",
         "phase_id",
@@ -147,10 +146,9 @@
           "$ref": "#/$defs/identifier"
         },
         "purpose": {
-          "type": "string",
-          "minLength": 1,
+          "type": ["string", "null"],
           "maxLength": 16384,
-          "description": "Required, written first. 作業が終わった結果、次の工程や利用者がどうなれる状態にしたいか（これが無いと何が困るか）。作業手順ではなく実現したい状態を書く（手順は design_memo）。NO_PLAN・雛形文字列・title/design_memo の言い換えは拒否される。`plan revise` では、旧版から手つかずで引き継ぐ工程に限り purpose を省略または null にできる。"
+          "description": "Required, written first. 作業が終わった結果、次の工程や利用者がどうなれる状態にしたいか（これが無いと何が困るか）。作業手順ではなく実現したい状態を書く（手順は design_memo）。NO_PLAN・雛形文字列・title/design_memo の言い換えは拒否される。`plan create` と `plan backchain --draft` では空・null・省略は PURPOSE_REQUIRED で拒否される（実行時の検査）。`plan revise` に限り、旧版から手つかずで引き継ぐ工程は purpose を省略または null にできる。"
         },
         "title": {
           "oneOf": [
