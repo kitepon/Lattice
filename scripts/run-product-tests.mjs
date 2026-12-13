@@ -100,9 +100,25 @@ function requestedProfile(argv = process.argv.slice(2)) {
 async function runProductTests() {
   const allTests = (await collectTests(testRoot)).sort();
   const profile = requestedProfile();
-  // PR CI passes the affected suites chosen by scripts/ci-scope.mjs; everything else runs the profile.
-  const productTests = process.env.LATTICE_CI_TESTS
-    ? JSON.parse(process.env.LATTICE_CI_TESTS) : selectProductTests(allTests, profile);
+  // PR CI passes LATTICE_CI_TESTS from scripts/ci-scope.mjs. Local `npm test` defaults to the
+  // diff-scoped suites against origin/main (or HEAD~1); pass LATTICE_CI_FULL=1 for the full core set.
+  let productTests;
+  if (process.env.LATTICE_CI_TESTS) {
+    productTests = JSON.parse(process.env.LATTICE_CI_TESTS);
+  } else if (profile === 'core' && !process.env.CI && process.env.LATTICE_CI_FULL !== '1') {
+    const { computeCiScope, resolveDefaultCiBase } = await import('./ci-scope.mjs');
+    const base = resolveDefaultCiBase(process.env);
+    const scope = await computeCiScope(base, { allTests });
+    if (!scope.full) {
+      productTests = scope.tests;
+      process.stdout.write(`Local diff scope (${scope.reason}): ${productTests.length} suites (set LATTICE_CI_FULL=1 for all ${allTests.length})\n\n`);
+      if (productTests.length === 0) return;
+    } else {
+      productTests = selectProductTests(allTests, profile);
+    }
+  } else {
+    productTests = selectProductTests(allTests, profile);
+  }
   process.stdout.write(`Current product gate (${profile}): ${productTests.length} suites\n\n`);
   const configDir = await mkdtemp(path.join(tmpdir(), 'lattice-product-tests-config-'));
   let result;
