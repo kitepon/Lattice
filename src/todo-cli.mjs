@@ -26,6 +26,7 @@ import { isNoticeLane, noticeAck, noticeList, noticePriority, openNoticeView, wi
 import { parseBaselineExceptFlags, phaseBaseline, phaseDecision, phaseMutation, phaseStatus } from './todo-cli-phase.mjs';
 import { adoptDashboardRoot, appendNote, listNotes, status, todoDetail } from './todo-cli-read.mjs';
 import { revise, revisePhase, reviseSet, splitTodo } from './todo-cli-revise.mjs';
+import { recordTodoCause } from './todo-cause.mjs';
 import { rebindStart, retractStart, splitDeps, startTask } from './todo-cli-start.mjs';
 import { parseAutomatedStructureRealizeArgs, structure, structureCompile, structureFinalize, structureInput, structureInputDryRun, structureRealize, structureRealizeActual } from './todo-cli-structure.mjs';
 import { ensureActiveProjectDashboard, rebuildSnapshot, repairStoreEol, verify, verifyVerdictLine } from './todo-cli-verify.mjs';
@@ -513,6 +514,13 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
           });
           return flags.evidence === undefined ? result : retiredEvidenceFlag(stderr, 'todo done', result);
         } });
+    }
+  }
+  if (action === null && argv[0] === 'cause') {
+    const flags = matchFlagCommand(argv, ['cause'], TODO_FLAG_SPECS.cause);
+    if (flags !== null && isTodoIdentifier(flags.plan) && isTodoIdentifier(flags.task)) {
+      action = (repoRoot) => recordTodoCause({ repoRoot, env, planKey: flags.plan, taskId: flags.task,
+        cause: flags.cause, mitigation: flags.mitigation, followup: flags.followup });
     }
   }
   if (action === null && argv[0] === 'retract') {

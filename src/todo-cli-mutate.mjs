@@ -9,6 +9,7 @@ import { DONE_WITHOUT_MESSAGE } from './todo-cli-core.mjs';
 import { externalValidator, reopenAdvisory, terminalAuditDoneAdvisory } from './todo-cli-guidance.mjs';
 import { readEvidenceText, readTestResultInput } from './todo-cli-input.mjs';
 import { designMemoProjection } from './todo-cli-start.mjs';
+import { causeFields } from './todo-cause.mjs';
 import { derivePurposeChain, liveInPlanEdges } from './todo-purpose-chain.mjs';
 
 export async function mutate({
@@ -77,6 +78,8 @@ export async function mutate({
     status: task.status,
     advisory: resolvedAdvisory,
     ...(completionAdvice === null ? {} : { advice: completionAdvice }),
+    ...(['start', 'done', 'start_retracted'].includes(kind)
+      ? await causeFields({ repoRoot, store: await readTodoStore({ repoRoot }), planKey: event.plan_key, task: authoredTask }) : {}),
     ...(includesNoteContext ? {
       design_memo: designMemoProjection(authoredTask),
       done_condition: authoredTask.done_condition ?? null,

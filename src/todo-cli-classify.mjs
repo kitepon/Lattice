@@ -41,7 +41,7 @@ export function writesTodoStore(argv) {
     case 'predecessor': return ['add', 'remove'].includes(second);
     case 'connect': return second === 'condition' && ['add', 'remove', 'resolve'].includes(argv[2]);
     case 'phase': return second !== 'status';
-    case 'start': case 'retract': case 'block': case 'unblock': case 'retire': case 'done':
+    case 'start': case 'retract': case 'cause': case 'block': case 'unblock': case 'retire': case 'done':
     case 'reopen': case 'update': case 'split': case 'revise': case 'revise-phase': case 'revise-set': case 'add':
     case 'function-split':
       return true;

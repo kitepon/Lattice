@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.130.0 — 2026-12-14
+
+Pre-edit root-cause declaration (`lattice todo cause`) and `task_kind` / `has_cause` / `cause_mode` projection for Ratchet lock integration (zero Store schema bump; 100% compatible with `0.129.0` readers).
+
+- **Plan/lifecycle (`lattice todo cause`, `src/todo-cause.mjs`):** Added `lattice todo cause --plan <key> --task <id> (--cause <text> | --mitigation <text> --followup <plan/task>) [--json]` for `kind: "bug"` tasks, persisting canonical task notes (`原因: ...` / `止血: ... / 根治工程: ...`) through existing Store `appendTodoNote`. Refuses non-bug tasks (`NOT_A_BUG_TASK`), blank/placeholder text, flag mixing, and missing/closed/non-bug/self followups. Returns `lattice.todo_cause_result.v1`.
+- **Additive lock-state projection:** Exposed `task_kind` (`"task" | "bug"`), `has_cause` (`boolean`), and `cause_mode` (`"cause" | "mitigation" | null`) on `todo start`, `todo done`, `todo retract`, `todo show`, and `session-context` (`turn.own[]`; normal `"task"` entries perform zero extra note reads).
+- **Local & workflow CI ergonomics (landed since `0.129.0`):** Default local `npm test` / `npm run ci` to diff-scoped suites (`LATTICE_CI_FULL=1` opt-in, PR #394) and added `timeout-minutes` across all workflow jobs (PR #395).
+
 ## 0.129.0 — 2026-12-13
 
 Per-task `purpose` & downstream `purpose_chain` (ADR 0208), fail-open join-point & goal-task briefing (`join_briefing` / `goal_briefing`), and PR CI scoping fixes. [ADR/DFD #388](https://github.com/kitepon/Lattice/pull/388) · [Store #389](https://github.com/kitepon/Lattice/pull/389) · [Plan #392](https://github.com/kitepon/Lattice/pull/392)

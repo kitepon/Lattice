@@ -51,6 +51,7 @@ import {
   computeTodoDispatchShapeForPlan,
 } from './todo-dispatch-shape.mjs';
 import { splitTouches } from './todo-declaration.mjs';
+import { withOwnCause } from './todo-cause.mjs';
 import { readTodoRelationSummary } from './todo-relation-store.mjs';
 import { readWaitAlerts } from './todo-wait-graph.mjs';
 import { splitLabels } from './todo-split-labels.mjs';
@@ -453,12 +454,18 @@ export function projectTurn({ store, todo, actor, reason = 'store_unavailable' }
         started_at: state.started_at,
         blocked_reason: state.status === 'blocked' ? todoStatusBlockedReason(state.blocked_reason) : null,
         done_condition: doneCondition,
+        task_kind: task?.kind === 'bug' ? 'bug' : 'task', has_cause: false, cause_mode: null,
       });
     }
   }
   const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   own.sort((a, b) => order(a.plan_key, b.plan_key) || order(a.task_id, b.task_id));
   return { actor, startable: todo.next_ready, own };
+}
+
+/** dfd-todo-cause.md: the bug entries of turn.own learn whether a cause is stated (normal tasks read no note). */
+async function withTurnCause(turn, state) {
+  return state.store === null ? turn : { ...turn, own: await withOwnCause(turn.own, { repoRoot: state.repoRoot, store: state.store }) };
 }
 
 /**
@@ -487,11 +494,11 @@ export async function runSessionContext({ cwd, stdout, cliVersion, env = process
     ...(state.store === null || splitLabels(state.store).length === 0 ? {} : { labels: splitLabels(state.store) }),
     // dfd-wait-graph.md: one index read, only when this chart is in a deadlock or has a broken wait
     ...(state.store === null ? {} : await readWaitAlerts({ repoRoot: state.repoRoot, env, projectId: state.store.project_id }).then((alerts) => (alerts === null ? {} : { wait_alerts: alerts }))),
-    turn: projectTurn({
+    turn: await withTurnCause(projectTurn({
       store: state.store, todo: state.todo, actor: resolveTodoActor(env),
       // 名乗れないときの理由はstatusが既に持つ（invalidはnext_action.reason、未初期化はstate）。
       reason: state.result.state === 'invalid' ? state.result.next_action.reason : state.result.state,
-    }),
+    }), state),
     result_digest: '',
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');

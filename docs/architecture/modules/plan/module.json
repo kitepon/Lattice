@@ -140,6 +140,9 @@
     "src/todo-structure-presentation.mjs",
     "src/todo-cli.mjs",
     "src/todo-join-briefing.mjs",
-    "test/todo-join-briefing.test.mjs"
+    "test/todo-join-briefing.test.mjs",
+    "src/todo-cause.mjs",
+    "test/todo-cause.test.mjs",
+    "test/session-context.test.mjs"
   ]
 }

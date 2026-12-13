@@ -123,6 +123,8 @@ Write commands:
   dashboard ensure --json  # daemon生存保証の冪等入口（launchd等の周期実行向け）
   dashboard remove <project_id> --json  # 登録簿から1件外す（対象repoの外からも叩ける）
   dashboard stop --json  # 常駐のdashboard（supervisorとdaemon）を止める。次の工程表書込みで再び起動する
+  cause --plan <key> --task <id> (--cause <text> | --mitigation <text> --followup <plan/task>) [--json]
+      # kind:"bug"のtaskに根本原因（原因: …）か緊急の止血（止血: … / 根治工程: …）をnoteで宣言する
   note --plan <key> [--task <id>] (--message <text>|--input <file>)
       # ToDoへ作業継続に必要な方針・調査結果・注意をappend-onlyで追記する
   migrate --input <extraction.json> [--serialization-reviewed] [--json]
@@ -345,6 +347,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
   'todo status': 'todo status [--json]',
   'todo show': 'todo show --plan <key> --task <id> --json',
   'todo note': 'todo note --plan <key> [--task <id>] (--message <text>|--input <file>) | list --plan <key> [--task <id>] --json',
+  'todo cause': 'todo cause --plan <key> --task <id> (--cause <upstream mechanism and evidence> | --mitigation <stopgap> --followup <plan/task>) [--json]  # lattice.todo_cause_result.v1; bug tasks only',
   'todo note list': 'todo note list --plan <key> [--task <id>] [--json]',
   'todo notice': 'todo notice list [--lane <lane>] [--include-acked] [--json] | ack --lane <lane> --notice <id>[,<id>...] [--json]',
   'todo notice list': 'todo notice list [--lane <lane>] [--include-acked] [--json]  # lattice.todo_notice_list_result.v1',
