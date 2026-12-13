@@ -12,7 +12,7 @@
     "readTodoStoreForDisplay and readTodoStoreDisplaySource",
     "readTodoPlanCreatedBy",
     "witness and task-relation artifacts",
-    "readWaitGraphIndex, observeChartWaitToken, listChartsUnderRoot, swapWaitGraphChartSlice and replaceWaitGraphSlices (lattice.wait_graph.v1 index)"
+    "resolveWaitGraphPaths, readWaitGraphIndex, observeChartWaitToken, listChartsUnderRoot, swapWaitGraphChartSlice and replaceWaitGraphSlices"
   ],
   "uses": [],
   "source": [
