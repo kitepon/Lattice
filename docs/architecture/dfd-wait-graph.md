@@ -168,3 +168,11 @@ Every `remove_command` is emitted as `{ project_id, argv, display }` (ready for 
 2. **Deadlock & starved downstream test:** Verify `A(waits E) -> B -> C` + `D(waits B) -> E -> F` across two charts detects `E -> A -> B -> D -> E` with stable `id`, lists `C` and `F` in `affected_downstream`, and surfaces `wait_alerts` on the closing write and host pull port.
 3. **Token-equality swap & leaf-lock test (R3/F6):** Verify stale slice drop on token mismatch, recovery after restore/`compact`, and non-fatal skip when `.lattice-wait-graph.lock` is busy.
 4. **Scale benchmark (F10):** Before releasing `0.128.0`, measure `.lattice-wait-graph.json` size and per-write slice swap latency at ~200 charts.
+
+## 6. Implementation Notes (`src/todo-wait-graph.mjs`)
+
+- A slice also carries `terminal_waits[]` (`{task_ref, kind, ref, status}`): a wait with no graph edge, such as a v4 task whose own phase is in `gate_ready`/`reviewing` with every predecessor phase accepted. It is a root cause (`phase_gate`) and can never be part of a cycle.
+- Without `LATTICE_CHARTS_ROOT` (standalone) the hook and `todo waits` write no index file: one chart has no cross-chart wait, and an untracked `.lattice/generated/wait-graph.json` would dirty the worktree (found by `todo-structure-lifecycle.integration`). `todo waits` answers from memory.
+- A cross-chart wait on a chart that is not in the index yet is listed in `unread_charts[]` as `chart_not_indexed` and forms no edge; it is `broken` only when the refresh could not read that chart.
+- `session-context`, `todo status` and mutation results read the index file once (`readWaitAlerts`); `todo waits`, `charts list` and `charts source` call `refreshWaitGraph`, which compares live tokens and rebuilds only the stale slices outside the leaf lock.
+- Measured on a synthetic 200-chart x 12-task index: 525 KiB file, one real chart's swap plus global recompute 8 ms, full global recompute plus projection about 65 ms.

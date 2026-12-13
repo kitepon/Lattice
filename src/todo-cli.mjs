@@ -180,6 +180,7 @@ import { projectTodoTrees } from './todo-trees.mjs';
 import { closedDisplayHistory, compactDisplayStore, decodeHistoryCursor, openDisplayResult } from './todo-store-view.mjs';
 import { projectTodoBlockers, todoBlockerKey } from './todo-blockers.mjs';
 import { listTodoConnectionWaiters, waitersByTask } from './todo-waiters.mjs';
+import { readWaitAlerts, runTodoWaits, updateWaitGraphAfterCommit } from './todo-wait-graph.mjs';
 import {
   ackTodoNotices, cancelTodoNoticeWait, readAllTodoNoticeAcks, readAllTodoNoticeWaits, readTodoNoticeAcks, writeTodoNoticeWait,
 } from './todo-notice-store.mjs';
@@ -317,7 +318,7 @@ const TODO_COMMAND_NAMES = Object.freeze([
   'status', 'show', 'note', 'bindings', 'display', 'independence', 'structure', 'seam-profile', 'seam-proposal',
   'verify', 'repair-eol', 'snapshot', 'gantt', 'dashboard', 'phase', 'migrate', 'start', 'block',
   'unblock', 'retire', 'done', 'reopen', 'update', 'split', 'revise', 'revise-phase', 'revise-set',
-  'retract', 'dependency', 'predecessor', 'connect', 'add', 'notice', 'wait', 'blockers', 'waiters', 'compact', 'function-split',
+  'retract', 'dependency', 'predecessor', 'connect', 'add', 'notice', 'wait', 'blockers', 'waiters', 'waits', 'compact', 'function-split',
 ]);
 
 function typedArgumentFailure(stderr, code, message, detail, context = {}) {
@@ -386,7 +387,8 @@ export const TODO_FLAG_SPECS = Object.freeze({
   'notice list': Object.freeze({ known: ['lane', 'include-acked', 'json'], required: [], booleans: ['include-acked', 'json'] }),
   'notice ack': Object.freeze({ known: ['lane', 'notice', 'json'], required: ['lane', 'notice'], booleans: ['json'] }),
   blockers: Object.freeze({ known: ['json'], required: [], booleans: ['json'] }),
-  waiters: Object.freeze({ known: ['plan', 'task', 'open', 'json'], required: [], booleans: ['open', 'json'] }),
+  waits: Object.freeze({ known: ['plan', 'task', 'all-charts', 'json'], required: [], booleans: ['all-charts', 'json'] }),
+waiters: Object.freeze({ known: ['plan', 'task', 'open', 'json'], required: [], booleans: ['open', 'json'] }),
   compact: Object.freeze({ known: ['plan', 'limit', 'json'], required: [], booleans: ['json'] }),
   'connect priority': Object.freeze({ known: ['plan', 'task', 'reason', 'cancel', 'json'], required: ['plan', 'task'], booleans: ['cancel', 'json'] }),
   wait: Object.freeze({ known: ['plan', 'task', 'reason', 'cancel', 'json'], required: ['plan', 'task'], booleans: ['cancel', 'json'] }),
@@ -2864,6 +2866,8 @@ async function status({ repoRoot, env }) {
     }),
     structureFinalizations: await readTodoStructureFinalizationsForStatus({ repoRoot, store }),
   });
+  const waitAlerts = await readWaitAlerts({ repoRoot, env, projectId: store.project_id });
+  if (waitAlerts !== null) result.wait_alerts = waitAlerts;
   result.result_digest = todoSelfDigest(result, 'result_digest');
   return result;
 }
@@ -5384,6 +5388,10 @@ async function withNotices(repoRoot, result, before, env) {
       return rest;
     }), ...pushed.notices],
     ...(pushed.results.length === 0 ? {} : { connections: pushed.results }) };
+    // Wait graph: non-fatal, outside the chart lock; refreshes this chart's slice and the charts the push touched.
+    const graph = await updateWaitGraphAfterCommit({ repoRoot, env, touchedProjectIds: pushed.results.map((entry) => entry.project_id).filter((id) => typeof id === 'string') });
+    if (graph.wait_alerts !== null) extra.wait_alerts = graph.wait_alerts;
+    if (graph.warning !== null) extra.wait_graph_warning = graph.warning;
   } catch (error) {
     extra = { notices: null, notices_unavailable: error?.detail?.reason ?? error?.message ?? 'notices_unreadable' };
   }
@@ -5833,6 +5841,12 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     }
   } else if (argv[0] === 'blockers' && matchFlagCommand(argv, ['blockers'], TODO_FLAG_SPECS.blockers) !== null) {
     action = (repoRoot) => blockerList({ repoRoot });
+  } else if (argv[0] === 'waits' && matchFlagCommand(argv, ['waits'], TODO_FLAG_SPECS.waits) !== null) {
+    // Wait graph (dfd-wait-graph.md): every wait of the chart with its root causes, and the deadlocks/broken waits among charts.
+    const flags = matchFlagCommand(argv, ['waits'], TODO_FLAG_SPECS.waits);
+    if ((flags.plan === undefined || isTodoIdentifier(flags.plan)) && (flags.task === undefined || isTodoIdentifier(flags.task))) {
+      action = (repoRoot) => runTodoWaits({ repoRoot, env, planKey: flags.plan ?? null, taskId: flags.task ?? null, allCharts: flags['all-charts'] === true });
+    }
   } else if (argv[0] === 'waiters' && matchFlagCommand(argv, ['waiters'], TODO_FLAG_SPECS.waiters) !== null) {
     const flags = matchFlagCommand(argv, ['waiters'], TODO_FLAG_SPECS.waiters);
     if ((flags.plan === undefined || isTodoIdentifier(flags.plan)) && (flags.task === undefined || isTodoIdentifier(flags.task))) {

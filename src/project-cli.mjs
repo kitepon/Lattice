@@ -51,6 +51,7 @@ import {
 } from './todo-dispatch-shape.mjs';
 import { splitTouches } from './todo-declaration.mjs';
 import { readTodoRelationSummary } from './todo-relation-store.mjs';
+import { readWaitAlerts } from './todo-wait-graph.mjs';
 import { splitLabels } from './todo-split-labels.mjs';
 import { completeCreateInput, dropDefaultTaskKinds, explainFlagCommand, readAuthoringJsonFile, resolveTodoActor } from './todo-authoring-input.mjs';
 import { publicRefusalCode, withRefusalGuidance } from './cli-refusal-guidance.mjs';
@@ -472,6 +473,8 @@ export async function runSessionContext({ cwd, stdout, cliVersion, env = process
     independence,
     // ADR 0205 §7: additive; `todo` above is the status projection and keeps its exact shape
     ...(state.store === null || splitLabels(state.store).length === 0 ? {} : { labels: splitLabels(state.store) }),
+    // dfd-wait-graph.md: one index read, only when this chart is in a deadlock or has a broken wait
+    ...(state.store === null ? {} : await readWaitAlerts({ repoRoot: state.repoRoot, env, projectId: state.store.project_id }).then((alerts) => (alerts === null ? {} : { wait_alerts: alerts }))),
     turn: projectTurn({
       store: state.store, todo: state.todo, actor: resolveTodoActor(env),
       // 名乗れないときの理由はstatusが既に持つ（invalidはnext_action.reason、未初期化はstate）。
