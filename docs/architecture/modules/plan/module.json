@@ -6,7 +6,8 @@
   "external": false,
   "provides": [
     "contract: lattice CLI only (K1-K8, a102): charts list/source, chart set/repo, todo",
-    "Plan bindings and independence readiness"
+    "Plan bindings and independence readiness",
+    "purpose chain derivation (derivePurposeChain, planForwardEdges)"
   ],
   "uses": [
     {
@@ -137,6 +138,8 @@
     "src/todo-structure-store.mjs",
     "src/todo-structure-authoritative-observation.mjs",
     "src/todo-structure-presentation.mjs",
-    "src/todo-cli.mjs"
+    "src/todo-cli.mjs",
+    "src/todo-join-briefing.mjs",
+    "test/todo-join-briefing.test.mjs"
   ]
 }

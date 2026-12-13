@@ -9,10 +9,12 @@
   ],
   "uses": [],
   "source": [
+    "scripts/ci-scope.mjs",
     "scripts/verify-docs.mjs",
     "scripts/verify-packed-markdown.mjs",
     "scripts/markdown-link-targets.mjs",
     "test/documentation-ci-contract.test.mjs",
-    "test/markdown-link-targets.test.mjs"
+    "test/markdown-link-targets.test.mjs",
+    "test/run-ci.test.mjs"
   ]
 }

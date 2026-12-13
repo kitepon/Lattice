@@ -8,8 +8,9 @@ import { escapeHtmlAttribute, escapeHtmlText, noticesBannerHtml, phaseStatusLabe
 import { CSS, NESTED_CSS } from './todo-gantt-html-style.mjs';
 import { TODO_STRUCTURE_PRESENTATION_SCHEMA } from './todo-structure-presentation.mjs';
 import { splitLabelsOf } from './todo-split-labels.mjs';
+import { derivePurposeChain, planForwardEdges } from './todo-purpose-chain.mjs';
 
-export const TODO_GANTT_RENDERER_VERSION = 'lattice.todo_gantt_renderer.v21';
+export const TODO_GANTT_RENDERER_VERSION = 'lattice.todo_gantt_renderer.v22';
 export const TODO_GANTT_PROSE_MAX_BYTES = 8 * 1024 * 1024;
 export const TODO_GANTT_HTML_MAX_BYTES = 24 * 1024 * 1024;
 const PROSE_OMITTED_TEXT = '（表示上限のため省略）';
@@ -82,7 +83,7 @@ function normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, 
   const counted = new Set();
   let proseBytes = 0;
   // u03 D-gantt: prose over the budget is left out of the page (and counted here), never refused.
-  const omitted = { design_memo: 0, done_condition: 0, narrative: 0, notes: 0 };
+  const omitted = { design_memo: 0, done_condition: 0, purpose_chain: 0, narrative: 0, notes: 0 };
   const fits = (bytes) => {
     if (omitProse || proseBytes + bytes > TODO_GANTT_PROSE_MAX_BYTES) return false;
     proseBytes += bytes;
@@ -91,6 +92,7 @@ function normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, 
   for (const member of readModel.members) {
     const states = new Map(member.tasks.map((state) => [state.task_id, state]));
     const splitLabelOf = new Map(splitLabelsOf(member).map(({ task_id: id, label }) => [id, label]));
+    const forward = planForwardEdges(member.plan);
     for (const task of member.plan.tasks) {
       // retired（恒久除去）は図にも詳細パネルにも出さない。履歴と理由はsnapshot/journalが持つ。
       if (states.get(task.task_id)?.status === 'retired') continue;
@@ -104,6 +106,16 @@ function normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, 
         if (typeof task[field] !== 'string' || fits(Buffer.byteLength(task[field], 'utf8'))) continue;
         omitted[field] += 1;
         shownTask = { ...shownTask, [field]: PROSE_OMITTED_TEXT };
+      }
+      // ADR 0208: 目的の繋がり。purposeを持たないlegacy v1-v9のToDoはnullのまま（詳細欄が未登録と述べる）。
+      let purposeChain = null;
+      if (typeof task.purpose === 'string') {
+        purposeChain = derivePurposeChain(member.plan, task.task_id, [], forward);
+        const lines = [purposeChain.line, ...(purposeChain.additional_paths ?? []).map(({ line }) => line)];
+        if (!fits(lines.reduce((bytes, line) => bytes + Buffer.byteLength(line, 'utf8'), 0))) {
+          omitted.purpose_chain += 1;
+          purposeChain = { omitted: true };
+        }
       }
       // ToDos that share one narrative document count its bytes once.
       const documentKey = narrativeRef === null
@@ -125,7 +137,7 @@ function normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, 
         noteContext = null;
       }
       result.push({
-        ref, task: shownTask, state: states.get(task.task_id), narrativeRef, anchorOutcome, noteContext,
+        ref, task: shownTask, purposeChain, state: states.get(task.task_id), narrativeRef, anchorOutcome, noteContext,
         connections: connected.get(refKey(ref)) ?? [], splitLabel: splitLabelOf.get(task.task_id) ?? null,
       });
     }
@@ -134,8 +146,8 @@ function normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, 
   const notices = omittedCount === 0 ? [] : [{
     code: 'TODO_SCALE_EXCEEDED',
     message: omitProse
-      ? 'ページ全体の大きさが上限を超えたため、設計メモ・終了条件・作業記録を省いて描いています'
-      : '埋め込み文章が上限を超えたため、超えた分の設計メモ・終了条件・作業記録を省いて描いています',
+      ? 'ページ全体の大きさが上限を超えたため、目的・設計メモ・終了条件・作業記録を省いて描いています'
+      : '埋め込み文章が上限を超えたため、超えた分の目的・設計メモ・終了条件・作業記録を省いて描いています',
     detail: { prose_bytes: proseBytes, prose_limit: TODO_GANTT_PROSE_MAX_BYTES, omitted },
   }];
   return { sections: result, proseBytes, notices };
@@ -280,7 +292,7 @@ export function renderTodoGanttHtml({
     // u03 D-gantt: draw the page without the embedded prose; if it is still over, serve it with the notice.
     normalized = normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, true, connections);
     pageNotices = [...layoutNotices, { code: 'TODO_SCALE_EXCEEDED',
-      message: 'ページ全体の大きさが上限を超えたため、設計メモ・終了条件・作業記録を省いて描いています',
+      message: 'ページ全体の大きさが上限を超えたため、目的・設計メモ・終了条件・作業記録を省いて描いています',
       detail: { html_bytes: htmlBytes, html_limit: TODO_GANTT_HTML_MAX_BYTES } }];
     html = build(normalized, pageNotices);
     htmlBytes = Buffer.byteLength(html, 'utf8');

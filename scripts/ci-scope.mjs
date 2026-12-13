@@ -44,8 +44,8 @@ export function referencesIn(text, fromFile, modules = []) {
   for (const [, ref] of text.matchAll(relative)) {
     found.add(path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), ref)));
   }
-  // Tests also reach product code by repo path strings (spawned bins, url('src/x.mjs')).
-  for (const [, ref] of text.matchAll(/['"`/](?:\.\.\/)*((?:src|bin)\/[\w./-]+\.(?:mjs|cjs|js|json))/gu)) found.add(ref);
+  // Tests also reach product code and test/support helpers by repo path strings.
+  for (const [, ref] of text.matchAll(/['"`/](?:\.\.\/)*((?:src|bin|test\/support)\/[\w./-]+\.(?:mjs|cjs|js|json))/gu)) found.add(ref);
   // Path segments (path.join(ROOT, 'bin', 'lattice.mjs')): a literal equal to a module's basename
   // reaches every module of that name; a basename collision only over-selects, which is safe.
   for (const [, name] of text.matchAll(/['"`]([\w.-]+\.(?:mjs|cjs|js|json))['"`]/gu)) {
@@ -101,19 +101,25 @@ export function selectScope({ changed, tests, importers, isImported, functions =
   return { full: false, reason: reasons.join('; '), tests: selected, sensor, buildSensor };
 }
 
-/** Package file text without its release version, to tell a version bump from a dependency change. */
-export function withoutVersion(text) {
+/** Package file text without its release version (and optionally `files`), to tell metadata-only edits from dependency/script changes. */
+export function withoutVersion(text, { ignoreFiles = false } = {}) {
   const json = JSON.parse(text);
   delete json.version;
+  if (ignoreFiles) delete json.files;
   if (json.packages?.['']) delete json.packages[''].version;
   return JSON.stringify(json);
 }
 
-function versionOnly(base, file) {
+function versionOrFilesOnly(base, file) {
   const before = spawnSync('git', ['show', `${base}:${file}`], { cwd: repoRoot, encoding: 'utf8' });
   if (before.status !== 0) return false;
   try {
-    return withoutVersion(before.stdout) === withoutVersion(readFileSync(path.join(repoRoot, file), 'utf8'));
+    const after = readFileSync(path.join(repoRoot, file), 'utf8');
+    if (withoutVersion(before.stdout) === withoutVersion(after)) return 'version';
+    if (file === 'package.json' && withoutVersion(before.stdout, { ignoreFiles: true }) === withoutVersion(after, { ignoreFiles: true })) {
+      return 'files';
+    }
+    return false;
   } catch {
     return false;
   }
@@ -135,14 +141,27 @@ export async function computeCiScope(base, { allTests }) {
   const diff = spawnSync('git', ['diff', '--name-only', `${base}...HEAD`], { cwd: repoRoot, encoding: 'utf8' });
   if (diff.status !== 0) return { full: true, reason: 'comparison base unavailable', tests: allTests, sensor: true };
   let changed = diff.stdout.split('\n').filter(Boolean);
-  // A release bump changes only `version`: run what reads the package files, not the full gate.
-  const bumped = changed.filter((file) => /^package(-lock)?\.json$/u.test(file) && versionOnly(base, file));
-  // shortcut: a bump runs only suites that read the package files themselves; the bump changes no code, so the rest is unaffected, and this scoped run covers main's same tree.
+  // A release bump (`version`) or `package.json` `files`-only edit does not touch dependencies or scripts:
+  // run packaging/package-reading suites instead of falling back to the full gate.
+  const packageKinds = new Map();
+  for (const file of changed) {
+    if (/^package(-lock)?\.json$/u.test(file)) {
+      const kind = versionOrFilesOnly(base, file);
+      if (kind) packageKinds.set(file, kind);
+    }
+  }
+  const bumped = [...packageKinds.keys()];
+  const filesChanged = [...packageKinds.values()].includes('files');
   const texts = new Map();
   const graph = await referenceGraph((file, text) => {
     texts.set(file, text);
     if (bumped.length > 0 && allTests.includes(file.slice('test/'.length)) && /package(-lock)?\.json/u.test(text)) changed.push(file);
   });
+  if (filesChanged) {
+    for (const name of SCHEMA_TESTS) {
+      if (allTests.includes(name)) changed.push(`test/${name}`);
+    }
+  }
   changed = changed.filter((file) => !bumped.includes(file));
   return selectScope({ changed, tests: allTests, ...graph, functions: functionScope(base, texts) });
 }
@@ -168,9 +187,11 @@ function functionScope(base, texts) {
 
 /** Reverse reference graph over src/, bin/ and test/ of this checkout; `visit(file, text)` sees each file. */
 export async function referenceGraph(visit = () => {}) {
-  const modules = [...await listFiles('src', 'src'), ...await listFiles('bin', 'bin')];
+  const testFiles = await listFiles('test', 'test');
+  const supportModules = testFiles.filter((file) => file.startsWith('test/support/') && MODULE.test(file));
+  const modules = [...await listFiles('src', 'src'), ...await listFiles('bin', 'bin'), ...supportModules];
   const reverse = new Map();
-  for (const file of [...modules, ...await listFiles('test', 'test')]) {
+  for (const file of [...modules.filter((f) => !f.startsWith('test/')), ...testFiles]) {
     const text = await readFile(path.join(repoRoot, file), 'utf8');
     visit(file, text);
     for (const ref of referencesIn(text, file, modules)) {

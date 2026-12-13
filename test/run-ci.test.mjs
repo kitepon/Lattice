@@ -58,11 +58,33 @@ test('a CLI reached by path segments is in scope (PR #100 missed cli-stdout-epip
   assert.ok(scope.tests.includes('cli-stdout-epipe.test.mjs'), scope.reason);
 });
 
-test('a version-only package bump is told apart from a dependency change', async () => {
+test('a version-only or files-only package edit is told apart from a dependency change', async () => {
   const { withoutVersion } = await import('../scripts/ci-scope.mjs');
   const lock = (version, dep) => JSON.stringify({ name: 'x', version, packages: { '': { version }, 'node_modules/a': { version: dep } } });
   assert.equal(withoutVersion(lock('0.82.0', '1.0.0')), withoutVersion(lock('0.83.0', '1.0.0')));
   assert.notEqual(withoutVersion(lock('0.82.0', '1.0.0')), withoutVersion(lock('0.83.0', '1.0.1')));
+  const pkg = (version, files, scripts = { test: 'a' }) => JSON.stringify({ name: 'x', version, files, scripts });
+  assert.equal(
+    withoutVersion(pkg('0.128.0', ['bin/', 'src/']), { ignoreFiles: true }),
+    withoutVersion(pkg('0.129.0', ['bin/', 'src/', 'docs/schemas/v7.schema.json']), { ignoreFiles: true }),
+  );
+  assert.notEqual(
+    withoutVersion(pkg('0.128.0', ['bin/'], { test: 'a' }), { ignoreFiles: true }),
+    withoutVersion(pkg('0.128.0', ['bin/'], { test: 'b' }), { ignoreFiles: true }),
+  );
+});
+
+test('test/support helper changes stay scoped to referencing suites without triggering sensor', async () => {
+  const { referenceGraph, selectScope } = await import('../scripts/ci-scope.mjs');
+  const tests = ['plan-edit-advice.test.mjs', 'todo-join-briefing.test.mjs'];
+  const scope = selectScope({
+    changed: ['test/support/todo-add-fixture-run.cjs'],
+    tests,
+    ...await referenceGraph(),
+  });
+  assert.equal(scope.full, false, scope.reason);
+  assert.equal(scope.sensor, false, scope.reason);
+  assert.deepEqual(scope.tests, ['plan-edit-advice.test.mjs']);
 });
 
 test('a main push skips its full gate only when a three-OS green PR run (scoped or full) tested the same tree', async () => {

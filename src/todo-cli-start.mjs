@@ -15,6 +15,7 @@ import { relationView } from './todo-judgment.mjs';
 import { readTodoTaskRelations } from './todo-relation-store.mjs';
 import { planSplitHold, splitGuide } from './todo-split-start.mjs';
 import { cutCost } from './function-split-verify.mjs';
+import { taskBriefings } from './todo-join-briefing.mjs';
 import { readTodoStoreForReadiness } from './todo-cli-display.mjs';
 import { changedPathsSince, currentHeadSha } from './todo-cli-git.mjs';
 import { externalValidator } from './todo-cli-guidance.mjs';
@@ -261,7 +262,19 @@ export async function startTask({
   const started = await mutate({ repoRoot, env, planKey, taskId: resolvedTaskId, kind: 'start',
     payload: { override_reason: overrideReason }, advisory, noteContext,
     structureContext, featureContext, externalTasks: store.external_tasks ?? [] });
-  return withSplitGuide({ repoRoot, member, planKey, taskId: resolvedTaskId, started });
+  return withJoinBriefing({ repoRoot, env, planKey, taskId: resolvedTaskId, started: await withSplitGuide({ repoRoot, member, planKey, taskId: resolvedTaskId, started }) });
+}
+
+/** j3: a join-point / goal task gets its fail-open briefing on start (advice only: nothing here can refuse the start). */
+async function withJoinBriefing({ repoRoot, env, planKey, taskId, started }) {
+  if (started.kind !== 'start') return started;
+  const store = await readTodoStoreForReadiness({ repoRoot, env }).catch(() => null);
+  const briefings = store === null ? {} : await taskBriefings({ repoRoot, store, planKey, taskId, goal: true });
+  if (Object.keys(briefings).length === 0) return started;
+  const { result_digest: _digest, ...rest } = started;
+  const result = { ...rest, ...briefings, result_digest: '' };
+  result.result_digest = todoSelfDigest(result, 'result_digest');
+  return result;
 }
 
 /**
