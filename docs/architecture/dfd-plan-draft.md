@@ -52,7 +52,7 @@ Use either step independently. The first links an existing task, the second adds
 ```json
 {"schema":"lattice.plan_draft.v1","plan_key":"ship","steps":[
   {"goal":true,"task_id":"verify"},
-  {"goal":true,"task":{"task_id":"report","title":"Report","design_memo":"Publish the results"},
+  {"goal":true,"task":{"task_id":"report","title":"Report","kind":"task","design_memo":"Publish the results"},
    "result":{"capability":"Published report","acceptance":"Readers can open it"}}
 ]}
 ```
