@@ -548,6 +548,7 @@ export async function createSuccessorTodoPlan(options = {}) {
       // v6はphase無しv3へdesign_memoを追加した枝であり、phase世代より後という意味ではない。
       ['lattice.todo_plan.v4', 4], ['lattice.todo_plan.v5', 5], ['lattice.todo_plan.v6', 3],
       ['lattice.todo_plan.v7', 5], ['lattice.todo_plan.v8', 5], ['lattice.todo_plan.v9', 5],
+      ['lattice.todo_plan.v10', 5],
     ]);
     if (schemaRank.get(plan.schema) < schemaRank.get(previous.plan.schema)) {
       throw new TypeError(previous.plan.schema === 'lattice.todo_plan.v2'
@@ -555,20 +556,26 @@ export async function createSuccessorTodoPlan(options = {}) {
         ? 'todo plan schema cannot regress from v2 to v1'
         : 'todo plan schema cannot regress');
     }
-    if (['lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9'].includes(previous.plan.schema)
-      && !['lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9'].includes(plan.schema)) {
+    if (['lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(previous.plan.schema)
+      && !['lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(plan.schema)) {
       fail('REVISION_INVALID', 'design_memo_schema_downgrade', {
         predecessor_schema: previous.plan.schema, desired_schema: plan.schema,
       });
     }
-    if (['lattice.todo_plan.v8', 'lattice.todo_plan.v9'].includes(previous.plan.schema)
-      && !['lattice.todo_plan.v8', 'lattice.todo_plan.v9'].includes(plan.schema)) {
+    if (['lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(previous.plan.schema)
+      && !['lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(plan.schema)) {
       fail('REVISION_INVALID', 'done_condition_schema_downgrade', {
         predecessor_schema: previous.plan.schema, desired_schema: plan.schema,
       });
     }
-    if (previous.plan.schema === 'lattice.todo_plan.v9' && plan.schema !== 'lattice.todo_plan.v9') {
+    if (['lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(previous.plan.schema)
+      && !['lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(plan.schema)) {
       fail('REVISION_INVALID', 'function_split_schema_downgrade', {
+        predecessor_schema: previous.plan.schema, desired_schema: plan.schema,
+      });
+    }
+    if (previous.plan.schema === 'lattice.todo_plan.v10' && plan.schema !== 'lattice.todo_plan.v10') {
+      fail('REVISION_INVALID', 'purpose_schema_downgrade', {
         predecessor_schema: previous.plan.schema, desired_schema: plan.schema,
       });
     }

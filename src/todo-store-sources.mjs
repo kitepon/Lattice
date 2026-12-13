@@ -81,21 +81,27 @@ export async function verifyPhaseTodoRevisionSources(options = {}) {
 }
 
 export function stateMigrationFor(previous, revision) {
-  if (['lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9'].includes(previous.plan.schema)
-    && !['lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9']
+  if (['lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(previous.plan.schema)
+    && !['lattice.todo_plan.v6', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10']
       .includes(revision.desired_plan.schema)) {
     fail('REVISION_INVALID', 'design_memo_schema_downgrade', {
       predecessor_schema: previous.plan.schema, desired_schema: revision.desired_plan.schema,
     });
   }
-  if (['lattice.todo_plan.v8', 'lattice.todo_plan.v9'].includes(previous.plan.schema)
-    && !['lattice.todo_plan.v8', 'lattice.todo_plan.v9'].includes(revision.desired_plan.schema)) {
+  if (['lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(previous.plan.schema)
+    && !['lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(revision.desired_plan.schema)) {
     fail('REVISION_INVALID', 'done_condition_schema_downgrade', {
       predecessor_schema: previous.plan.schema, desired_schema: revision.desired_plan.schema,
     });
   }
-  if (previous.plan.schema === 'lattice.todo_plan.v9' && revision.desired_plan.schema !== 'lattice.todo_plan.v9') {
+  if (['lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(previous.plan.schema)
+    && !['lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(revision.desired_plan.schema)) {
     fail('REVISION_INVALID', 'function_split_schema_downgrade', {
+      predecessor_schema: previous.plan.schema, desired_schema: revision.desired_plan.schema,
+    });
+  }
+  if (previous.plan.schema === 'lattice.todo_plan.v10' && revision.desired_plan.schema !== 'lattice.todo_plan.v10') {
+    fail('REVISION_INVALID', 'purpose_schema_downgrade', {
       predecessor_schema: previous.plan.schema, desired_schema: revision.desired_plan.schema,
     });
   }

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Store：工程の目的 `purpose` を持てる plan `lattice.todo_plan.v10`（ADR 0208、ルドミラ）。ホストへの変更：有り（新しい plan の版）。v10 は v9 に必須の非空 `purpose`（`design_memo` と同じ長さ・制御文字の制限、`NO_PLAN` の逃げ道なし）を足したもので、v1〜v9 の plan は変わらず読め、`purpose` は `null` として見える。v10 から v9 以前へ戻す改訂は `purpose_schema_downgrade` で断る。古い席は v10 の plan を読むと `UNSUPPORTED_SCHEMA`（アップグレード案内）になり、**その Store の全ての plan が読めなくなる**。v10 を書く前に、全ての席を上げる。
+
 ## 0.128.0 — 2026-12-13
 
 Unified cross-chart materialized wait graph and deadlock detection (`lattice.wait_graph.v1`). [DFD #378](https://github.com/kitepon/Lattice/pull/378) · [Store #379](https://github.com/kitepon/Lattice/pull/379) · [Plan #382](https://github.com/kitepon/Lattice/pull/382)

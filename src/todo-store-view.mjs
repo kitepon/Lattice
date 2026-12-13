@@ -16,7 +16,7 @@ export function normalizeCheckoutEol(bytes) {
 
 export function isPhaseTodoPlanSchema(schema) {
   return ['lattice.todo_plan.v4', 'lattice.todo_plan.v5', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8',
-    'lattice.todo_plan.v9'].includes(schema);
+    'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(schema);
 }
 
 /** One finished-predecessor predicate for Store replay and readiness: done or retired (a13: retire deletes the task, so its edges count as gone). */
@@ -35,7 +35,7 @@ export function stepTodoReopenedPending(ids, event) {
 }
 
 export function isDecoupledPhaseTodoPlanSchema(schema) {
-  return ['lattice.todo_plan.v5', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9'].includes(schema);
+  return ['lattice.todo_plan.v5', 'lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10'].includes(schema);
 }
 
 // CLI側(migrate/plan create/最後のdone)が「終端重監査が要る」ことを通知するために
@@ -240,7 +240,7 @@ export function closedDisplayHistory({ store, trees }, { limit, before = null })
     const activity = member?.activity.get(taskId);
     return { tree_id: tree.tree_id, plan_key: planKey, task_id: taskId,
       title: task?.title ?? null, ...(task?.kind === 'bug' ? { kind: 'bug' } : {}), lane: task?.lane ?? null, phase_id: task?.phase_id ?? null,
-      parent_task_id: task?.parent_task_id ?? null, design_memo: task?.design_memo ?? null,
+      parent_task_id: task?.parent_task_id ?? null, design_memo: task?.design_memo ?? null, purpose: task?.purpose ?? null,
       done_condition: task?.done_condition ?? null, status: state?.status ?? null, done_at: state?.done_at ?? null,
       finished_at: state?.status === 'done' && state.done_at ? state.done_at : activity?.changed_at ?? null,
       activity: { changed_at: activity?.changed_at ?? null, started: activity?.started ?? null } };
