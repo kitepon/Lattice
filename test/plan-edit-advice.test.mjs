@@ -24,10 +24,10 @@ async function repo(context, seat) {
     const out = spawnSync(process.execPath, fixtureArgv(BIN, args), { cwd: root, encoding: 'utf8', env });
     return { status: out.status, out: out.stdout.trim() ? JSON.parse(out.stdout) : null, err: out.stderr };
   };
-  const task = (id) => ({ task_id: id, title: id, kind: 'task', design_memo: id + 'を作る。', lane: 'main', narrative_ref: null,
+  const task = (id) => ({ task_id: id, purpose: 'Reach a verified state the next step can build on', title: id, kind: 'task', design_memo: id + 'を作る。', lane: 'main', narrative_ref: null,
     narrative_anchor: null, compile_binding: null, parent_task_id: null, phase_id: 'p' });
   const ref = (id) => ({ task_id: id });
-  await writeFile(path.join(root, 'plan.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v4', project_id: 'x',
+  await writeFile(path.join(root, 'plan.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v7', project_id: 'x',
     plan_key: 'ship', plan_version: 'v1', actor: { host: 'f', session: 'f', agent: 'f' }, recorded_at: new Date().toISOString(),
     tasks: ['lab', 'old', 'goal', 'live'].map(task),
     phases: [{ phase_id: 'p', title: 'p', gate_policy: 'heavy', predecessor_phase_ids: [], required_evidence_slots: ['proof'] }],
@@ -68,8 +68,8 @@ test('plan revise and a draft preview carry the same advisory', async (context) 
   const { run, root } = await repo(context, 'bot-chart-rep');
   const shown = run(['plan', 'show', 'ship']).out;
   const desired = {
-    schema: 'lattice.plan_create_input.v4', project_id: 'x', plan_key: 'ship', plan_version: 'v1',
-    tasks: shown.tasks.map(({ task_id: id }) => ({ task_id: id, title: id, kind: 'task', design_memo: id + 'を作る。', lane: 'main', phase_id: 'p' })),
+    schema: 'lattice.plan_create_input.v7', project_id: 'x', plan_key: 'ship', plan_version: 'v1',
+    tasks: shown.tasks.map(({ task_id: id }) => ({ task_id: id, purpose: 'Reach a verified state the next step can build on', title: id, kind: 'task', design_memo: id + 'を作る。', lane: 'main', phase_id: 'p' })),
     phases: [{ phase_id: 'p', title: 'p' }],
     hard_dependencies: [{ from: { task_id: 'lab' }, to: { task_id: 'old' } }], // old -> goal is gone
   };
@@ -99,7 +99,7 @@ test('missing evidence alone is never handed off as a retirement candidate', asy
 test('todo done returns the affected work and who to tell; the identical planned result needs recorded evidence, never evidence alone, and scope stays distinct', async (context) => {
   const { run, root } = await repo(context, 'bot-chart-rep');
   const goal = { purpose: 'p', outcome: 'o', acceptance: 'a' };
-  const task = (id) => ({ task_id: id, title: id, kind: 'task', design_memo: id + 'を作る。' });
+  const task = (id) => ({ task_id: id, purpose: 'Reach a verified state the next step can build on', title: id, kind: 'task', design_memo: id + 'を作る。' });
   const res = (cap, acc) => ({ capability: cap, acceptance: acc });
   await writeFile(path.join(root, 'd.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'twin', goal,
     final: { task: task('goal'), result: res('goal', 'goal ok') },
@@ -128,7 +128,7 @@ test('todo done returns the affected work and who to tell; the identical planned
 test('a duplicate handoff names the real provider tasks, never a result id as a task; observation-only duplicates have no task to change', async (context) => {
   const { run, root } = await repo(context, 'bot-chart-rep');
   const res = { capability: 'same capability', acceptance: 'same acceptance' };
-  const task = (id) => ({ task_id: id, title: id, kind: 'task', design_memo: id + 'を作る。' });
+  const task = (id) => ({ task_id: id, purpose: 'Reach a verified state the next step can build on', title: id, kind: 'task', design_memo: id + 'を作る。' });
   await writeFile(path.join(root, 'd.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dup',
     goal: { purpose: 'p', outcome: 'o', acceptance: 'a' }, final: { task: task('goal'), result: { capability: 'goal', acceptance: 'goal ok' } },
     steps: [{ before: 'goal', task: task('stable'), result: { ...res, feature_id: 'current-capability' } },

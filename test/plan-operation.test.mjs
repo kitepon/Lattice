@@ -107,7 +107,7 @@ test('addressed CLI observations and writes across fresh processes via a linked 
 
 test('final-only draft and revision freeze history and declarations', async (t) => {
   const { root, write, show, run } = await fixture(t);
-  const step = (id) => ({ task: { task_id: id, title: id, kind: 'task', design_memo: 'NO_PLAN', lane: 'approval-box' },
+  const step = (id) => ({ task: { task_id: id, purpose: 'Reach a verified state the next step can build on', title: id, kind: 'task', design_memo: 'NO_PLAN', lane: 'approval-box' },
     result: { capability: id, acceptance: 'verified' } });
   const draft = async (input, status) => {
     await writeFile(path.join(root, 'draft.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1',

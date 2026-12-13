@@ -28,7 +28,7 @@ async function workspace(t) {
   const cli = (args, cwd = root) => run(cwd, args, config);
   const printed = JSON.parse(cli(['plan', 'create', '--template', '--json']).stdout);
   // The template's memos are blank; the author writes them (memo-no-fabrication).
-  const template = { ...printed, tasks: printed.tasks.map((task) => ({ ...task, design_memo: 'NO_PLAN' })) };
+  const template = { ...printed, tasks: printed.tasks.map((task) => ({ ...task, purpose: 'Reach a verified state the next step can build on', design_memo: 'NO_PLAN' })) };
   const write = async (name, value) => {
     await writeFile(path.join(root, name), `${JSON.stringify(value)}\n`);
     return name;

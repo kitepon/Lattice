@@ -187,12 +187,12 @@ const isRecord = (value) => value !== null && typeof value === 'object' && !Arra
 const isPathList = (list) => list === undefined || (Array.isArray(list) && list.every((entry) => typeof entry === 'string' && entry.trim() !== ''));
 
 /**
- * Plan input v6 (ADR 0204 §6): `tasks[].touches {owns, reads}` is read here and goes to the witness set only.
+ * Plan input v6/v7 (ADR 0204 §6; v7 = v6 + purpose): `tasks[].touches {owns, reads}` is read here and goes to the witness set only.
  * Returns the input as v5 without `touches`, so the stored plan and its digest are the v5 ones, plus the claims to declare
  * (`{task_id, owns[], reads[]}`; a task whose lists are both empty claims nothing and is left out). `pointer` prefixes a refusal.
  */
 export function splitTouches(input, pointer = '', includeEmpty = false) {
-  if (input?.schema !== 'lattice.plan_create_input.v6' || !Array.isArray(input.tasks)) return { input, touches: [] };
+  if (!['lattice.plan_create_input.v6', 'lattice.plan_create_input.v7'].includes(input?.schema) || !Array.isArray(input.tasks)) return { input, touches: [] };
   const touches = [];
   const tasks = input.tasks.map((task, index) => {
     if (!isRecord(task) || !('touches' in task)) return task;
@@ -208,7 +208,8 @@ export function splitTouches(input, pointer = '', includeEmpty = false) {
     if (owns.length + reads.length > 0 || (includeEmpty && (claim.owns || claim.reads))) touches.push({ task_id: rest.task_id, owns, reads });
     return rest;
   });
-  return { input: { ...input, schema: 'lattice.plan_create_input.v5', tasks }, touches };
+  // v6 is stored as v5; v7 keeps its schema (it only adds the task purpose to v6).
+  return { input: { ...input, schema: input.schema === 'lattice.plan_create_input.v7' ? input.schema : 'lattice.plan_create_input.v5', tasks }, touches };
 }
 
 /**

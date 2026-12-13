@@ -31,7 +31,8 @@ function run(root, args) {
 }
 
 const GOAL = { purpose: '利用者が結果を受け取る。', outcome: '結果が届く。', acceptance: '届いたことを観測できる。' };
-const task = (id, extra = {}) => ({ task_id: id, title: id, kind: 'task', design_memo: `${id}を作る。`, ...extra });
+const task = (id, extra = {}) => ({ task_id: id, purpose: 'Reach a verified state the next step can build on', title: id, kind: 'task', design_memo: `${id}を作る。`, ...extra });
+const legacyTask = (id) => { const { purpose, ...rest } = task(id); return rest; };
 const result = (name) => ({ capability: `${name}の結果`, acceptance: `${name}を確認できる`});
 
 async function draft(root, name, value) {
@@ -106,7 +107,7 @@ test('legacy plan without a recorded chain: author starts at a task, nothing els
   const root = await repo(context);
   await writeFile(path.join(root, 'plain.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v4',
     project_id: 'x', plan_key: 'old', plan_version: 'v1', actor: ACTOR, recorded_at: new Date().toISOString(),
-    tasks: ['a', 'b', 'c'].map((id) => ({ ...task(id), lane: 'main', narrative_ref: null, narrative_anchor: null,
+    tasks: ['a', 'b', 'c'].map((id) => ({ ...legacyTask(id), lane: 'main', narrative_ref: null, narrative_anchor: null,
       compile_binding: null, parent_task_id: null, phase_id: 'p' })),
     phases: [{ phase_id: 'p', title: 'p', gate_policy: 'heavy', predecessor_phase_ids: [], required_evidence_slots: ['proof'] }],
     hard_dependencies: [{ from: { task_id: 'a' }, to: { task_id: 'b' } }, { from: { task_id: 'b' }, to: { task_id: 'c' } }],
@@ -173,7 +174,7 @@ test('a plan that carries function-split metadata (v9) is revised by a draft and
   const published = run(root, ['plan', 'backchain', '--draft', 'rev.json']);
   assert.equal(published.status, 0, JSON.stringify(published.err));
   const after = run(root, ['plan', 'show', 'dev']).out;
-  assert.equal(after.plan_schema, 'lattice.todo_plan.v9');
+  assert.equal(after.plan_schema, 'lattice.todo_plan.v10'); // a draft that states purposes upgrades the legacy plan (ADR 0208)
   assert.deepEqual(after.tasks.map(({ task_id: id }) => id).sort(), [...before.tasks.map(({ task_id: id }) => id), 'V'].sort());
   assert.equal(after.tasks.find(({ task_id: id }) => id === 'U').state, 'in-progress');
 });
@@ -181,7 +182,7 @@ test('a plan that carries function-split metadata (v9) is revised by a draft and
 async function legacy(root, key, tasks, edges, joins = []) {
   await writeFile(path.join(root, key + '.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v4',
     project_id: 'x', plan_key: key, plan_version: 'v1', actor: ACTOR, recorded_at: new Date().toISOString(),
-    tasks: tasks.map((id) => ({ ...task(id), lane: 'main', narrative_ref: null, narrative_anchor: null,
+    tasks: tasks.map((id) => ({ ...legacyTask(id), lane: 'main', narrative_ref: null, narrative_anchor: null,
       compile_binding: null, parent_task_id: null, phase_id: 'p' })),
     phases: [{ phase_id: 'p', title: 'p', gate_policy: 'heavy', predecessor_phase_ids: [], required_evidence_slots: ['proof'] }],
     hard_dependencies: edges.map(([from, to]) => ({ from: { task_id: from }, to: { task_id: to } })),
@@ -289,9 +290,9 @@ test('a task a light edit added to a bound plan (empty chain entry) can still be
   assert.equal(run(root, ['plan', 'backchain', '--draft', 'base.json']).status, 0);
   // a light revision adds a task to the bound plan: its chain entry provides nothing
   const shown = run(root, ['plan', 'show', 'maint']).out;
-  const tasks = [...shown.tasks.map(({ task_id: id, title, lane, phase_id: ph, design_memo: memo }) => ({ task_id: id, title, lane, phase_id: ph, kind: 'task', design_memo: memo })),
-    { task_id: 'extra', title: 'extra', lane: 'main', phase_id: 'main', kind: 'task', design_memo: 'extra memo' }];
-  await writeFile(path.join(root, 'rev.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v5', plan_key: 'maint',
+  const tasks = [...shown.tasks.map(({ task_id: id, purpose, title, lane, phase_id: ph, design_memo: memo }) => ({ task_id: id, purpose, title, lane, phase_id: ph, kind: 'task', design_memo: memo })),
+    { task_id: 'extra', purpose: 'Reach a verified state the next step can build on', title: 'extra', lane: 'main', phase_id: 'main', kind: 'task', design_memo: 'extra memo' }];
+  await writeFile(path.join(root, 'rev.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v7', plan_key: 'maint',
     phases: shown.phases.map(({ phase_id: id, title }) => ({ phase_id: id, title })), tasks, hard_dependencies: shown.hard_dependencies }));
   const revised = run(root, ['plan', 'revise', '--input', path.join(root, 'rev.json'), '--json']);
   assert.equal(revised.status, 0, JSON.stringify(revised.err));

@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 
 import { relationView } from './todo-judgment.mjs';
 
+/** ADR 0208: the mechanical purpose of a Lattice-authored split-hold task (v10 plans carry one on every task). */
+export const SPLIT_HOLD_PURPOSE = '競合している関数境界を先に分離し、後続の並列工程が互いの変更を壊さず同時着手できる状態にする';
 const compare = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 const FINISHED = new Set(['done', 'retired']);
 const rangesOverlap = (left, right) => !(left.end_line < right.start_line || right.end_line < left.start_line);
@@ -85,7 +87,8 @@ export function planSplitHold({ member, taskId, read }) {
     const mark = { path: found.path, symbol: found.symbol, start_line: found.start_line, end_line: found.end_line,
       members: [...owners, taskId].sort(compare) };
     const lead = byId.get(owners[0]);
-    tasks.push({ task_id: id, title: `Split ${found.path}#${found.symbol}`, lane: lead.lane, phase_id: lead.phase_id, kind: 'task',
+    tasks.push({ task_id: id, ...(plan.schema === 'lattice.todo_plan.v10' ? { purpose: SPLIT_HOLD_PURPOSE } : {}),
+      title: `Split ${found.path}#${found.symbol}`, lane: lead.lane, phase_id: lead.phase_id, kind: 'task',
       design_memo: `Added by Lattice (ADR 0205): ${owners.join(', ')} (lane ${lead.lane}) is in progress and ${taskId} (lane ${self.lane}) is starting,`
         + ` both writing ${found.path}#${found.symbol}. ${taskId} waits for this task.\n\n${splitGuide({ planKey, taskId: id, mark })}` });
     for (const owner of owners) edge(id, owner);

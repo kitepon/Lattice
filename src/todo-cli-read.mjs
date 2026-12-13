@@ -17,6 +17,7 @@ import { readTodoStoreForReadiness } from './todo-cli-display.mjs';
 import { changedPathsSince, currentHeadSha } from './todo-cli-git.mjs';
 import { readNoteTextInput, selectMembers, selectNoteTask } from './todo-cli-input.mjs';
 import { designMemoProjection, taskRelations } from './todo-cli-start.mjs';
+import { derivePurposeChain, liveInPlanEdges } from './todo-purpose-chain.mjs';
 import { waitersFields } from './todo-cli-waiters.mjs';
 
 export async function status({ repoRoot, env }) {
@@ -90,6 +91,9 @@ export async function todoDetail({ repoRoot, env, planKey, taskId }) {
     task: { ...task, done_condition: task.done_condition ?? null,
       added: (await readTodoTaskAdded({ repoRoot, member }).catch(() => new Map())).get(task.task_id) ?? null },
     design_memo: designMemoProjection(task),
+    // ADR 0208: why the task exists and the one-line route to the goal task (live in-plan edges, so a new predecessor shows at once)
+    purpose: task.purpose ?? null,
+    purpose_chain: derivePurposeChain(member.plan, task.task_id, liveInPlanEdges(store, member.plan)),
     state,
     prerequisites: taskPrerequisites(store, member, task.task_id),
     ...await taskWaiters(store, env, planKey, task.task_id),

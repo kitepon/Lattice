@@ -5,6 +5,7 @@ import {
 } from './todo-contracts.mjs';
 import { TodoStoreError } from './todo-store.mjs';
 import { completeCreateInput } from './todo-authoring-input.mjs';
+import { explainPurpose, purposeRefusal } from './todo-purpose-chain.mjs';
 import {
   BACKCHAIN_SCHEMA, existingReferenceProblem, readPlanBackchainBinding, sortFindings, taskSignature,
 } from './plan-backchain.mjs';
@@ -13,11 +14,10 @@ import {
 // this module only normalizes them into the existing backchain chain + create-shaped authoring. It reads
 // the Store through the caller's member and writes nothing; publication stays in runPlanBackchain.
 export const DRAFT_SCHEMA = 'lattice.plan_draft.v1';
-const CREATE_SCHEMA = 'lattice.plan_create_input.v4';
+const CREATE_SCHEMA = 'lattice.plan_create_input.v7';
 const KEYS = ['schema', 'project_id', 'plan_key', 'plan_version', 'base_plan_version', 'actor', 'recorded_at',
   'goal', 'phases', 'final', 'steps', 'observations', 'retire', 'continuity', 'context'];
 const MAX_TEXT_BYTES = 16_384; // protects: one text field of an authoring input (memory/store line size), not a count of anything
-const DONE_PLANS = ['lattice.todo_plan.v8', 'lattice.todo_plan.v9'];
 
 function fail(reason, pointer, detail = {}) {
   throw new TodoStoreError('PLAN_BACKCHAIN_INVALID', reason, undefined, { pointer, ...detail });
@@ -47,12 +47,15 @@ function result(value, pointer, withId) {
 }
 
 function newTask(task, pointer) {
-  only(task, ['task_id', 'title', 'lane', 'design_memo', 'phase_id', 'done', 'reason', 'owns', 'reads', 'kind'], pointer, ['task_id', 'title', 'design_memo']);
+  only(task, ['task_id', 'purpose', 'title', 'lane', 'design_memo', 'phase_id', 'done', 'reason', 'owns', 'reads', 'kind'], pointer, ['task_id', 'purpose', 'title', 'design_memo']);
   const names = (value) => value === undefined || typeof value === 'string' || (Array.isArray(value) && value.every((v) => typeof v === 'string'));
   if (!isTodoTaskKind(task.kind)) {
     fail('draft_task_invalid', `${pointer}/kind`, { expected: ['task', 'bug'], actual: task.kind ?? null,
       next_action: 'Set kind to "task" (normal work) or "bug" (bug, incident, rejection or vulnerability fix).' });
   }
+  // ADR 0208: the purpose gate runs before the shape checks below so a missing or work-restating purpose is named at its own pointer.
+  const violation = explainPurpose(task);
+  if (violation !== null) throw purposeRefusal(violation, `${pointer}/purpose`);
   if (!isTodoIdentifier(task.task_id) || !text(task.title) || !text(task.design_memo)
     || (task.done !== undefined && !text(task.done)) || (task.reason !== undefined && !text(task.reason))
     || !names(task.owns) || !names(task.reads)) fail('draft_task_invalid', pointer);
@@ -107,7 +110,8 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
   const taskState = new Map((member?.tasks ?? []).map((t) => [t.task_id, t.status]));
   const added = [];
   const stepContext = [];
-  const doneField = plan !== null && DONE_PLANS.includes(plan.schema);
+  // A draft always writes the current plan version (v10: done_condition and purpose are fields of every task).
+  const doneField = true;
   const defaultPhase = draft.phases?.[0]?.phase_id ?? 'main';
 
   // A join (task waits for several) is a consumption too: its `after` tasks serve the task that waits.
@@ -183,7 +187,7 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
       added.push({ task_id: task.task_id, title: task.title, design_memo: task.design_memo, reason: task.reason ?? null, owns: task.owns, reads: task.reads });
       const phaseId = task.phase_id ?? phase;
       const memo = doneField || task.done === undefined ? task.design_memo : `${task.design_memo}\n完了条件: ${task.done}`;
-      tasks.set(task.task_id, { task_id: task.task_id, title: task.title, lane: task.lane ?? 'main',
+      tasks.set(task.task_id, { task_id: task.task_id, purpose: task.purpose, title: task.title, lane: task.lane ?? 'main',
         design_memo: memo, narrative_ref: null, narrative_anchor: null, compile_binding: null,
         parent_task_id: null, phase_id: phaseId,
         ...(doneField ? { done_condition: task.done ?? null } : {}),
@@ -470,13 +474,13 @@ async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope, e
 export async function draftTemplate({ repoRoot, member, store }) {
   const projectId = store?.project_id ?? (await import('./project-cli.mjs')).identifierFromRepoRoot(repoRoot, 'project');
   const step = { before: '<downstream task id already in the plan or an earlier step>',
-    task: { task_id: '<new task id>', title: '<title>', kind: '<task | bug>', design_memo: '<what to do>', done: '<completion condition>', lane: '<lane, optional>', phase_id: '<phase, optional>', reason: '<why it is added, optional>', owns: [], reads: [] },
+    task: { task_id: '<new task id>', purpose: '<the state reached for the next task or user once this is done; what breaks without it. Not the work steps>', title: '<title>', kind: '<task | bug>', design_memo: '<what to do>', done: '<completion condition>', lane: '<lane, optional>', phase_id: '<phase, optional>', reason: '<why it is added, optional>', owns: [], reads: [] },
     result: { capability: '<what the downstream task needs from this one>', acceptance: '<how to tell it is there>' },
     after: ['<existing upstream task id to link, optional>'], unlink: [] };
   if (member === null || member === undefined) {
     return { schema: DRAFT_SCHEMA, project_id: projectId, plan_key: '<plan key>',
       goal: { purpose: '<why>', outcome: '<final result>', acceptance: '<how the goal is judged>' },
-      final: { task: { task_id: '<goal task id>', title: '<title>', design_memo: '<what to do>', done: '<completion condition>' },
+      final: { task: { task_id: '<goal task id>', purpose: '<the state reached for the user once the goal is done; what breaks without it. Not the work steps>', title: '<title>', design_memo: '<what to do>', done: '<completion condition>' },
         result: { capability: '<the observable result>', acceptance: '<how to tell it is there>' } },
       steps: [step], observations: [] };
   }

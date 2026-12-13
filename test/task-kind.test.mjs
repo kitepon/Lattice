@@ -40,7 +40,7 @@ test('plan create / revise / show / display read / display history support task 
   await writeFile(badPath, JSON.stringify({
     plan_key: 'p1',
     phases: [{ phase_id: 'ph1', title: 'Phase 1' }],
-    tasks: [{ task_id: 't1', title: 'Bad kind', kind: 'chore', phase_id: 'ph1', design_memo: 'memo' }],
+    tasks: [{ task_id: 't1', purpose: 'Reach a verified state the next step can build on', title: 'Bad kind', kind: 'chore', phase_id: 'ph1', design_memo: 'memo' }],
   }));
   const bad = run(root, ['plan', 'create', '--input', 'bad.json', '--json']);
   assert.notEqual(bad.status, 0);
@@ -51,7 +51,7 @@ test('plan create / revise / show / display read / display history support task 
   for (const [name, extra] of [['omitted', {}], ['null', { kind: null }]]) {
     await writeFile(path.join(root, name + '.json'), JSON.stringify({
       plan_key: 'p1', phases: [{ phase_id: 'ph1', title: 'Phase 1' }],
-      tasks: [{ task_id: 't1', title: 'No kind', phase_id: 'ph1', design_memo: 'memo', ...extra }],
+      tasks: [{ task_id: 't1', purpose: 'Reach a verified state the next step can build on', title: 'No kind', phase_id: 'ph1', design_memo: 'memo', ...extra }],
     }));
     const refused = run(root, ['plan', 'create', '--input', name + '.json', '--json']);
     assert.notEqual(refused.status, 0, name);
@@ -65,9 +65,9 @@ test('plan create / revise / show / display read / display history support task 
     plan_key: 'p1',
     phases: [{ phase_id: 'ph1', title: 'Phase 1' }],
     tasks: [
-      { task_id: 't1', title: 'Fix crash', kind: 'bug', phase_id: 'ph1', design_memo: 'prove upstream cause' },
-      { task_id: 't2', title: 'Explicit normal', kind: 'task', phase_id: 'ph1', design_memo: 'normal work' },
-      { task_id: 't3', title: 'Second normal', kind: 'task', phase_id: 'ph1', design_memo: 'default normal work' },
+      { task_id: 't1', purpose: 'Reach a verified state the next step can build on', title: 'Fix crash', kind: 'bug', phase_id: 'ph1', design_memo: 'prove upstream cause' },
+      { task_id: 't2', purpose: 'Reach a verified state the next step can build on', title: 'Explicit normal', kind: 'task', phase_id: 'ph1', design_memo: 'normal work' },
+      { task_id: 't3', purpose: 'Reach a verified state the next step can build on', title: 'Second normal', kind: 'task', phase_id: 'ph1', design_memo: 'default normal work' },
     ],
   }));
   const created = run(root, ['plan', 'create', '--input', 'create.json', '--json']);
@@ -95,9 +95,9 @@ test('plan create / revise / show / display read / display history support task 
     plan_key: 'p1',
     phases: [{ phase_id: 'ph1', title: 'Phase 1' }],
     tasks: [
-      { task_id: 't1', title: 'Fix crash', kind: 'task', phase_id: 'ph1', design_memo: 'prove upstream cause' },
-      { task_id: 't2', title: 'Explicit normal', kind: 'task', phase_id: 'ph1', design_memo: 'normal work' },
-      { task_id: 't3', title: 'Second normal', kind: 'bug', phase_id: 'ph1', design_memo: 'default normal work' },
+      { task_id: 't1', purpose: 'Reach a verified state the next step can build on', title: 'Fix crash', kind: 'task', phase_id: 'ph1', design_memo: 'prove upstream cause' },
+      { task_id: 't2', purpose: 'Reach a verified state the next step can build on', title: 'Explicit normal', kind: 'task', phase_id: 'ph1', design_memo: 'normal work' },
+      { task_id: 't3', purpose: 'Reach a verified state the next step can build on', title: 'Second normal', kind: 'bug', phase_id: 'ph1', design_memo: 'default normal work' },
     ],
   }));
   const revised = run(root, ['plan', 'revise', '--input', 'revise.json', '--json']);
@@ -105,7 +105,7 @@ test('plan create / revise / show / display read / display history support task 
 
   await writeFile(path.join(root, 'revise-nokind.json'), JSON.stringify({
     plan_key: 'p1', phases: [{ phase_id: 'ph1', title: 'Phase 1' }],
-    tasks: [{ task_id: 't1', title: 'Fix crash', phase_id: 'ph1', design_memo: 'prove upstream cause' }],
+    tasks: [{ task_id: 't1', purpose: 'Reach a verified state the next step can build on', title: 'Fix crash', phase_id: 'ph1', design_memo: 'prove upstream cause' }],
   }));
   const reviseRefused = run(root, ['plan', 'revise', '--input', 'revise-nokind.json', '--json']);
   assert.notEqual(reviseRefused.status, 0);
@@ -142,12 +142,12 @@ test('plan backchain --draft supports kind: "bug" on new and existing plans and 
     plan_key: 'inc',
     goal: { purpose: 'p', outcome: 'o', acceptance: 'a' },
     final: {
-      task: { task_id: 'verify', title: 'Verify', kind: 'task', design_memo: 'verify fix' },
+      task: { task_id: 'verify', purpose: 'Reach a verified state the next step can build on', title: 'Verify', kind: 'task', design_memo: 'verify fix' },
       result: { capability: 'verified', acceptance: 'green' },
     },
     steps: [{
       before: 'verify',
-      task: { task_id: 'fix1', title: 'Fix', kind: 'invalid', design_memo: 'fix root cause' },
+      task: { task_id: 'fix1', purpose: 'Reach a verified state the next step can build on', title: 'Fix', kind: 'invalid', design_memo: 'fix root cause' },
       result: { capability: 'fixed', acceptance: 'tested' },
     }],
   }));
@@ -169,12 +169,12 @@ test('plan backchain --draft supports kind: "bug" on new and existing plans and 
     plan_key: 'inc',
     goal: { purpose: 'p', outcome: 'o', acceptance: 'a' },
     final: {
-      task: { task_id: 'verify', title: 'Verify', kind: 'task', design_memo: 'verify fix' },
+      task: { task_id: 'verify', purpose: 'Reach a verified state the next step can build on', title: 'Verify', kind: 'task', design_memo: 'verify fix' },
       result: { capability: 'verified', acceptance: 'green' },
     },
     steps: [{
       before: 'verify',
-      task: { task_id: 'fix1', title: 'Fix 1', kind: 'bug', design_memo: 'fix root cause' },
+      task: { task_id: 'fix1', purpose: 'Reach a verified state the next step can build on', title: 'Fix 1', kind: 'bug', design_memo: 'fix root cause' },
       result: { capability: 'fixed', acceptance: 'tested' },
     }],
   }));
@@ -195,7 +195,7 @@ test('plan backchain --draft supports kind: "bug" on new and existing plans and 
     plan_key: 'inc',
     steps: [{
       before: 'verify',
-      task: { task_id: 'root2', title: 'Root cause removal', kind: 'bug', design_memo: 'remove stopgap' },
+      task: { task_id: 'root2', purpose: 'Reach a verified state the next step can build on', title: 'Root cause removal', kind: 'bug', design_memo: 'remove stopgap' },
       result: { capability: 'clean', acceptance: 'no stopgap' },
     }],
   }));
@@ -210,7 +210,7 @@ test('plan backchain --draft supports kind: "bug" on new and existing plans and 
 });
 
 test('create schemas and CLI agree on task kind and preserve ordinary input digests', async () => {
-  for (const version of [4, 5, 6]) {
+  for (const version of [4, 5, 6, 7]) {
     const schema = 'lattice.plan_create_input.v' + version;
     const file = new URL('../docs/schemas/' + schema + '.schema.json', import.meta.url);
     const { $defs: { task } } = JSON.parse(await readFile(file, 'utf8'));
@@ -218,7 +218,7 @@ test('create schemas and CLI agree on task kind and preserve ordinary input dige
     assert.deepEqual(task.properties.kind.enum, ['task', 'bug']);
     const complete = (extra) => completeCreateInput(splitTouches({
       schema, plan_key: 'p1', phases: [{ phase_id: 'ph1', title: 'Phase' }],
-      tasks: [{ task_id: 't1', title: 'Fix', design_memo: 'memo', phase_id: 'ph1', ...extra }],
+      tasks: [{ task_id: 't1', ...(version === 7 ? { purpose: 'Reach a verified state the next step can build on' } : {}), title: 'Fix', design_memo: 'memo', phase_id: 'ph1', ...extra }],
     }).input, { env: ENV, now: new Date(0), projectId: 'test', planVersion: 'v1' });
     const ordinary = complete({ kind: 'task' });
     validatePlanCreateInput(ordinary);
@@ -240,7 +240,7 @@ test('plans stored before kind was required still read and display without kind'
   const root = await makeRepo(t);
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
     plan_key: 'old', phases: [{ phase_id: 'ph1', title: 'Phase 1' }],
-    tasks: [{ task_id: 't1', title: 'Old normal', kind: 'task', phase_id: 'ph1', design_memo: 'stored without kind' }],
+    tasks: [{ task_id: 't1', purpose: 'Reach a verified state the next step can build on', title: 'Old normal', kind: 'task', phase_id: 'ph1', design_memo: 'stored without kind' }],
   }));
   assert.equal(run(root, ['plan', 'create', '--input', 'plan.json', '--json']).status, 0);
   // The stored task has no kind field; every reader keeps working and a light revision (todo update) re-states it.

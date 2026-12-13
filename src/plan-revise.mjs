@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { canonicalizeTodoArtifact, exactRecord, isTodoIdentifier, todoSelfDigest } from './todo-contracts.mjs';
 import { gitSync } from './git-process.mjs';
+import { derivePurposeChains, legacyCarriedTaskIds, planForwardEdges } from './todo-purpose-chain.mjs';
 import { completeCreateInput, dropDefaultTaskKinds, readAuthoringJsonFile, resolveTodoActor } from './todo-authoring-input.mjs';
 import { validatePlanCreateInput } from './project-cli.mjs';
 import {
@@ -21,7 +22,7 @@ import { phaseTodoRevisionPlanVersion, validatePhaseTodoRevision } from './todo-
 export { validateBindingCarry } from './plan-binding-carry.mjs';
 
 const INPUT_SCHEMA = 'lattice.plan_revise_input.v1';
-const LIGHT_PLAN_SCHEMAS = ['lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9'];
+const LIGHT_PLAN_SCHEMAS = ['lattice.todo_plan.v7', 'lattice.todo_plan.v8', 'lattice.todo_plan.v9', 'lattice.todo_plan.v10'];
 
 function fail(reason, pointer, detail = {}) {
   throw new TodoStoreError('INPUT_INVALID', reason, undefined, { pointer, ...detail });
@@ -194,7 +195,7 @@ export function resolvePlanRevision({ member, input, env = process.env, now = ne
   const completed = completeCreateInput(input.desired, {
     env, now, projectId: member?.plan.project_id, planVersion: member?.plan.plan_version,
   });
-  try { validatePlanCreateInput(completed); }
+  try { validatePlanCreateInput(completed, { carriedLegacy: legacyCarriedTaskIds(member.plan, completed.tasks) }); }
   catch (error) {
     if (typeof error?.detail?.pointer === 'string') {
       error.detail.pointer = `/desired${error.detail.pointer === '/' ? '' : error.detail.pointer}`;
@@ -203,11 +204,16 @@ export function resolvePlanRevision({ member, input, env = process.env, now = ne
   }
   const desired = dropDefaultTaskKinds(completed);
   // 軽量改訂は設計メモを持つ現行plan(v7/v8)の後継を作る。v1〜v3入力は新規作成だけに使える。
-  if (!['lattice.plan_create_input.v4', 'lattice.plan_create_input.v5'].includes(desired.schema)) {
+  if (!['lattice.plan_create_input.v4', 'lattice.plan_create_input.v5', 'lattice.plan_create_input.v7'].includes(desired.schema)) {
     fail('plan_revise_desired_schema_unsupported', '/desired/schema', {
-      accepted: ['lattice.plan_create_input.v4', 'lattice.plan_create_input.v5'],
-      actual: desired.schema, next_action: 'lattice plan create --schema-version 5 --json',
+      accepted: ['lattice.plan_create_input.v4', 'lattice.plan_create_input.v5', 'lattice.plan_create_input.v7'],
+      actual: desired.schema, next_action: 'lattice plan create --schema-version 7 --json',
     });
+  }
+  // ADR 0208: a plan that records purposes never goes back to an input without them.
+  if (member.plan.schema === 'lattice.todo_plan.v10' && desired.schema !== 'lattice.plan_create_input.v7') {
+    fail('purpose_schema_downgrade', '/desired/schema', { desired_schema: desired.schema, predecessor_schema: member.plan.schema,
+      next_action: 'Write the desired plan as lattice.plan_create_input.v7 (lattice plan create --schema-version 7 --json), with a purpose on every new or edited task.' });
   }
   if (member.plan.schema === 'lattice.todo_plan.v6'
     || member.journal.events[0].schema === 'lattice.todo_event.v2'
@@ -311,8 +317,8 @@ export function desiredFromPlan(plan, { env = process.env, now = new Date() } = 
     from: { project_id: from.project_id, plan_key: from.plan_key, task_id: from.task_id },
     to: { project_id: to.project_id, plan_key: to.plan_key, task_id: to.task_id } });
   return {
-    schema: plan.schema === 'lattice.todo_plan.v7'
-      ? 'lattice.plan_create_input.v4' : 'lattice.plan_create_input.v5',
+    schema: plan.schema === 'lattice.todo_plan.v7' ? 'lattice.plan_create_input.v4'
+      : plan.schema === 'lattice.todo_plan.v10' ? 'lattice.plan_create_input.v7' : 'lattice.plan_create_input.v5',
     project_id: plan.project_id, plan_key: plan.plan_key, plan_version: plan.plan_version,
     actor: resolveTodoActor(env), recorded_at: now.toISOString(),
     // function_split is not authorable (ADR 0205 §2): planSeed carries it from the predecessor by task id.
@@ -421,6 +427,7 @@ export async function applyPlanRevision({
   }
   const declarations = dryRun || touches.length === 0 ? null
     : await (await import('./todo-cli.mjs')).declareTouches({ repoRoot, planKey: revision.plan_key, touches });
+  const purposeChains = unchanged ? null : revisionPurposeChains(member.plan, revision.desired_plan);
   const advice = unchanged ? null : await planEditAdvice({ repoRoot, before: member.plan,
     after: revision.desired_plan, states: member.tasks });
   const result = {
@@ -430,12 +437,23 @@ export async function applyPlanRevision({
     dry_run: dryRun, revision: unchanged ? null : revision, applied,
     continuity, rebound_task_ids: reboundTaskIds,
     ...(featureChainFindings === null ? {} : { feature_chain_findings: featureChainFindings }),
+    ...(purposeChains === null ? {} : { purpose_chains: purposeChains }),
     ...(advice === null ? {} : { advice }),
     ...(declarations === null ? {} : { declarations }),
     result_digest: '',
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');
   return result;
+}
+
+/** ADR 0208: the routes to the goal for the tasks this revision adds or gives a new purpose, and for the plan's goal tasks. */
+function revisionPurposeChains(previousPlan, plan) {
+  if (plan.schema !== 'lattice.todo_plan.v10') return null;
+  const before = new Map(previousPlan.tasks.map((task) => [task.task_id, task.purpose ?? null]));
+  const forward = planForwardEdges(plan);
+  const ids = plan.tasks.filter((task) => !before.has(task.task_id) || before.get(task.task_id) !== (task.purpose ?? null)
+    || (forward.get(task.task_id) ?? []).length === 0).map(({ task_id: id }) => id);
+  return derivePurposeChains(plan, ids);
 }
 
 /** a39: `--plan` names the plan as every todo write does; it fills a missing plan_key and must match a written one. */

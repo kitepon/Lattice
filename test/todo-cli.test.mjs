@@ -461,7 +461,7 @@ test('authoring CLIはclosed遷移をappendしmutation resultをdigest束縛す�
       'event_digest', 'journal_head_digest', 'snapshot_digest', 'status', 'advisory',
       'result_digest',
     ];
-    if (kind === 'start') keys.push('design_memo', 'done_condition', 'note_context', 'structure_context');
+    if (kind === 'start') keys.push('design_memo', 'done_condition', 'note_context', 'structure_context', 'purpose', 'purpose_chain');
     // notice-impl: writes that can release a task carry the tasks they made startable.
     // i2: every write that changes a plan or a task returns the notices it opened (startable and audit findings).
     if (['start', 'done', 'retire', 'unblock', 'retract', 'reopen', 'block'].includes(kind)) keys.push('notices');

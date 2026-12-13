@@ -58,3 +58,7 @@ Use either step independently. The first links an existing task, the second adds
 ```
 
 Check `plan show ship` for the combined `goal.required_feature_ids`.
+
+## Purpose on draft tasks (ADR 0208, p2)
+
+`plan.draft` task objects (`final.task`, `steps[].task`) take a required `purpose` (second key, after `task_id`) checked by `explainPurpose` at `<pointer>/purpose`; a draft against a legacy plan upgrades it to `todo_plan.v10` (carried tasks keep `purpose: null`). `plan backchain` results (`--dry-run` and publish) carry `purpose_chains` for the added tasks. See `dfd-purpose-chain.md`.

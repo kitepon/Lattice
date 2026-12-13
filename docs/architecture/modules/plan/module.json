@@ -95,6 +95,8 @@
     "src/todo-split-labels.mjs",
     "src/todo-split-start.mjs",
     "src/todo-split.mjs",
+    "src/todo-purpose-chain.mjs",
+    "test/todo-purpose-chain.test.mjs",
     "src/todo-wait-graph.mjs",
     "test/todo-wait-graph.test.mjs",
     "test/packaged-schemas.test.mjs",

@@ -75,6 +75,7 @@ export const AUTHORING_DIGEST_FIELDS = Object.freeze({
   'lattice.plan_create_input.v3': 'input_digest',
   'lattice.plan_create_input.v4': 'input_digest',
   'lattice.plan_create_input.v5': 'input_digest',
+  'lattice.plan_create_input.v7': 'input_digest',
   'lattice.todo_revision.v1': 'revision_digest',
   'lattice.todo_revision.v2': 'revision_digest',
   'lattice.phase_todo_revision.v1': 'revision_digest',
@@ -153,7 +154,7 @@ function sortUnique(list, key) {
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-const CREATE_INPUT_SCHEMA = /^lattice\.plan_create_input\.v[1-5]$/u;
+const CREATE_INPUT_SCHEMA = /^lattice\.plan_create_input\.v[1-57]$/u;
 
 /**
  * plan_create_input.v1〜v5: 並びに作成者の意味が無い集合を、入力順に依らず正準形へ寄せる(u03p A81s)。
@@ -203,7 +204,7 @@ export function repairAuthoringArtifact(value) {
  * 作成入力でない値と、レコードでない値はそのまま返す。
  */
 export const DEFAULT_EVIDENCE_SLOT = 'acceptance';
-export const DEFAULT_CREATE_INPUT_SCHEMA = 'lattice.plan_create_input.v5';
+export const DEFAULT_CREATE_INPUT_SCHEMA = 'lattice.plan_create_input.v7';
 const DEFAULT_LANE = 'main';
 const DEFAULT_GATE_POLICY = 'heavy';
 // 時差を明示したISO時刻だけを読む。時差の無い文字列はhostの現地時刻になり、hostごとに値が変わる。
@@ -292,7 +293,7 @@ export function completeCreateInput(value, { env, now, projectId, planVersion })
       if (filled[key] === undefined) filled[key] = null;
     }
     if (absent(filled.lane)) filled.lane = DEFAULT_LANE;
-    if (next.schema === DEFAULT_CREATE_INPUT_SCHEMA && filled.done_condition === undefined) {
+    if (['lattice.plan_create_input.v5', DEFAULT_CREATE_INPUT_SCHEMA].includes(next.schema) && filled.done_condition === undefined) {
       filled.done_condition = null;
     }
     return filled;
