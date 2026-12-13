@@ -112,7 +112,7 @@ function buildPhaseRevision({ projectId, planKey, predecessor, predecessorReconc
   const archived = (index) => todoCutoverArchiveSourceRef({ archive_ref: archiveRef }, index);
   const desiredInput = { schema: 'lattice.todo_plan.v7', project_id: projectId, plan_key: planKey,
     plan_version: 'pending', predecessor_plan_digest: predecessor.plan_digest,
-    tasks: ['T1', 'T2'].map((taskId, index) => ({ task_id: taskId, title: taskId, lane: 'main',
+    tasks: ['T1', 'T2'].map((taskId, index) => ({ task_id: taskId, title: taskId, lane: 'main', kind: 'task',
       design_memo: `${taskId}が所有する面をseam split後も維持し、双方を再開する。`,
       narrative_ref: archived(index), narrative_anchor: null,
       compile_binding: null, parent_task_id: null, phase_id: 'phase-1' })),
@@ -194,7 +194,7 @@ test('双方を止め、変換で生まれた面をそれぞれ所有させて�
     actor: { host: 'fixture', session: 'fixture', agent: 'fixture' },
     recorded_at: '2026-07-28T00:00:00.000Z',
     // 既にcutover済みの形で立てる。
-    tasks: ['T1', 'T2'].map((taskId, index) => ({ task_id: taskId, title: taskId, lane: 'main',
+    tasks: ['T1', 'T2'].map((taskId, index) => ({ task_id: taskId, title: taskId, lane: 'main', kind: 'task',
       design_memo: `${taskId}が所有する面をseam split後も維持し、双方を再開する。`,
       narrative_ref: `docs/archive/seam.md#L${index + 6}`, narrative_anchor: null,
       compile_binding: null, parent_task_id: null, phase_id: 'phase-1' })),
