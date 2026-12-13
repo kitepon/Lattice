@@ -28,3 +28,5 @@ research/runs/
 # upstream (CodeGraph) のbare clone。scripts/upstream-sync.mjsが再取得できる派生物で、
 # 追跡すると第三者repoの全履歴をこのrepoへ抱え込むことになる。
 .lattice/upstream-cache/
+# Local CodeGraph sensor state/cache is host-local and must not be tracked.
+.lattice/sensor/
