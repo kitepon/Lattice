@@ -205,7 +205,7 @@ test('turnは自分の途中の工程だけをownに載せ、startableはnext_re
   assert.deepEqual(value.turn.own.map((entry) => [entry.task_id, entry.status, entry.blocked_reason]),
     [['T1', 'in-progress', null], ['T2', 'blocked', 'waiting']]);
   assert.deepEqual(Object.keys(value.turn.own[0]),
-    ['plan_key', 'task_id', 'label', 'status', 'started_at', 'blocked_reason', 'done_condition']);
+    ['plan_key', 'task_id', 'label', 'status', 'started_at', 'blocked_reason', 'done_condition', 'task_kind', 'has_cause', 'cause_mode']);
   assert.equal(value.turn.own[0].label, 'T1');
   assert.equal(value.turn.own[0].done_condition, null);
   assert.match(value.turn.own[0].started_at, /^\d{4}-/u);

@@ -9,6 +9,7 @@ import { TodoStoreError, isUninitializedTodoStore, readTodoStore, readTodoTaskAd
 import { readTodoStructureFinalizationsForStatus } from './todo-structure-store.mjs';
 import { projectTodoStatus } from './todo-status.mjs';
 import { readWaitAlerts } from './todo-wait-graph.mjs';
+import { deriveTaskCause, taskKindOf } from './todo-cause.mjs';
 import { appendTodoNote, readTodoNoteContext, readTodoNoteSource, readTodoNoteEvents, readTodoPlanNotesForStatus } from './todo-note-store.mjs';
 import { splitLabelsOf } from './todo-split-labels.mjs';
 import { readTodoSplit } from './todo-split-store.mjs';
@@ -72,9 +73,11 @@ export async function todoDetail({ repoRoot, env, planKey, taskId }) {
   const task = selectNoteTask(member, taskId);
   const state = member.tasks.find(({ task_id: current }) => current === task.task_id);
   if (state === undefined) throw new TodoStoreError('STORE_INCONSISTENT', 'task_state_missing');
-  const { context } = await readTodoNoteContext({
+  const noteRead = await readTodoNoteContext({
     repoRoot, store, planKey, taskId: task.task_id,
   });
+  const { context } = noteRead;
+  const cause = taskKindOf(task) === 'bug' ? deriveTaskCause(noteRead) : { has_cause: false, cause_mode: null }; // a normal task reads no note for it
   const featureContext = await readTaskBackchainContext({
     repoRoot, plan: member.plan, taskId: task.task_id,
   });
@@ -100,6 +103,9 @@ export async function todoDetail({ repoRoot, env, planKey, taskId }) {
     prerequisites: taskPrerequisites(store, member, task.task_id),
     ...await taskWaiters(store, env, planKey, task.task_id),
     note_context: context,
+    task_kind: taskKindOf(task),
+    has_cause: cause.has_cause,
+    cause_mode: cause.cause_mode,
     ...(relations === null ? {} : { relations }),
     ...(labels.length === 0 ? {} : { labels }),
     ...(splitRecord === undefined ? {} : { split_record: splitRecord }),

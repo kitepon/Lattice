@@ -7,7 +7,7 @@ export const TODO_COMMAND_NAMES = Object.freeze([
   'status', 'show', 'note', 'bindings', 'display', 'independence', 'structure', 'seam-profile', 'seam-proposal',
   'verify', 'repair-eol', 'snapshot', 'gantt', 'dashboard', 'phase', 'migrate', 'start', 'block',
   'unblock', 'retire', 'done', 'reopen', 'update', 'split', 'revise', 'revise-phase', 'revise-set',
-  'retract', 'dependency', 'predecessor', 'connect', 'add', 'notice', 'wait', 'blockers', 'waiters', 'waits', 'compact', 'function-split',
+  'retract', 'cause', 'dependency', 'predecessor', 'connect', 'add', 'notice', 'wait', 'blockers', 'waiters', 'waits', 'compact', 'function-split',
 ]);
 
 export const DONE_FLAG_SPEC = Object.freeze({
@@ -44,6 +44,7 @@ export const TODO_FLAG_SPECS = Object.freeze({
   retire: REASON_FLAG_SPEC,
   update: UPDATE_FLAG_SPEC,
   retract: REASON_FLAG_SPEC,
+  cause: Object.freeze({ known: ['plan', 'task', 'cause', 'mitigation', 'followup', 'json'], required: ['plan', 'task'], booleans: ['json'] }),
   unblock: Object.freeze({ known: ['plan', 'task'], required: ['plan', 'task'] }),
   reopen: Object.freeze({ known: ['plan', 'task', 'reason', 'override-reason'], required: ['plan', 'task', 'reason'] }),
   'dependency connect': DEPENDENCY_FLAG_SPEC,

@@ -122,7 +122,7 @@ export function supportsAtomicStoreCommit(argv) {
   }
   if (command === 'snapshot') return argv[1] === '--rebuild';
   if (command === 'migrate') return !argv.includes('--dry-run') && !argv.includes('--schema');
-  if (['revise', 'split', 'revise-set', 'revise-phase', 'start', 'retract', 'block',
+  if (['revise', 'split', 'revise-set', 'revise-phase', 'start', 'retract', 'cause', 'block',
     'unblock', 'retire', 'done', 'reopen', 'update', 'add', 'function-split'].includes(command)) return true;
   if (command === 'phase') return argv[1] !== 'status';
   return false;
