@@ -38,6 +38,10 @@
       "port": "witness and task-relation artifacts"
     },
     {
+      "module": "store",
+      "port": "resolveWaitGraphPaths, readWaitGraphIndex, observeChartWaitToken, listChartsUnderRoot, swapWaitGraphChartSlice and replaceWaitGraphSlices"
+    },
+    {
       "module": "codegraph",
       "port": "Observe / Resolve / Touched"
     },
@@ -69,6 +73,8 @@
     "src/todo-split-labels.mjs",
     "src/todo-split-start.mjs",
     "src/todo-split.mjs",
+    "src/todo-wait-graph.mjs",
+    "test/todo-wait-graph.test.mjs",
     "src/todo-waiters.mjs",
     "src/witness-scaffold.mjs",
     "bin/lattice.mjs",

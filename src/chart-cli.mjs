@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { parseFlagMap } from './todo-authoring-input.mjs';
 import { isTodoIdentifier } from './todo-contracts.mjs';
 import { TODO_CHARTS_ROOT_ENV } from './todo-external.mjs';
+import { hostWaitAlerts } from './todo-wait-graph.mjs';
 import {
   readTodoChartMeta, readTodoOutgoingConnections, readTodoStoreDisplaySource, TodoStoreError, writeTodoChartMeta,
 } from './todo-store.mjs';
@@ -215,7 +216,7 @@ export async function listCharts(env) {
     charts.push({ project_id: id, name: chart.meta?.name ?? null, created_by: chart.meta?.created_by ?? null,
       created_at: chart.meta?.created_at ?? null, source: chartToken(chart, links.get(id)) });
   }
-  return { schema: 'lattice.charts_list_result.v1', charts_root: root, charts, findings };
+  return { schema: 'lattice.charts_list_result.v1', charts_root: root, charts, findings, ...await waitAlertsField(env) };
 }
 
 /** K2 `lattice.charts_source_result.v1`; no ids = every chart; an id with no chart (or unreadable) is null. */
@@ -229,7 +230,14 @@ export async function chartSources(env, ids) {
     const present = root !== null && isChartId(id) && await lstatOrNull(path.join(root, id, MANIFEST)) !== null;
     charts[id] = present && observed.has(id) ? chartToken(observed.get(id), links.get(id)) : null;
   }
-  return { schema: 'lattice.charts_source_result.v1', charts };
+  return { schema: 'lattice.charts_source_result.v1', charts, ...await waitAlertsField(env) };
+}
+
+/** Host pull port (dfd-wait-graph.md F7b): top-level wait_alerts only when a deadlock or broken wait exists. */
+async function waitAlertsField(env) {
+  const { wait_alerts: alerts, wait_alerts_unavailable: unavailable } = await hostWaitAlerts({ env });
+  if (alerts === null) return unavailable === undefined ? {} : { wait_alerts_unavailable: unavailable };
+  return alerts.deadlocks.length + alerts.broken_waits.length === 0 ? {} : { wait_alerts: alerts };
 }
 
 /** BellTeam's rule: 1-40 characters, already trimmed, no control characters. */
