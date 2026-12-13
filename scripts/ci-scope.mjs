@@ -24,6 +24,16 @@ const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const FULL_GATE = [/^package(-lock)?\.json$/u, /^scripts\//u, /^\.github\//u, /^sensor\/package(-lock)?\.json$/u];
 const SENSOR = [/^sensor\//u, /^src\/sensor-cli\.mjs$/u, /^bin\/lattice-mcp\.mjs$/u];
 const DOCS_ONLY = /\.md$/u;
+const MODULE_MANIFEST = /^docs\/architecture\/modules\/[^/]+\/module\.json$/u;
+const SCHEMA_JSON = /^docs\/schemas\/[^/]+\.schema\.json$/u;
+const SCHEMA_TESTS = [
+  'packaged-schemas.test.mjs',
+  'plan-refusals-a27.test.mjs',
+  'runtime-adapter-registry-cli.test.mjs',
+  'runtime-schema-distribution.test.mjs',
+  'task-kind.test.mjs',
+  'todo-structure-contracts.test.mjs',
+];
 const MODULE = /\.(mjs|cjs|js)$/u;
 const CODE = /\.(mjs|cjs|js|json)$/u; // files scanned for references
 
@@ -54,7 +64,13 @@ export function selectScope({ changed, tests, importers, isImported, functions =
   const affected = new Set();
   const seeds = new Set();
   for (const file of changed) {
-    if (DOCS_ONLY.test(file)) continue;
+    if (DOCS_ONLY.test(file) || MODULE_MANIFEST.test(file)) continue;
+    if (SCHEMA_JSON.test(file)) {
+      for (const name of SCHEMA_TESTS) {
+        if (tests.includes(name)) affected.add(`test/${name}`);
+      }
+      continue;
+    }
     if (SENSOR.some((pattern) => pattern.test(file))) { sensor = true; affected.add('sensor/'); }
     if (file.startsWith('sensor/')) continue;
     // A file no import reaches (fixture read by path, data, research) cannot be placed: run everything.
@@ -77,10 +93,12 @@ export function selectScope({ changed, tests, importers, isImported, functions =
     }
   }
   const selected = tests.filter((relative) => affected.has(`test/${relative}`) || reached.has(`test/${relative}#*`));
+  const sensorImporters = new Set(importers('sensor/'));
+  const buildSensor = sensor || selected.some((relative) => sensorImporters.has(`test/${relative}`));
   reasons.push(`${selected.length} of ${tests.length} product suites reach the change`);
   if (seeds.size > 0) reasons.push(`${seeds.size} changed function nodes placed by the function graph`);
   reasons.push(sensor ? 'Sensor role touched: test:sensor runs' : 'Sensor role untouched: test:sensor skipped');
-  return { full: false, reason: reasons.join('; '), tests: selected, sensor };
+  return { full: false, reason: reasons.join('; '), tests: selected, sensor, buildSensor };
 }
 
 /** Package file text without its release version, to tell a version bump from a dependency change. */

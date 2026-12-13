@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 // The full gate runs every step even after one fails, so a red suite never hides later suites' evidence.
 export const ciSteps = Object.freeze([
-  'check:docs', 'test', 'test:sensor', 'check', 'check:cli-surface',
+  'check:docs', 'build:sensor', 'test', 'test:sensor', 'check', 'check:cli-surface',
   'check:open-questions', 'check:reachability', 'verify:todo-store',
 ]);
 
@@ -28,7 +28,9 @@ function npmRun(step) {
 /** PR scope: drop suites the change cannot reach (common rule verification.minimal). */
 export function scopedSteps(steps, scope) {
   if (scope.full) return steps;
-  return steps.filter((step) => (step !== 'test' || scope.tests.length > 0)
+  const needSensorBuild = scope.buildSensor ?? scope.sensor;
+  return steps.filter((step) => (step !== 'build:sensor' || needSensorBuild)
+    && (step !== 'test' || scope.tests.length > 0)
     && (step !== 'test:sensor' || scope.sensor));
 }
 
