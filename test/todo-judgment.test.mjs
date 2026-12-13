@@ -145,7 +145,7 @@ test('a draft task with owns judges the new task; a finished task leaves no open
   const root = await repo(context);
   declare(root, 'P', '--owns', 'src/a.js#alpha');
   await writeFile(path.join(root, 'n.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dev', steps: [{ before: 'R',
-    task: { task_id: 'N', title: 'N', phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN', owns: 'src/a.js#alpha' }, result: { capability: 'n', acceptance: 'n seen' } }] }));
+    task: { task_id: 'N', purpose: 'Reach a verified state the next step can build on', title: 'N', phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN', owns: 'src/a.js#alpha' }, result: { capability: 'n', acceptance: 'n seen' } }] }));
   const added = { declaration: success(root, ['plan', 'backchain', '--draft', 'n.json']).declarations.N };
   assert.deepEqual(added.declaration.conflicts.map(({ with: other }) => other), ['P']);
   assert.equal((await summaryOf(root)).relation_count, 1);

@@ -1,5 +1,6 @@
 import { publication, planEffects, scoped } from './plan-operation.mjs';
 import { withTodoExternalTasks } from './todo-external.mjs';
+import { derivePurposeChainRoots, explainPurpose, liveInPlanEdges } from './todo-purpose-chain.mjs';
 import { withTodoPriorityWaits } from './todo-notices.mjs';
 import { gitSync } from './git-process.mjs';
 import { constants as fsConstants } from 'node:fs';
@@ -68,16 +69,27 @@ const DECOUPLED_PHASE_CREATE_INPUT_SCHEMA = 'lattice.plan_create_input.v3';
 const MEMO_PHASE_CREATE_INPUT_SCHEMA = 'lattice.plan_create_input.v4';
 // v5 = v4 + 作成者が書く終了条件`done_condition`（u12）。planはv8になる。既定入力はa11でv5になった。
 const DONE_CONDITION_CREATE_INPUT_SCHEMA = 'lattice.plan_create_input.v5';
-const CURRENT_CREATE_INPUT_SCHEMA = DONE_CONDITION_CREATE_INPUT_SCHEMA;
-const CURRENT_CREATE_SCHEMA_COMMAND = 'lattice plan create --schema-version 5 --json';
+// v6 = v5 + tasks[].touches (read by splitTouches, stored as v5). v7 = v6 + required task purpose (ADR 0208); plan v10.
+const PURPOSE_CREATE_INPUT_SCHEMA = 'lattice.plan_create_input.v7';
+const CURRENT_CREATE_INPUT_SCHEMA = PURPOSE_CREATE_INPUT_SCHEMA;
+const CURRENT_CREATE_SCHEMA_COMMAND = 'lattice plan create --schema-version 7 --json';
+/** Create inputs whose tasks carry design_memo and kind (v4+) / done_condition (v5+) / purpose (v7). */
+const MEMO_CREATE_SCHEMAS = [MEMO_PHASE_CREATE_INPUT_SCHEMA, DONE_CONDITION_CREATE_INPUT_SCHEMA, PURPOSE_CREATE_INPUT_SCHEMA];
+const DONE_CREATE_SCHEMAS = [DONE_CONDITION_CREATE_INPUT_SCHEMA, PURPOSE_CREATE_INPUT_SCHEMA];
 const CREATE_RESULT_SCHEMA = 'lattice.plan_create_result.v1';
 
 /** create入力schemaが作るplan schema。v4→v7、v5→v8。 */
 function planSchemaForCreateInput(schema) {
-  return schema === DONE_CONDITION_CREATE_INPUT_SCHEMA ? 'lattice.todo_plan.v8'
+  return schema === PURPOSE_CREATE_INPUT_SCHEMA ? 'lattice.todo_plan.v10'
+    : schema === DONE_CONDITION_CREATE_INPUT_SCHEMA ? 'lattice.todo_plan.v8'
     : schema === MEMO_PHASE_CREATE_INPUT_SCHEMA ? 'lattice.todo_plan.v7'
       : schema === DECOUPLED_PHASE_CREATE_INPUT_SCHEMA ? 'lattice.todo_plan.v5'
         : schema === PHASE_CREATE_INPUT_SCHEMA ? 'lattice.todo_plan.v4' : 'lattice.todo_plan.v3';
+}
+
+/** The task rows the stored plan holds: a v10 task also carries `function_split` (null; only `todo start` writes a mark, ADR 0205). */
+function storedTasks(input) {
+  return input.schema === PURPOSE_CREATE_INPUT_SCHEMA ? input.tasks.map((task) => ({ ...task, function_split: null })) : input.tasks;
 }
 
 function resolveRepoRoot(cwd) {
@@ -530,9 +542,9 @@ function describePlanShapeViolation(value, { phaseInput }) {
   const TASK_KEYS = ['task_id', 'title', 'lane', 'narrative_ref',
     'narrative_anchor', 'compile_binding', 'parent_task_id',
     ...(phaseInput ? ['phase_id'] : []),
-    ...([MEMO_PHASE_CREATE_INPUT_SCHEMA, DONE_CONDITION_CREATE_INPUT_SCHEMA].includes(value.schema)
-      ? ['design_memo'] : []),
-    ...(value.schema === DONE_CONDITION_CREATE_INPUT_SCHEMA ? ['done_condition'] : [])];
+    ...(MEMO_CREATE_SCHEMAS.includes(value.schema) ? ['design_memo'] : []),
+    ...(DONE_CREATE_SCHEMAS.includes(value.schema) ? ['done_condition'] : []),
+    ...(value.schema === PURPOSE_CREATE_INPUT_SCHEMA ? ['purpose'] : [])];
   const PHASE_KEYS = ['phase_id', 'title', 'gate_policy', 'predecessor_phase_ids',
     'required_evidence_slots'];
 
@@ -540,7 +552,7 @@ function describePlanShapeViolation(value, { phaseInput }) {
     problems.push({ violation_kind: 'empty', pointer: '/tasks',
       expected: { min_items: 1 }, actual: { length: 0 } });
   }
-  const kindAllowed = [MEMO_PHASE_CREATE_INPUT_SCHEMA, DONE_CONDITION_CREATE_INPUT_SCHEMA].includes(value.schema);
+  const kindAllowed = MEMO_CREATE_SCHEMAS.includes(value.schema);
   for (const [index, task] of value.tasks.entries()) {
     const hasKind = kindAllowed && isPlainRecord(task) && Object.hasOwn(task, 'kind');
     const expectedTaskKeys = hasKind ? [...TASK_KEYS, 'kind'] : TASK_KEYS;
@@ -622,7 +634,7 @@ function describePlanShapeViolation(value, { phaseInput }) {
 }
 
 // 最初に返す違反の優先順（従来どおり）。同じ順位なら文書順で先のもの。
-const RANK = Object.freeze({ memo: 0, done: 1, input: 2, authorable: 3, shape: 4, graph: 5 });
+const RANK = Object.freeze({ memo: 0, purpose: 0.5, done: 1, input: 2, authorable: 3, shape: 4, graph: 5 });
 
 /**
  * plan create入力の違反を、通ったか否かでなく「どこがどう違うか」で、独立なものすべて返す(a11)。
@@ -630,13 +642,11 @@ const RANK = Object.freeze({ memo: 0, done: 1, input: 2, authorable: 3, shape: 4
  * `validation: failed` しか届かなかった。直せない指摘は指摘ではないので、各違反をpointer付きで返し、
  * 呼び手が1回で直せるようにする。{ rank, violation }の文書順の配列。違反が無ければ空。
  */
-function describeCreateInputViolations(value) {
+function describeCreateInputViolations(value, options = {}) {
   const found = [];
   const add = (rank, violation) => found.push({ rank, violation });
-  const phaseInput = [PHASE_CREATE_INPUT_SCHEMA, DECOUPLED_PHASE_CREATE_INPUT_SCHEMA,
-    MEMO_PHASE_CREATE_INPUT_SCHEMA, DONE_CONDITION_CREATE_INPUT_SCHEMA].includes(value?.schema);
-  const decoupledPhaseInput = [DECOUPLED_PHASE_CREATE_INPUT_SCHEMA,
-    MEMO_PHASE_CREATE_INPUT_SCHEMA, DONE_CONDITION_CREATE_INPUT_SCHEMA].includes(value?.schema);
+  const phaseInput = [PHASE_CREATE_INPUT_SCHEMA, DECOUPLED_PHASE_CREATE_INPUT_SCHEMA, ...MEMO_CREATE_SCHEMAS].includes(value?.schema);
+  const decoupledPhaseInput = [DECOUPLED_PHASE_CREATE_INPUT_SCHEMA, ...MEMO_CREATE_SCHEMAS].includes(value?.schema);
   const keys = [
     'schema', 'project_id', 'plan_key', 'plan_version', 'actor', 'recorded_at',
     'tasks', 'hard_dependencies', 'joins', 'input_digest',
@@ -649,8 +659,7 @@ function describeCreateInputViolations(value) {
   if (!isPlainRecord(value)) return found;
   const present = (field) => field in value;
   const schemas = [CREATE_INPUT_SCHEMA, PHASE_CREATE_INPUT_SCHEMA,
-    DECOUPLED_PHASE_CREATE_INPUT_SCHEMA, MEMO_PHASE_CREATE_INPUT_SCHEMA,
-    DONE_CONDITION_CREATE_INPUT_SCHEMA];
+    DECOUPLED_PHASE_CREATE_INPUT_SCHEMA, ...MEMO_CREATE_SCHEMAS];
   if (present('schema') && !schemas.includes(value.schema)) {
     add(RANK.input, { violation_kind: 'const_mismatch', pointer: '/schema',
       expected: { one_of: schemas }, actual: value.schema });
@@ -692,7 +701,7 @@ function describeCreateInputViolations(value) {
     return found;
   }
   // 設計メモ・終了条件は従来どおり専用のcode/reasonで先に返す(validatePlanCreateInput)。
-  if ([MEMO_PHASE_CREATE_INPUT_SCHEMA, DONE_CONDITION_CREATE_INPUT_SCHEMA].includes(value.schema)) {
+  if (MEMO_CREATE_SCHEMAS.includes(value.schema)) {
     for (const [index, task] of value.tasks.entries()) {
       if (isTodoDesignMemo(task?.design_memo)) continue;
       const explained = explainTodoDesignMemo(task?.design_memo);
@@ -700,13 +709,23 @@ function describeCreateInputViolations(value) {
         expected: explained.expected, actual: explained.actual });
     }
   }
-  if (value.schema === DONE_CONDITION_CREATE_INPUT_SCHEMA) {
+  if (DONE_CREATE_SCHEMAS.includes(value.schema)) {
     // design_memoと同じ本文規則。違いはnull（終了条件なし）を許すことだけ。
     for (const [index, task] of value.tasks.entries()) {
       if (task?.done_condition === null || isTodoDesignMemo(task?.done_condition)) continue;
       const explained = explainTodoDesignMemo(task?.done_condition);
       add(RANK.done, { violation_kind: explained.reason, pointer: `/tasks/${index}/done_condition`,
         expected: { ...explained.expected, nullable: true }, actual: explained.actual });
+    }
+  }
+  if (value.schema === PURPOSE_CREATE_INPUT_SCHEMA) {
+    // ADR 0208: a deterministic gate; plan revise lets a task carried untouched from a legacy plan keep purpose null (options.carriedLegacy).
+    for (const [index, task] of value.tasks.entries()) {
+      if (options.carriedLegacy?.has(task?.task_id) && (task?.purpose === null || task?.purpose === undefined)) continue;
+      const violation = explainPurpose(task ?? {});
+      if (violation !== null) add(RANK.purpose, { violation_kind: violation.reason, pointer: `/tasks/${index}/purpose`, code: violation.code,
+        prompt: violation.prompt, next_action: violation.prompt, ...(violation.expected === undefined ? {} : { expected: violation.expected }),
+        ...(violation.actual === undefined ? {} : { actual: violation.actual }) });
     }
   }
   for (const [index, task] of value.tasks.entries()) {
@@ -726,7 +745,7 @@ function describeCreateInputViolations(value) {
       buildTodoPlan({
         schema: planSchemaForCreateInput(value.schema), project_id: value.project_id,
         plan_key: value.plan_key, plan_version: value.plan_version,
-        predecessor_plan_digest: null, tasks: dropDefaultTaskKinds(value).tasks,
+        predecessor_plan_digest: null, tasks: storedTasks(dropDefaultTaskKinds(value)),
         hard_dependencies: value.hard_dependencies, joins: value.joins,
         ...(phaseInput ? { phases: value.phases } : {}),
         ...(decoupledPhaseInput ? { phase_accept_dependencies: value.phase_accept_dependencies } : {}),
@@ -812,8 +831,8 @@ function findCycle(nodes, edges) {
   return null;
 }
 
-export function validatePlanCreateInput(input) {
-  const found = describeCreateInputViolations(input);
+export function validatePlanCreateInput(input, options = {}) {
+  const found = describeCreateInputViolations(input, options);
   const problems = found.map(({ violation }) => violation);
   if (!Array.isArray(input?.tasks)) {
     throw new TodoStoreError('INPUT_INVALID', 'plan_create_schema_invalid', undefined, {
@@ -826,6 +845,10 @@ export function validatePlanCreateInput(input) {
   // 返す先頭の違反は従来の優先順(設計メモ→終了条件→その他)。problemsは文書順の全件。
   const first = found.reduce((best, entry) => (entry.rank < best.rank ? entry : best));
   const { violation } = first;
+  if (first.rank === RANK.purpose) {
+    const { code, ...rest } = violation;
+    throw new TodoStoreError(code, violation.violation_kind, undefined, { ...rest, problems });
+  }
   if (first.rank === RANK.memo) {
     throw new TodoStoreError('DESIGN_MEMO_REQUIRED', 'plan_create_design_memo_required', undefined, {
       ...violation, problems, prompt: TODO_DESIGN_MEMO_PROMPT, next_action: CURRENT_CREATE_SCHEMA_COMMAND,
@@ -894,13 +917,11 @@ export async function runPlanCreate({
     plan: buildTodoPlan({
       schema: planSchemaForCreateInput(input.schema), project_id: input.project_id,
       plan_key: input.plan_key, plan_version: input.plan_version,
-      predecessor_plan_digest: null, tasks: input.tasks,
+      predecessor_plan_digest: null, tasks: storedTasks(input),
       hard_dependencies: input.hard_dependencies, joins: input.joins,
-      ...([PHASE_CREATE_INPUT_SCHEMA, DECOUPLED_PHASE_CREATE_INPUT_SCHEMA,
-        MEMO_PHASE_CREATE_INPUT_SCHEMA, DONE_CONDITION_CREATE_INPUT_SCHEMA].includes(input.schema)
+      ...([PHASE_CREATE_INPUT_SCHEMA, DECOUPLED_PHASE_CREATE_INPUT_SCHEMA, ...MEMO_CREATE_SCHEMAS].includes(input.schema)
         ? { phases: input.phases } : {}),
-      ...([DECOUPLED_PHASE_CREATE_INPUT_SCHEMA, MEMO_PHASE_CREATE_INPUT_SCHEMA,
-        DONE_CONDITION_CREATE_INPUT_SCHEMA].includes(input.schema)
+      ...([DECOUPLED_PHASE_CREATE_INPUT_SCHEMA, ...MEMO_CREATE_SCHEMAS].includes(input.schema)
         ? { phase_accept_dependencies: input.phase_accept_dependencies } : {}),
     }),
     genesis: { actor: input.actor, recorded_at: input.recorded_at, provenance: null },
@@ -936,6 +957,8 @@ export async function runPlanCreate({
     // ADR 0147裁定3: phase無し(v3)のplan createは拒否せず、終端監査が要ることを結果へ
     // 明示するに留める。phase入力(v4/v5)ならfalse——既存のPhase gateがそのまま重監査を担う。
     terminal_audit_required: isPhaselessTodoPlanSchema(member.plan.schema),
+    // ADR 0208: the purpose chains opened at registration (v10 plans only), so a work-step 'purpose' shows at once.
+    ...(member.plan.schema === 'lattice.todo_plan.v10' ? { purpose_chains: derivePurposeChainRoots(member.plan) } : {}),
     ...(declarations === null ? {} : { declarations }),
     result_digest: '',
   };
@@ -953,9 +976,9 @@ export async function runPlanCreate({
  * 「どの版を返したか」は返すJSON Schema自身の`title`（例: `lattice.plan_create_input.v5`）が
  * 既に機械可読に持っている。壊さずに追加のkeyを足す理由が無いので足さない。
  */
-export async function runPlanCreateSchema({ stdout, version = 5 }) {
-  if (![1, 2, 3, 4, 5, 6].includes(version)) throw new TypeError('unsupported plan create schema version');
-  const expected = version === 6 ? 'lattice.plan_create_input.v6' : version === 5 ? DONE_CONDITION_CREATE_INPUT_SCHEMA : version === 4 ? MEMO_PHASE_CREATE_INPUT_SCHEMA
+export async function runPlanCreateSchema({ stdout, version = 7 }) {
+  if (![1, 2, 3, 4, 5, 6, 7].includes(version)) throw new TypeError('unsupported plan create schema version');
+  const expected = version === 7 ? PURPOSE_CREATE_INPUT_SCHEMA : version === 6 ? 'lattice.plan_create_input.v6' : version === 5 ? DONE_CONDITION_CREATE_INPUT_SCHEMA : version === 4 ? MEMO_PHASE_CREATE_INPUT_SCHEMA
     : version === 3 ? DECOUPLED_PHASE_CREATE_INPUT_SCHEMA
     : version === 2 ? PHASE_CREATE_INPUT_SCHEMA : CREATE_INPUT_SCHEMA;
   const schemaUrl = new URL(`../docs/schemas/lattice.plan_create_input.v${version}.schema.json`, import.meta.url);
@@ -978,7 +1001,7 @@ export async function runPlanCreateSchema({ stdout, version = 5 }) {
  * 設計メモは空のまま出す: Latticeは自分でNO_PLANを書かず、写しただけの入力は欄名と促しで断られる。
  */
 export const PLAN_CREATE_TEMPLATE = Object.freeze({
-  schema: DONE_CONDITION_CREATE_INPUT_SCHEMA,
+  schema: PURPOSE_CREATE_INPUT_SCHEMA,
   plan_key: 'main',
   phases: [
     { phase_id: 'p1', title: 'First phase' },
@@ -987,9 +1010,10 @@ export const PLAN_CREATE_TEMPLATE = Object.freeze({
   tasks: [
     // The author writes each memo (or NO_PLAN); Lattice never writes one (memo-no-fabrication).
     // kind is required: "task" for normal work, "bug" for bug/incident/rejection/vulnerability fixes.
-    { task_id: 't1', title: 'First task', kind: 'task', phase_id: 'p1', design_memo: '' },
-    { task_id: 't2', title: 'Second task', kind: 'task', phase_id: 'p1', design_memo: '' },
-    { task_id: 't3', title: 'Third task', kind: 'task', phase_id: 'p2', design_memo: '' },
+    // purpose comes first (ADR 0208): the state the work achieves for the next task or the user, never the work steps (those are design_memo).
+    { task_id: 't1', purpose: '', title: 'First task', kind: 'task', phase_id: 'p1', design_memo: '' },
+    { task_id: 't2', purpose: '', title: 'Second task', kind: 'task', phase_id: 'p1', design_memo: '' },
+    { task_id: 't3', purpose: '', title: 'Third task', kind: 'task', phase_id: 'p2', design_memo: '' },
   ],
   // from is the prerequisite; to starts after from is done.
   hard_dependencies: [{ from: { task_id: 't1' }, to: { task_id: 't3' } }],
@@ -1058,6 +1082,7 @@ export async function runPlanShow({ cwd, planKey, stdout }) {
     phase_id: phaseInput ? task.phase_id : null,
     state: stateByTaskId.get(task.task_id).status,
     done_condition: task.done_condition ?? null,
+    purpose: task.purpose ?? null,
     // a39: with design_memo, plan show holds every authored field a plan revise input needs.
     design_memo: task.design_memo ?? null,
     depends_on_count: dependsOnCount.get(task.task_id) ?? 0,
@@ -1091,6 +1116,8 @@ export async function runPlanShow({ cwd, planKey, stdout }) {
     // a11: 辺の向きは from=前提、to=fromが終わってから始まる。planが持つとおりに出す。
     hard_dependencies: plan.hard_dependencies,
     joins: plan.joins,
+    // ADR 0208: the one-line routes from every root task to the plan's goal tasks (live in-plan predecessor edges included).
+    purpose_chains: derivePurposeChainRoots(plan, liveInPlanEdges(store, plan)),
     phase_accept_dependencies: plan.phase_accept_dependencies ?? [],
     topology: {
       task_count: dispatchShape.task_count,

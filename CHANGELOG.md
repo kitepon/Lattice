@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Plan/lifecycle：工程の目的 `purpose` を書く入口と `purpose_chain` の投影（ADR 0208、アリス）。ホストへの変更：有り（新しい plan 入力）。`lattice.plan_create_input.v7`（v6 に必須の `purpose` を足し `todo_plan.v10` を作る。`plan create` の既定になった）。`plan create`・`plan backchain --draft`・`plan revise` は `purpose` が空・`NO_PLAN`/`<…>`・作業名の言い換えなら `PURPOSE_REQUIRED` / `purpose_placeholder_refused` / `purpose_restates_work` で断る。v1〜v9 の plan は v7 入力の `plan revise` / draft で v10 になり、手つかずの旧 task は `purpose: null` のまま、新規・編集した task は `purpose` が要る（v10 から旧入力への戻しは `purpose_schema_downgrade`）。`todo start`・`todo show`・`plan show`・`plan create`・`plan backchain`・`plan revise` の結果に `purpose_chain`（`path`・`line`・`additional_paths`）を足した。`todo start` の分割保留 task には機械が `purpose` を入れる。
 - Store：工程の目的 `purpose` を持てる plan `lattice.todo_plan.v10`（ADR 0208、ルドミラ）。ホストへの変更：有り（新しい plan の版）。v10 は v9 に `purpose`（`null`、または `design_memo` と同じ長さ・制御文字の制限を守る非空の文字列。`NO_PLAN` の逃げ道なし）を足したもので、v1〜v9 の plan は変わらず読め、`purpose` は `null` として見える。v10 へ上げる時に引き継いだ旧い工程だけが `null` のままでよく、書いた `purpose` を `null` へ戻す改訂は `purpose_removed_on_revision` で断る。v10 から v9 以前へ戻す改訂は `purpose_schema_downgrade` で断る。古い席は v10 の plan を読むと `UNSUPPORTED_SCHEMA`（アップグレード案内）になり、**その Store の全ての plan が読めなくなる**。v10 を書く前に、全ての席を上げる。
 
 ## 0.128.0 — 2026-12-13

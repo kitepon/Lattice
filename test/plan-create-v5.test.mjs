@@ -54,7 +54,7 @@ test('v5 schema is served by --schema-version 5', () => {
   assert.deepEqual(schema.$defs.task.required.includes('done_condition'), false);
   assert.ok('done_condition' in schema.$defs.task.properties);
   const bare = spawnSync(process.execPath, [CLI, 'plan', 'create', '--schema', '--json'], { encoding: 'utf8' });
-  assert.equal(JSON.parse(bare.stdout).title, 'lattice.plan_create_input.v5');
+  assert.equal(JSON.parse(bare.stdout).title, 'lattice.plan_create_input.v7');
 });
 
 for (const [label, value, kind] of [
@@ -210,21 +210,21 @@ function bareInput(mutate = (v) => v) {
     project_id: 'probe', plan_key: 'main', plan_version: 'v1',
     phases: [{ phase_id: 'p1', title: 'P1' }, { phase_id: 'p2', title: 'P2' }],
     tasks: [
-      { task_id: 't1', title: 'T1', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' },
-      { task_id: 't2', title: 'T2', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' },
-      { task_id: 't3', title: 'T3', phase_id: 'p2', kind: 'task', design_memo: 'NO_PLAN' }],
+      { task_id: 't1', purpose: 'Reach a verified state the next step can build on', title: 'T1', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' },
+      { task_id: 't2', purpose: 'Reach a verified state the next step can build on', title: 'T2', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' },
+      { task_id: 't3', purpose: 'Reach a verified state the next step can build on', title: 'T3', phase_id: 'p2', kind: 'task', design_memo: 'NO_PLAN' }],
     hard_dependencies: [{ from: { task_id: 't1' }, to: { task_id: 't2' } }],
   });
 }
 
 test('a11: completeCreateInput fills schema, constant keys and in-plan edge refs', () => {
   const done = completeCreateInput(bareInput(), { env: COMPLETE_ENV, now: FIXED_NOW });
-  assert.equal(done.schema, 'lattice.plan_create_input.v5');
+  assert.equal(done.schema, 'lattice.plan_create_input.v7');
   assert.equal(done.recorded_at, FIXED_NOW.toISOString());
   assert.deepEqual(done.joins, []);
   assert.deepEqual(done.phase_accept_dependencies, []);
   assert.deepEqual(done.tasks[0], {
-    task_id: 't1', title: 'T1', phase_id: 'p1', lane: 'main', kind: 'task', design_memo: 'NO_PLAN', done_condition: null,
+    task_id: 't1', purpose: 'Reach a verified state the next step can build on', title: 'T1', phase_id: 'p1', lane: 'main', kind: 'task', design_memo: 'NO_PLAN', done_condition: null,
     narrative_ref: null, narrative_anchor: null, compile_binding: null, parent_task_id: null,
   });
   assert.deepEqual(done.phases[0], {
@@ -248,7 +248,7 @@ test('a11: plan create accepts a minimal input with every fillable key omitted',
   const { root, run } = await createFromDraft(context, bareInput());
   assert.equal(run.status, 0, run.stderr + run.stdout);
   const plan = JSON.parse(await readFile(path.join(root, JSON.parse(run.stdout).plan_ref), 'utf8'));
-  assert.equal(plan.schema, 'lattice.todo_plan.v8');
+  assert.equal(plan.schema, 'lattice.todo_plan.v10');
   assert.equal(plan.phases[0].gate_policy, 'heavy');
   assert.deepEqual(plan.hard_dependencies, [{ from: ref('t1'), to: ref('t2') }]);
 });
@@ -321,7 +321,7 @@ test('a11: --template prints a minimal v5 input that plan create accepts once th
   const template = JSON.parse(printed.stdout);
   assert.deepEqual(Object.keys(template).sort(),
     ['hard_dependencies', 'phases', 'plan_key', 'schema', 'tasks']);
-  assert.equal(template.schema, 'lattice.plan_create_input.v5');
+  assert.equal(template.schema, 'lattice.plan_create_input.v7');
   assert.deepEqual(template.hard_dependencies[0].from, { task_id: template.hard_dependencies[0].from.task_id });
   // memo-no-fabrication: Lattice prints blank memos, never NO_PLAN, so a verbatim copy is refused with the prompt.
   assert.deepEqual(template.tasks.map(({ design_memo: memo }) => memo), ['', '', '']);
@@ -331,7 +331,7 @@ test('a11: --template prints a minimal v5 input that plan create accepts once th
   assert.deepEqual([refused.code, refused.detail.pointer], ['DESIGN_MEMO_REQUIRED', '/tasks/0/design_memo']);
   assert.equal(refused.detail.prompt, TODO_DESIGN_MEMO_PROMPT);
   const { root, run } = await createFromDraft(context,
-    { ...template, tasks: template.tasks.map((task) => ({ ...task, design_memo: 'NO_PLAN' })) });
+    { ...template, tasks: template.tasks.map((task) => ({ ...task, purpose: 'Reach a verified state the next step can build on', design_memo: 'NO_PLAN' })) });
   assert.equal(run.status, 0, run.stderr + run.stdout);
   const shown = spawnSync(process.execPath, [CLI, 'plan', 'show', template.plan_key, '--json'], {
     cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', LATTICE_DASHBOARD_AUTOSTART: '0' },

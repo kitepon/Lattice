@@ -33,12 +33,12 @@ async function fixture(context) {
   context.after(() => rm(root, { recursive: true, force: true }));
   execFileSync('git', ['init', '--quiet'], { cwd: root });
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
-    schema: 'lattice.plan_create_input.v5', plan_key: 'work',
+    schema: 'lattice.plan_create_input.v7', plan_key: 'work',
     phases: [{ phase_id: 'p1', title: 'one' }],
     tasks: [
-      { task_id: 'a', title: 'A', phase_id: 'p1', kind: 'task', design_memo: 'memo a', done_condition: 'a ok' },
-      { task_id: 'b', title: 'B', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' },
-      { task_id: 'c', title: 'C', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' },
+      { task_id: 'a', purpose: 'Reach a verified state the next step can build on', title: 'A', phase_id: 'p1', kind: 'task', design_memo: 'memo a', done_condition: 'a ok' },
+      { task_id: 'b', purpose: 'Reach a verified state the next step can build on', title: 'B', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' },
+      { task_id: 'c', purpose: 'Reach a verified state the next step can build on', title: 'C', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' },
     ],
     hard_dependencies: [{ from: { task_id: 'a' }, to: { task_id: 'b' } }],
   }));
@@ -73,7 +73,7 @@ test('a draft adds one task with every todo add field and carries every other ta
   success(root, ['todo', 'start', '--plan', 'work', '--task', 'a']);
   success(root, ['todo', 'done', '--plan', 'work', '--task', 'a', '--message', 'done']);
   success(root, ['todo', 'start', '--plan', 'work', '--task', 'b']);
-  await draft(root, 'd.json', [{ before: ['c'], task: { task_id: 'd', title: 'D', phase_id: 'p1', kind: 'task', design_memo: 'memo d',
+  await draft(root, 'd.json', [{ before: ['c'], task: { task_id: 'd', purpose: 'Reach a verified state the next step can build on', title: 'D', phase_id: 'p1', kind: 'task', design_memo: 'memo d',
     done: 'd ok', reason: 'found in review' }, result: result('d'), after: ['a', 'b'] }]);
   const preview = success(root, ['plan', 'backchain', '--draft', 'd.json', '--dry-run']);
   assert.deepEqual(preview.draft.steps.map(({ before, already_feeding: feeders }) => [before, feeders]), [['c', []]]);
@@ -95,9 +95,9 @@ test('a draft adds one task with every todo add field and carries every other ta
 
 test('a second draft step names who already feeds the same downstream task, so a duplicate add is visible', async (context) => {
   const root = await fixture(context);
-  await draft(root, 'one.json', [{ before: 'c', task: { task_id: 'publish', title: 'Publish', phase_id: 'p1', kind: 'task', design_memo: 'publish it', lane: 'bot-x' }, result: result('publish') }]);
+  await draft(root, 'one.json', [{ before: 'c', task: { task_id: 'publish', purpose: 'Reach a verified state the next step can build on', title: 'Publish', phase_id: 'p1', kind: 'task', design_memo: 'publish it', lane: 'bot-x' }, result: result('publish') }]);
   success(root, ['plan', 'backchain', '--draft', 'one.json']);
-  await draft(root, 'two.json', [{ before: 'c', task: { task_id: 'publish-again', title: 'Publish again', phase_id: 'p1', kind: 'task', design_memo: 'publish it' }, result: result('publish') }]);
+  await draft(root, 'two.json', [{ before: 'c', task: { task_id: 'publish-again', purpose: 'Reach a verified state the next step can build on', title: 'Publish again', phase_id: 'p1', kind: 'task', design_memo: 'publish it' }, result: result('publish') }]);
   const preview = success(root, ['plan', 'backchain', '--draft', 'two.json', '--dry-run']);
   assert.deepEqual(preview.draft.steps[0].already_feeding, [{ task_id: 'publish', title: 'Publish', lane: 'bot-x', state: 'pending' }]);
 });
@@ -106,11 +106,11 @@ test('a second draft step names who already feeds the same downstream task, so a
 test('a draft addition rebinds several in-progress tasks of different seats in one pass', async (context) => {
   const root = await fixture(context);
   success(root, ['todo', 'start', '--plan', 'work', '--task', 'a'], 'seat-1');
-  await draft(root, 'e.json', [{ before: 'b', task: { task_id: 'e', title: 'E', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' }, result: result('e') }]);
+  await draft(root, 'e.json', [{ before: 'b', task: { task_id: 'e', purpose: 'Reach a verified state the next step can build on', title: 'E', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' }, result: result('e') }]);
   success(root, ['plan', 'backchain', '--draft', 'e.json'], 'seat-2');
   success(root, ['todo', 'start', '--plan', 'work', '--task', 'c'], 'seat-2');
   success(root, ['todo', 'start', '--plan', 'work', '--task', 'e'], 'seat-3');
-  await draft(root, 'd.json', [{ before: 'b', task: { task_id: 'd', title: 'D', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' }, result: result('d') }]);
+  await draft(root, 'd.json', [{ before: 'b', task: { task_id: 'd', purpose: 'Reach a verified state the next step can build on', title: 'D', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' }, result: result('d') }]);
   const added = success(root, ['plan', 'backchain', '--draft', 'd.json'], 'seat-4');
   assert.deepEqual([...added.rebound_task_ids].sort(), ['a', 'c', 'e']);
   const member = await readWork(root);
@@ -125,9 +125,9 @@ test('a draft addition rebinds several in-progress tasks of different seats in o
 test('a draft refuses an existing id or an unknown task before writing', async (context) => {
   const root = await fixture(context);
   const version = (await readWork(root)).plan.plan_version;
-  await draft(root, 'x.json', [{ before: 'c', task: { task_id: 'b', title: 'B2', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' }, result: result('b') }]);
+  await draft(root, 'x.json', [{ before: 'c', task: { task_id: 'b', purpose: 'Reach a verified state the next step can build on', title: 'B2', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' }, result: result('b') }]);
   assert.equal(refusal(root, ['plan', 'backchain', '--draft', 'x.json']).message, 'step_task_exists');
-  await draft(root, 'y.json', [{ before: 'c', task: { task_id: 'e', title: 'E', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' }, result: result('e'), after: ['zz'] }]);
+  await draft(root, 'y.json', [{ before: 'c', task: { task_id: 'e', purpose: 'Reach a verified state the next step can build on', title: 'E', phase_id: 'p1', kind: 'task', design_memo: 'NO_PLAN' }, result: result('e'), after: ['zz'] }]);
   assert.equal(refusal(root, ['plan', 'backchain', '--draft', 'y.json']).message, 'task_unknown');
   assert.equal((await readWork(root)).plan.plan_version, version);
 });
@@ -146,10 +146,10 @@ test('todo retire closes one task without touching the others', async (context) 
 test('plan revise --plan fills a missing plan_key and refuses another one', async (context) => {
   const root = await fixture(context);
   const shown = success(root, ['plan', 'show', 'work', '--json']);
-  const tasks = shown.tasks.map(({ task_id, title, lane, phase_id, done_condition, design_memo }) => (
-    { task_id, title, lane, phase_id, kind: 'task', done_condition, design_memo }));
+  const tasks = shown.tasks.map(({ task_id, purpose, title, lane, phase_id, done_condition, design_memo }) => (
+    { task_id, purpose, title, lane, phase_id, kind: 'task', done_condition, design_memo }));
   tasks[1].title = 'B renamed';
-  const plan = { schema: 'lattice.plan_create_input.v5', phases: shown.phases.map(({ phase_id, title }) => ({ phase_id, title })),
+  const plan = { schema: 'lattice.plan_create_input.v7', phases: shown.phases.map(({ phase_id, title }) => ({ phase_id, title })),
     tasks, hard_dependencies: shown.hard_dependencies };
   await writeFile(path.join(root, 'revise.json'), JSON.stringify(plan));
   // A filled key that names no active plan gets the existing plan_not_active guidance.

@@ -12,7 +12,7 @@ const path = require('node:path');
   const member = store.members.find(({ plan }) => plan.plan_key === flags.plan);
   const ids = (value) => (typeof value === 'string' ? value.split(',').map((id) => id.trim()).filter(Boolean) : []);
   const ref = (id) => ({ project_id: store.project_id, plan_key: flags.plan, task_id: id });
-  const task = { task_id: flags.task, title: flags.title, kind: 'task' };
+  const task = { task_id: flags.task, ...(member.plan.schema === 'lattice.todo_plan.v10' ? { purpose: 'Reach a verified state the next step can build on' } : {}), title: flags.title, kind: 'task' };
   for (const [flag, field] of [['phase', 'phase_id'], ['lane', 'lane'], ['done-condition', 'done_condition'], ['design-memo', 'design_memo']]) {
     if (typeof flags[flag] === 'string') task[field] = flags[flag];
   }

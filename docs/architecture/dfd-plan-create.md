@@ -292,3 +292,7 @@ the Store rows (branch ludmilla/u12-store, merged into this PR).
 Patent: authoring and projection are outside claims 1–12; no claimed mechanism
 (impact estimation, overlap resolution, parallel hold/commit/resume, runtime
 conflict detection and targeted replanning) is touched.
+
+## Purpose authoring gate (ADR 0208, p2)
+
+`lattice.plan_create_input.v7` is v6 plus a required `purpose` per task (first key, before `title`) and builds `lattice.todo_plan.v10`; it is the default when `schema` is absent. `validatePlanCreateInput` runs `explainPurpose` (`src/todo-purpose-chain.mjs`): empty → `PURPOSE_REQUIRED`; `NO_PLAN` or a `<…>` placeholder → `purpose_placeholder_refused`; a restatement of `title`/`design_memo` → `purpose_restates_work`, each at `/tasks/<i>/purpose` with a Japanese `prompt`. v1–v6 inputs still create legacy plans. The result and `plan show` carry `purpose_chains` (every root down to its goal task), derived read-only from the plan's edges; full contract in `dfd-purpose-chain.md`.

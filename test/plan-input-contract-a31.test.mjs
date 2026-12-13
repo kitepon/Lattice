@@ -27,7 +27,7 @@ async function workspace(t) {
   };
   const printed = JSON.parse(cli(['plan', 'create', '--template', '--json']).stdout);
   // The template's memos are blank; the author writes them (memo-no-fabrication).
-  const template = { ...printed, tasks: printed.tasks.map((task) => ({ ...task, design_memo: 'NO_PLAN' })) };
+  const template = { ...printed, tasks: printed.tasks.map((task) => ({ ...task, purpose: 'Reach a verified state the next step can build on', design_memo: 'NO_PLAN' })) };
   await write('tpl.json', template);
   return { cli, write, template };
 }
@@ -47,7 +47,7 @@ test('scope-reviewはv5のtemplateを受け、digestを機械が計算する（3
     '--review', await write('review.json', review), '--json']);
   assert.equal(accepted.status, 0, accepted.stderr);
   const result = JSON.parse(accepted.stdout);
-  assert.equal(result.authoring_schema, 'lattice.plan_create_input.v5');
+  assert.equal(result.authoring_schema, 'lattice.plan_create_input.v7');
   assert.equal(result.accepted, true);
 
   const wrong = refusal(cli(['plan', 'scope-review', '--plan-input',
@@ -60,7 +60,7 @@ test('plan reviseはplan createと同じ形を受け、包みの形と無いplan
   const { cli, write, template } = await workspace(t);
   assert.equal(cli(['plan', 'create', '--input', 'tpl.json']).status, 0);
   const bare = await write('rev.json', {
-    ...template, tasks: [...template.tasks, { task_id: 't4', title: 'Fourth', phase_id: 'p2', kind: 'task', design_memo: 'NO_PLAN' }],
+    ...template, tasks: [...template.tasks, { task_id: 't4', purpose: 'Reach a verified state the next step can build on', title: 'Fourth', phase_id: 'p2', kind: 'task', design_memo: 'NO_PLAN' }],
   });
   const revised = cli(['plan', 'revise', '--input', bare]);
   assert.equal(revised.status, 0, revised.stderr);

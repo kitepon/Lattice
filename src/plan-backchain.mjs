@@ -13,6 +13,7 @@ import {
 } from './todo-store.mjs';
 import { gitSync } from './git-process.mjs';
 import { findingHandoff, planEditAdvice } from './plan-edit-advice.mjs';
+import { assertRevisionPurposes, derivePurposeChainRoots, derivePurposeChains } from './todo-purpose-chain.mjs';
 import { completeCreateInput, declareTaskKinds, dropDefaultTaskKinds, readAuthoringJsonFile } from './todo-authoring-input.mjs';
 import {
   explainPhaseTodoRevision, phaseTodoRevisionPlanVersion, validatePhaseTodoRevision,
@@ -54,7 +55,7 @@ function registeredTasks(authoring) {
   if (!Array.isArray(authoring?.tasks) || !Array.isArray(authoring?.hard_dependencies)) {
     fail('authoring_invalid', '/authoring_ref');
   }
-  if (authoring.schema === CREATE_SCHEMA) return authoring.tasks;
+  if (authoring.schema === CREATE_SCHEMA || authoring.schema === PURPOSE_CREATE_SCHEMA) return authoring.tasks;
   fail('authoring_schema_unsupported', '/authoring_ref', {
     expected: CREATE_SCHEMA, actual: authoring?.schema ?? null,
   });
@@ -418,6 +419,9 @@ async function verifyExistingFeatureReferences(repoRoot, chain, { advisory = fal
 
 const DONE_CONDITION_PLAN_SCHEMA = 'lattice.todo_plan.v8';
 const SPLIT_PLAN_SCHEMA = 'lattice.todo_plan.v9';
+const PURPOSE_PLAN_SCHEMA = 'lattice.todo_plan.v10';
+const PURPOSE_CREATE_SCHEMA = 'lattice.plan_create_input.v7';
+const BACKCHAIN_PLAN_SCHEMAS = ['lattice.todo_plan.v7', DONE_CONDITION_PLAN_SCHEMA, SPLIT_PLAN_SCHEMA, PURPOSE_PLAN_SCHEMA];
 
 /**
  * authoring（create入力またはplan本体）から後継planの種を作る。
@@ -426,26 +430,31 @@ const SPLIT_PLAN_SCHEMA = 'lattice.todo_plan.v9';
  * （書き換えも消去もしていないので意味を変えない）。新規taskはnull。
  * v9のfunction_splitは作成者が書けない（ADR 0205 §2）: 先行planの同じtaskの値を引き継ぎ、
  * splitMarks（Map task_id → 印 | null、`todo start` の分割だけが渡す）が上書きする。
+ * v10（ADR 0208）: v7入力または先行planがv10ならv10。purposeは入力に書いてあればそれ、無ければ先行planの同じtaskの値、新規はnull
+ * （nullは旧planから手つかずで残るtaskだけ。書く入口が先に断る）。
  */
 export function planSeed(authoring, predecessorPlanDigest, predecessorPlan = null, splitMarks = null) {
   const marks = splitMarks ?? new Map();
-  const v9 = authoring.schema === SPLIT_PLAN_SCHEMA || predecessorPlan?.schema === SPLIT_PLAN_SCHEMA
+  const v10 = authoring.schema === PURPOSE_CREATE_SCHEMA || authoring.schema === PURPOSE_PLAN_SCHEMA || predecessorPlan?.schema === PURPOSE_PLAN_SCHEMA;
+  const v9 = v10 || authoring.schema === SPLIT_PLAN_SCHEMA || predecessorPlan?.schema === SPLIT_PLAN_SCHEMA
     || [...marks.values()].some((mark) => mark !== null);
   const v8 = v9 || authoring.schema === 'lattice.plan_create_input.v5'
     || authoring.schema === DONE_CONDITION_PLAN_SCHEMA
     || predecessorPlan?.schema === DONE_CONDITION_PLAN_SCHEMA;
-  const carried = (field) => new Map(['lattice.todo_plan.v8', SPLIT_PLAN_SCHEMA].includes(predecessorPlan?.schema)
+  const carried = (field) => new Map(['lattice.todo_plan.v8', SPLIT_PLAN_SCHEMA, PURPOSE_PLAN_SCHEMA].includes(predecessorPlan?.schema)
     ? predecessorPlan.tasks.map((task) => [task.task_id, task[field] ?? null]) : []);
   const inherited = carried('done_condition');
   const split = carried('function_split');
+  const purposes = carried('purpose');
   return {
-    schema: v9 ? SPLIT_PLAN_SCHEMA : v8 ? DONE_CONDITION_PLAN_SCHEMA : 'lattice.todo_plan.v7', project_id: authoring.project_id,
+    schema: v10 ? PURPOSE_PLAN_SCHEMA : v9 ? SPLIT_PLAN_SCHEMA : v8 ? DONE_CONDITION_PLAN_SCHEMA : 'lattice.todo_plan.v7', project_id: authoring.project_id,
     plan_key: authoring.plan_key, predecessor_plan_digest: predecessorPlanDigest,
     tasks: v8 ? authoring.tasks.map((task) => ({ ...task,
       done_condition: Object.hasOwn(task, 'done_condition')
         ? task.done_condition : inherited.get(task.task_id) ?? null,
       ...(v9 ? { function_split: marks.has(task.task_id) ? marks.get(task.task_id)
-        : Object.hasOwn(task, 'function_split') ? task.function_split : split.get(task.task_id) ?? null } : {}) }))
+        : Object.hasOwn(task, 'function_split') ? task.function_split : split.get(task.task_id) ?? null } : {}),
+      ...(v10 ? { purpose: Object.hasOwn(task, 'purpose') && task.purpose !== undefined ? task.purpose : purposes.get(task.task_id) ?? null } : {}) }))
       : authoring.tasks,
     phases: authoring.phases,
     hard_dependencies: authoring.hard_dependencies, joins: authoring.joins,
@@ -537,7 +546,7 @@ export function compilePhaseMigration(previousPlan, desiredSeed, taskMigration) 
 }
 
 export async function compileBackchainRevision({ repoRoot, member, chain, authoring }) {
-  if (!['lattice.todo_plan.v7', DONE_CONDITION_PLAN_SCHEMA, SPLIT_PLAN_SCHEMA].includes(member.plan.schema)) {
+  if (!BACKCHAIN_PLAN_SCHEMAS.includes(member.plan.schema)) {
     fail('predecessor_plan_schema_unsupported', '/plan_key', {
       actual: member.plan.schema, next_action: 'author_a_new_backchain_plan',
     });
@@ -580,7 +589,7 @@ export async function compileBackchainRevision({ repoRoot, member, chain, author
 }
 
 async function activeIntentUnchanged({ repoRoot, member, chain, authoring }) {
-  if (!['lattice.todo_plan.v7', DONE_CONDITION_PLAN_SCHEMA, SPLIT_PLAN_SCHEMA].includes(member.plan.schema)) return false;
+  if (!BACKCHAIN_PLAN_SCHEMAS.includes(member.plan.schema)) return false;
   const binding = await readPlanBackchainBinding({ repoRoot, plan: member.plan });
   if (binding === null || featureGraphDigest(binding.chain) !== featureGraphDigest(chain)) return false;
   const amended = attachBackchainMemos(chain, authoring, { previousChain: binding.chain });
@@ -691,6 +700,10 @@ export async function runPlanBackchain({ cwd, inputValue = null, inputRef = null
     if (store.project_id !== chain.project_id) fail('project_id_mismatch', '/project_id');
     member = store.members.find(({ plan }) => plan.plan_key === chain.plan_key) ?? null;
   }
+  // ADR 0208: a v7 authoring input states a purpose on every new or edited task (a task carried untouched from a legacy plan keeps null).
+  if (authoring.schema === PURPOSE_CREATE_SCHEMA) {
+    assertRevisionPurposes(member?.plan ?? null, authoring.tasks, (index) => `/authoring_ref/tasks/${index}/purpose`);
+  }
   if (member === null && (chain.continuity?.length ?? 0) > 0) {
     fail('continuity_without_predecessor', '/continuity');
   }
@@ -721,6 +734,7 @@ export async function runPlanBackchain({ cwd, inputValue = null, inputRef = null
       task_migration: revision?.task_migration ?? null,
       feature_chain_findings: featureChainFindings,
       ...await draftOutput(draftReport, repoRoot),
+      ...backchainPurposeChains(revision?.desired_plan ?? (unchanged ? member.plan : buildTodoPlan({ ...planSeed(amended, null), plan_version: chain.plan_version })), draftReport),
       ...editAdvice,
       result_digest: '',
     };
@@ -804,6 +818,7 @@ export async function runPlanBackchain({ cwd, inputValue = null, inputRef = null
     rebound_task_ids: reboundTaskIds,
     feature_chain_findings: featureChainFindings,
     ...await draftOutput(draftReport, repoRoot),
+    ...backchainPurposeChains(finalMember.plan, draftReport),
     ...(declarations === null ? {} : { declarations }),
     ...editAdvice,
     operation: unchanged ? 'unchanged' : revision !== null ? 'revise'
@@ -814,6 +829,13 @@ export async function runPlanBackchain({ cwd, inputValue = null, inputRef = null
   result.result_digest = todoSelfDigest(result, 'result_digest');
   stdout.write(`${JSON.stringify(result)}\n`);
   return 0;
+}
+
+/** ADR 0208: purpose_chains of the tasks a draft adds (every root of an --input plan) down to the goal task, v10 plans only. */
+function backchainPurposeChains(plan, draftReport) {
+  if (plan.schema !== PURPOSE_PLAN_SCHEMA) return {};
+  const added = draftReport?.summary.added_task_ids;
+  return { purpose_chains: added === undefined ? derivePurposeChainRoots(plan) : derivePurposeChains(plan, added) };
 }
 
 /** `plan backchain --template [--plan K]`: the draft skeleton, seeded from the active plan when one is named. */

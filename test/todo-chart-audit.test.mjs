@@ -20,13 +20,13 @@ async function chart(context, extraEnv = {}) {
   const write = (name, value) => writeFile(path.join(root, name), JSON.stringify(value));
   return { root, run, write };
 }
-const task = (id, lane) => ({ task_id: id, title: id, phase_id: 'p', kind: 'task', design_memo: id + ' memo', lane });
+const task = (id, lane) => ({ task_id: id, purpose: 'Reach a verified state the next step can build on', title: id, phase_id: 'p', kind: 'task', design_memo: id + ' memo', lane });
 const result = (name) => ({ capability: name + ' result', acceptance: name + ' seen' });
 const audit = (notices) => (notices ?? []).filter(({ kind }) => kind === 'audit_finding');
 
 test('a plan with no recorded goal: the end of an open tree is a goal_not_declared notice for its lane, acked until it changes', async (context) => {
   const { run, write } = await chart(context);
-  await write('plan.json', { schema: 'lattice.plan_create_input.v5', plan_key: 'old', phases: [{ phase_id: 'p', title: 'p' }],
+  await write('plan.json', { schema: 'lattice.plan_create_input.v7', plan_key: 'old', phases: [{ phase_id: 'p', title: 'p' }],
     tasks: [task('a', 'bot-a'), task('b', 'bot-b'), task('c', 'bot-c')].map((t) => ({ ...t })),
     hard_dependencies: [{ from: { task_id: 'a' }, to: { task_id: 'b' } }] });
   const created = run(['plan', 'create', '--input', 'plan.json']);
@@ -73,7 +73,7 @@ test('a bound plan: a branch no goal reaches and two providers of one result are
 
 test('closed trees are never audited, and startable notices gain kind startable', async (context) => {
   const { run, write } = await chart(context);
-  await write('plan.json', { schema: 'lattice.plan_create_input.v5', plan_key: 'done', phases: [{ phase_id: 'p', title: 'p' }],
+  await write('plan.json', { schema: 'lattice.plan_create_input.v7', plan_key: 'done', phases: [{ phase_id: 'p', title: 'p' }],
     tasks: [task('x', 'bot-x'), task('y', 'bot-y')], hard_dependencies: [{ from: { task_id: 'x' }, to: { task_id: 'y' } }] });
   assert.equal(run(['plan', 'create', '--input', 'plan.json']).status, 0);
   const x = run(['todo', 'start', '--plan', 'done', '--task', 'x']);
@@ -88,7 +88,7 @@ test('closed trees are never audited, and startable notices gain kind startable'
 
 test('F5: a chart with no recorded creator still names who to report to (the agent that made the plan), never nobody', async (context) => {
   const { run, write } = await chart(context, { LATTICE_SEAT_ID: '', LATTICE_TODO_ACTOR_AGENT: 'bot-maker', LATTICE_TODO_ACTOR_HOST: 'h', LATTICE_TODO_ACTOR_SESSION: 's' });
-  await write('plan.json', { schema: 'lattice.plan_create_input.v5', plan_key: 'first', phases: [{ phase_id: 'p', title: 'p' }],
+  await write('plan.json', { schema: 'lattice.plan_create_input.v7', plan_key: 'first', phases: [{ phase_id: 'p', title: 'p' }],
     tasks: [task('a', 'bot-a')], hard_dependencies: [] });
   const created = run(['plan', 'create', '--input', 'plan.json']);
   assert.equal(created.status, 0, created.err);

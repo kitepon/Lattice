@@ -9,6 +9,7 @@ import { DONE_WITHOUT_MESSAGE } from './todo-cli-core.mjs';
 import { externalValidator, reopenAdvisory, terminalAuditDoneAdvisory } from './todo-cli-guidance.mjs';
 import { readEvidenceText, readTestResultInput } from './todo-cli-input.mjs';
 import { designMemoProjection } from './todo-cli-start.mjs';
+import { derivePurposeChain, liveInPlanEdges } from './todo-purpose-chain.mjs';
 
 export async function mutate({
   repoRoot, env, planKey, taskId, kind, payload, message = null,
@@ -57,6 +58,9 @@ export async function mutate({
   if (includesNoteContext && noteContext === null) {
     throw new TypeError('start mutation requires note context');
   }
+  // ADR 0208: the route from this task to the plan's goal along its live forward edges (a failed read leaves only the plan's own edges).
+  const purposeChain = includesNoteContext ? derivePurposeChain(plan, event.task_id,
+    await readTodoStore({ repoRoot }).then((store) => liveInPlanEdges(store, plan), () => [])) : null;
   const result = {
     schema: includesNoteContext
       ? featureContext === null ? 'lattice.todo_mutation_result.v5' : 'lattice.todo_mutation_result.v6'
@@ -76,6 +80,8 @@ export async function mutate({
     ...(includesNoteContext ? {
       design_memo: designMemoProjection(authoredTask),
       done_condition: authoredTask.done_condition ?? null,
+      purpose: authoredTask.purpose ?? null,
+      purpose_chain: purposeChain,
       note_context: noteContext,
       structure_context: structureContext,
       ...(featureContext === null ? {} : { feature_context: featureContext }),

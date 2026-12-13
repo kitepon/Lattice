@@ -30,7 +30,7 @@ function refusal(root, args) {
 }
 
 const plan = (tasks) => ({ plan_key: 'dev', phases: [{ phase_id: 'p', title: 'p' }],
-  tasks: tasks.map(([id, memo]) => ({ task_id: id, title: id, phase_id: 'p', ...(memo === undefined ? {} : { kind: 'task', design_memo: memo }) })) });
+  tasks: tasks.map(([id, memo]) => ({ task_id: id, purpose: 'Reach a verified state the next step can build on', title: id, phase_id: 'p', ...(memo === undefined ? {} : { kind: 'task', design_memo: memo }) })) });
 
 async function repo(context) {
   const root = await mkdtemp(path.join(tmpdir(), 'lattice-memo-'));
@@ -67,7 +67,7 @@ test('a written NO_PLAN is recorded; plan revise and a draft task refuse a missi
   // a draft task needs a written memo too: missing or blank is refused at the field, nothing is recorded
   for (const [memo, reason] of [[undefined, 'draft_keys_invalid'], [' ', 'draft_task_invalid']]) {
     await writeFile(path.join(root, 'draft.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dev', steps: [{ before: 'B',
-      task: { task_id: 'D', title: 'D', phase_id: 'p', ...(memo === undefined ? {} : { kind: 'task', design_memo: memo }) },
+      task: { task_id: 'D', purpose: 'Reach a verified state the next step can build on', title: 'D', phase_id: 'p', ...(memo === undefined ? {} : { kind: 'task', design_memo: memo }) },
       result: { capability: 'd', acceptance: 'd seen' } }] }));
     const added = refusal(root, ['plan', 'backchain', '--draft', 'draft.json']);
     assert.deepEqual([added.message, added.detail.pointer], [reason, '/steps/0/task']);
@@ -75,7 +75,7 @@ test('a written NO_PLAN is recorded; plan revise and a draft task refuse a missi
   assert.deepEqual(memos(root), { A: 'NO_PLAN', B: '## memo' });
 
   await writeFile(path.join(root, 'draft.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dev', steps: [{ before: 'B',
-    task: { task_id: 'D', title: 'D', phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' }, result: { capability: 'd', acceptance: 'd seen' } }] }));
+    task: { task_id: 'D', purpose: 'Reach a verified state the next step can build on', title: 'D', phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' }, result: { capability: 'd', acceptance: 'd seen' } }] }));
   success(root, ['plan', 'backchain', '--draft', 'draft.json']);
   assert.match(memos(root).D, /^NO_PLAN/u);
 });

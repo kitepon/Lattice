@@ -47,15 +47,15 @@ async function fixture(context, { commit = true } = {}) {
     git('-c', 'user.name=f', '-c', 'user.email=f@f', 'commit', '--quiet', '-m', 'base');
   }
   await writeFile(path.join(root, 'plan.json'), JSON.stringify({
-    schema: 'lattice.plan_create_input.v5', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
-    tasks: ['P', 'Q'].map((task_id) => ({ task_id, title: task_id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' })),
+    schema: 'lattice.plan_create_input.v7', plan_key: 'dev', phases: [{ phase_id: 'p', title: 'phase' }],
+    tasks: ['P', 'Q'].map((task_id) => ({ task_id, purpose: 'Reach a verified state the next step can build on', title: task_id, phase_id: 'p', kind: 'task', design_memo: 'NO_PLAN' })),
   }));
   success(root, ['plan', 'create', '--input', 'plan.json']);
   return root;
 }
 // `todo add` is retired: a task is added by a draft step (before = a task that needs its result); the declaration comes back in `declarations`.
 async function add(root, taskId, { memo = 'NO_PLAN', owns, reads, title = taskId } = {}) {
-  const task = { task_id: taskId, title, phase_id: 'p', kind: 'task', design_memo: memo, ...(owns === undefined ? {} : { owns }), ...(reads === undefined ? {} : { reads }) };
+  const task = { task_id: taskId, purpose: 'Reach a verified state the next step can build on', title, phase_id: 'p', kind: 'task', design_memo: memo, ...(owns === undefined ? {} : { owns }), ...(reads === undefined ? {} : { reads }) };
   await writeFile(path.join(root, `draft-${taskId}.json`), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dev',
     steps: [{ before: 'Q', task, result: { capability: `${taskId} result`, acceptance: `${taskId} seen` } }] }));
   const out = success(root, ['plan', 'backchain', '--draft', `draft-${taskId}.json`]);
