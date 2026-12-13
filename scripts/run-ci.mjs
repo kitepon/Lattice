@@ -37,8 +37,8 @@ export function scopedSteps(steps, scope) {
 if (process.argv[1] !== undefined
   && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { collectTests, testRoot } = await import('./run-product-tests.mjs');
-  const { computeCiScope } = await import('./ci-scope.mjs');
-  const scope = await computeCiScope(process.env.LATTICE_CI_BASE || null,
+  const { computeCiScope, resolveDefaultCiBase } = await import('./ci-scope.mjs');
+  const scope = await computeCiScope(resolveDefaultCiBase(process.env),
     { allTests: (await collectTests(testRoot)).sort() });
   console.log(`CI scope: ${scope.full ? 'full gate' : 'affected range'} (${scope.reason})`);
   if (!scope.full) process.env.LATTICE_CI_TESTS = JSON.stringify(scope.tests);

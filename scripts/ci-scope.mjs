@@ -135,12 +135,41 @@ async function listFiles(directory, prefix) {
   return files;
 }
 
+function defaultRunGit(args) {
+  return spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
+}
+
+/**
+ * Resolve the comparison base for CI and local test runs:
+ * - `LATTICE_CI_FULL=1` -> null (explicit full gate)
+ * - `LATTICE_CI_BASE` set -> use it verbatim
+ * - `CI` set without `LATTICE_CI_BASE` -> null (main push / tag / manual dispatch)
+ * - Local run (`!CI`) -> `merge-base origin/main HEAD`, falling back to `HEAD~1`, else null
+ */
+export function resolveDefaultCiBase(env = process.env, runGit = defaultRunGit) {
+  if (env.LATTICE_CI_FULL === '1') return null;
+  if (env.LATTICE_CI_BASE) return env.LATTICE_CI_BASE;
+  if (env.CI) return null;
+  const mb = runGit(['merge-base', 'origin/main', 'HEAD']);
+  if (mb.status === 0 && mb.stdout.trim()) return mb.stdout.trim();
+  const prev = runGit(['rev-parse', '--verify', 'HEAD~1']);
+  if (prev.status === 0 && prev.stdout.trim()) return prev.stdout.trim();
+  return null;
+}
+
 /** Scope for the current checkout against `base`; null base or an unreadable diff runs the full gate. */
-export async function computeCiScope(base, { allTests }) {
+export async function computeCiScope(base, { allTests, includeWorkingTree = !process.env.CI }) {
   if (!base) return { full: true, reason: 'not a pull request', tests: allTests, sensor: true };
   const diff = spawnSync('git', ['diff', '--name-only', `${base}...HEAD`], { cwd: repoRoot, encoding: 'utf8' });
   if (diff.status !== 0) return { full: true, reason: 'comparison base unavailable', tests: allTests, sensor: true };
-  let changed = diff.stdout.split('\n').filter(Boolean);
+  const changedSet = new Set(diff.stdout.split('\n').filter(Boolean));
+  if (includeWorkingTree) {
+    const wt = spawnSync('git', ['diff', '--name-only', base], { cwd: repoRoot, encoding: 'utf8' });
+    if (wt.status === 0) for (const file of wt.stdout.split('\n').filter(Boolean)) changedSet.add(file);
+    const untracked = spawnSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: repoRoot, encoding: 'utf8' });
+    if (untracked.status === 0) for (const file of untracked.stdout.split('\n').filter(Boolean)) changedSet.add(file);
+  }
+  let changed = [...changedSet];
   // A release bump (`version`) or `package.json` `files`-only edit does not touch dependencies or scripts:
   // run packaging/package-reading suites instead of falling back to the full gate.
   const packageKinds = new Map();

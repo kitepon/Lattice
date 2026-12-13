@@ -10,6 +10,8 @@
   "uses": [],
   "source": [
     "scripts/ci-scope.mjs",
+    "scripts/run-ci.mjs",
+    "scripts/run-product-tests.mjs",
     "scripts/verify-docs.mjs",
     "scripts/verify-packed-markdown.mjs",
     "scripts/markdown-link-targets.mjs",

@@ -87,6 +87,22 @@ test('test/support helper changes stay scoped to referencing suites without trig
   assert.deepEqual(scope.tests, ['plan-edit-advice.test.mjs']);
 });
 
+test('resolveDefaultCiBase defaults local runs to origin/main (or HEAD~1) and honors LATTICE_CI_FULL=1', async () => {
+  const { resolveDefaultCiBase } = await import('../scripts/ci-scope.mjs');
+  const stub = (map) => (args) => {
+    const key = args.join(' ');
+    return map[key] ? { status: 0, stdout: `${map[key]}\n` } : { status: 1, stdout: '' };
+  };
+  const both = stub({ 'merge-base origin/main HEAD': 'aaa111', 'rev-parse --verify HEAD~1': 'bbb222' });
+  const prevOnly = stub({ 'rev-parse --verify HEAD~1': 'bbb222' });
+  assert.equal(resolveDefaultCiBase({ LATTICE_CI_FULL: '1', LATTICE_CI_BASE: 'origin/main' }, both), null);
+  assert.equal(resolveDefaultCiBase({ LATTICE_CI_BASE: 'origin/main' }, both), 'origin/main');
+  assert.equal(resolveDefaultCiBase({ CI: 'true' }, both), null);
+  assert.equal(resolveDefaultCiBase({}, both), 'aaa111');
+  assert.equal(resolveDefaultCiBase({}, prevOnly), 'bbb222');
+  assert.equal(resolveDefaultCiBase({}, stub({})), null);
+});
+
 test('a main push skips its full gate only when a three-OS green PR run (scoped or full) tested the same tree', async () => {
   const { decideCoverage } = await import('../scripts/ci-main-coverage.mjs');
   const tree = 'a'.repeat(40);
