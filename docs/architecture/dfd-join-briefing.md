@@ -11,11 +11,13 @@ When parallel predecessor tasks pass unit tests against mocks, contract mismatch
 1. **Join tasks** (`predecessors.length >= 2`, combining in-plan edges, joins, and cross-plan connections): surfaced on `todo start` and `todo show`.
 2. **Goal tasks** (`successors.length === 0` across the store): surfaced on `todo start`.
 
-### Hard Non-Gate Rule (Fail-Open)
+### Hard Non-Gate & Fast-Index-Only Rule (Fail-Open)
 
 - `join_briefing` and `goal_briefing` are **advisory only**.
 - They **never** refuse or block `todo start`, `todo show`, or `todo done` (per common rules `SECTION guards`).
-- Any missing or unreadable repository, commit SHA, `git diff`, or `.lattice/sensor` index degrades silently: the briefing still returns `guidance` (and `predecessor_ids` for joins) while omitting `wiring`. Any unexpected error inside the helper degrades to `{}`.
+- **Existing-index-only (no cold worktrees / no `sensor init`):** `inspectPredecessorWiring` MUST query ONLY the existing maintained `.lattice/sensor/sensor.db` at `repoRoot` (running `git diff` + `sensor touched` + `resolveAnchors` directly against `repoRoot`). It MUST NEVER call `withObservedTree`, NEVER create `/tmp/lattice-independence-observation-*` temporary worktrees, and NEVER run a cold `lattice-sensor init`. Checking callers against the current maintained index also reflects actual production wiring today rather than a stale historical commit.
+- **Skip finished tasks:** `taskBriefings` returns `{}` immediately when the target task state is `done` or `retired`.
+- Any missing or unreadable repository, commit SHA, `git diff`, or `.lattice/sensor/sensor.db` index degrades silently: the briefing still returns `guidance` (and `predecessor_ids` for joins) while omitting `wiring`. Any unexpected error inside the helper degrades to `{}`.
 
 ## 2. Data-Flow Diagram
 
@@ -36,7 +38,9 @@ When parallel predecessor tasks pass unit tests against mocks, contract mismatch
    │      │            │
    │      │            ▼
    │      │         sensor-join-briefing.mjs (CodeGraph, Neve)
-   │      │            • git diff -> changed functions -> resolveAnchors (related callers)
+   │      │            • git diff -> changed file line ranges (no worktree)
+   │      │            • query existing repoRoot/.lattice/sensor/sensor.db directly:
+   │      │                sensor touched + resolveAnchors (related callers) — NEVER withObservedTree / sensor init
    │      │            • classify callers: production_callers vs test_callers
    │      │            • flag test_only_or_unwired = (callers_known && production_callers.length === 0)
    │      │            • fail-open: returns { available: false, reason, functions: [] } on any missing repo/SHA/index
