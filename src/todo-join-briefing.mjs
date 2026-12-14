@@ -67,6 +67,9 @@ export async function taskBriefings({ repoRoot, store, planKey, taskId, goal = f
   try {
     const member = store.members.find(({ plan }) => plan.plan_key === planKey);
     if (member === undefined) return {};
+    // A finished task needs no briefing; computing one for it ran the git/sensor scan on every `todo show` of a done join task.
+    const status = member.tasks.find(({ task_id: id }) => id === taskId)?.status;
+    if (status === 'done' || status === 'retired') return {};
     const refs = predecessorsOf(store, member, taskId);
     const out = {};
     if (refs.length >= 2) {

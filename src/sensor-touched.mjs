@@ -58,11 +58,12 @@ export function parseUnifiedZeroDiff(text) {
 /**
  * Which symbols did `from..to` change? `to` need not be HEAD: a clean HEAD uses the maintained index (Observe), anything else a
  * disposable worktree of `to` with a fresh index. Never reads the working tree's uncommitted state.
+ * `onIndex: true` skips the worktree and answers from the maintained index at `repoRoot` as it is (no init; join briefing's fast path).
  * -> `{from_sha, to_sha, touched: [{path, symbol, kind, start_line, end_line}], unattributed: [{path, reason, old_range, new_range}]}`
  * `unattributed` (imports, top-level code, deleted functions, renames, binary or unindexed files) counts as file-level, never as
  * "touched nothing".
  */
-export async function touchedFunctions({ repoRoot, from, to = 'HEAD' }) {
+export async function touchedFunctions({ repoRoot, from, to = 'HEAD', onIndex = false }) {
   const resolve = (ref) => gitText(repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`]).trim();
   const fromSha = resolve(from);
   const toSha = resolve(to);
@@ -70,7 +71,7 @@ export async function touchedFunctions({ repoRoot, from, to = 'HEAD' }) {
     'diff', '--no-color', '--no-ext-diff', '--unified=0', '--find-renames', fromSha, toSha,
   ]));
   if (files.length === 0) return { from_sha: fromSha, to_sha: toSha, touched: [], unattributed: [] };
-  const answer = await withObservedTree({ repoRoot, sha: toSha },
-    (root) => runSensorJson({ command: 'touched', root, request: { files } }));
+  const query = (root) => runSensorJson({ command: 'touched', root, request: { files } });
+  const answer = onIndex ? await query(repoRoot) : await withObservedTree({ repoRoot, sha: toSha }, query);
   return { from_sha: fromSha, to_sha: toSha, touched: answer.touched, unattributed: answer.unattributed };
 }

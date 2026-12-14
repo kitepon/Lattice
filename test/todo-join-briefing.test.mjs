@@ -65,6 +65,9 @@ test('join task: guidance, predecessors and wiring highlight with a sensor; non-
   assert.equal(started.goal_briefing, undefined);
   // done carries no gate: no test result, no wiring evidence, yet it closes
   assert.equal(ok(root, ['todo', 'done', '--plan', 'p', '--task', 'c', '--message', 'wired to nothing']).status, 'done');
+  const finished = ok(root, ['todo', 'show', '--plan', 'p', '--task', 'c', '--json']);
+  assert.equal(finished.join_briefing, undefined);
+  assert.equal(finished.goal_briefing, undefined);
   const middle = ok(root, ['todo', 'start', '--plan', 'p', '--task', 'm']);
   assert.equal(middle.join_briefing, undefined);
   assert.equal(middle.goal_briefing, undefined);
