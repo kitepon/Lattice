@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.130.1 — 2026-12-14
+
+Emergency fix for production `todo show`/`start`/`done` 60s timeout hang and leaked `/tmp/lattice-independence-observation-*` worktrees on join tasks.
+
+- **CodeGraph (`src/sensor-join-briefing.mjs`, `src/sensor-touched.mjs`):** `inspectPredecessorWiring` no longer calls `withObservedTree` (which spawned 2 disposable `git worktree add` + full cold `lattice-sensor init` runs per non-HEAD predecessor commit). It now parses `git diff` and queries `sensor touched` (`onIndex: true`) and `resolveAnchors` directly against the existing maintained `.lattice/sensor/sensor.db` at `repoRoot` (< 100 ms, zero temp worktrees, and reflects current production callers).
+- **Plan/lifecycle (`src/todo-join-briefing.mjs`):** `taskBriefings` returns `{}` immediately for `done` and `retired` tasks.
+
 ## 0.130.0 — 2026-12-14
 
 Pre-edit root-cause declaration (`lattice todo cause`) and `task_kind` / `has_cause` / `cause_mode` projection for Ratchet lock integration (zero Store schema bump; 100% compatible with `0.129.0` readers).
