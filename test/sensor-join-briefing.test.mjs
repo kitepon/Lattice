@@ -57,6 +57,16 @@ test('join briefing: splits callers into production and test, flags test-only fu
   assert.equal(capped.truncated, true);
 });
 
+test('join briefing: answers from the existing index without creating any worktree', async (t) => {
+  const { repo, c1, c2 } = await fixture(t);
+  const before = git(repo, 'worktree', 'list');
+  const started = Date.now();
+  const out = await inspectPredecessorWiring({ repoRoot: repo, commits: [c1, c2] });
+  assert.ok(Date.now() - started < 5000, 'a cold init per commit would take far longer');
+  assert.equal(out.available, true);
+  assert.equal(git(repo, 'worktree', 'list'), before);
+});
+
 test('join briefing: fail-open when repo, index, sha or input is missing', async (t) => {
   const { repo, c1 } = await fixture(t);
   const bare = await fixture(t, { index: false });

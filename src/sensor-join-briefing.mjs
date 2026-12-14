@@ -5,7 +5,6 @@ import path from 'node:path';
 
 import { resolveAnchors } from './sensor-resolve.mjs';
 import { touchedFunctions } from './sensor-touched.mjs';
-import { withObservedTree } from './todo-independence-authoritative-observation.mjs';
 
 const TEST_PATH = /(^|\/)tests?\/|__tests__|\.test\.|\.spec\./u;
 const DEFAULT_MAX_FUNCTIONS = 50;
@@ -37,7 +36,7 @@ export async function inspectPredecessorWiring({ repoRoot, baseRef, headRef = 'H
     let truncated = false;
     for (const range of wanted) {
       try {
-        const answer = await touchedFunctions({ repoRoot, from: range.from, to: range.to });
+        const answer = await touchedFunctions({ repoRoot, from: range.from, to: range.to, onIndex: true });
         ranges.push({ from: answer.from_sha, to: answer.to_sha, available: true });
         for (const fn of await withCallers(repoRoot, answer)) {
           if (functions.length >= cap) { truncated = true; break; }
@@ -54,10 +53,11 @@ export async function inspectPredecessorWiring({ repoRoot, baseRef, headRef = 'H
   }
 }
 
+// Callers come from the maintained index at repoRoot (today's wiring), never a worktree of toSha.
 async function withCallers(repoRoot, { from_sha: fromSha, to_sha: toSha, touched }) {
   if (touched.length === 0) return [];
   const anchors = touched.map(({ path: file, symbol }) => ({ path: file, symbol }));
-  const answer = await withObservedTree({ repoRoot, sha: toSha }, (root) => resolveAnchors({ root, anchors, related: true }));
+  const answer = await resolveAnchors({ root: repoRoot, anchors, related: true });
   return touched.map((fn) => {
     // Overloads return several spans under one name; their callers are merged.
     const spans = answer.resolved.filter((r) => r.path === fn.path && r.symbol === fn.symbol);
