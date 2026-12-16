@@ -65,7 +65,8 @@ test('backchain-bound plan: the update keeps the binding and a follow-up plan ba
   assert.equal(updated.unchanged, false);
   const shown = ok(['plan', 'show', 'ship']);
   assert.equal(taskOf(shown, 'B').title, 'B v2');
-  assert.match(taskOf(shown, 'B').design_memo, /^B v2を作る。\n\n## 機能契約/u);
+  assert.equal(taskOf(shown, 'B').design_memo, 'B v2を作る。'); // F9: plan show strips the repeated 機能契約 footer
+  assert.match(ok(['todo', 'show', '--plan', 'ship', '--task', 'B']).design_memo.markdown ?? '', /## 機能契約/u);
   assert.equal(taskOf(shown, 'A').state, 'in-progress');
   await draft('rev.json', { plan_key: 'ship', steps: [{ before: 'B', task: task('Z'), result: result('Z') }] });
   const next = run(['plan', 'backchain', '--draft', 'rev.json']);

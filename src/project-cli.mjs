@@ -1021,8 +1021,6 @@ export const PLAN_CREATE_TEMPLATE = Object.freeze({
     { phase_id: 'p1', title: 'First phase' },
     { phase_id: 'p2', title: 'Second phase' },
   ],
-  // Optional: declares the plan's goal (see the schema). Delete it to create the plan without one; required_task_ids is optional.
-  goal: { purpose: '', outcome: '', acceptance: '', required_task_ids: ['t2', 't3'] },
   tasks: [
     // The author writes each memo (or NO_PLAN); Lattice never writes one (memo-no-fabrication).
     // kind is required: "task" for normal work, "bug" for bug/incident/rejection/vulnerability fixes.
