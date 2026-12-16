@@ -344,12 +344,21 @@ export async function readPlanBackchainBinding({ repoRoot, plan }) {
     || binding.binding_digest !== todoSelfDigest(binding, 'binding_digest')) {
     fail('binding_invalid', ref);
   }
-  const chain = binding.chain;
-  validatePlanBackchain(chain, {
+  let chain = binding.chain;
+  const authoring = {
     schema: CREATE_SCHEMA, project_id: plan.project_id, plan_key: plan.plan_key,
     plan_version: plan.plan_version, tasks: plan.tasks,
     hard_dependencies: plan.hard_dependencies,
-  });
+  };
+  // shortcut: 0.131.0 stored the absolute plan-create path; read it as 'plan-create.json', remove once no such binding remains.
+  if (typeof chain?.authoring_ref === 'string' && !isTodoRef(chain.authoring_ref) && /^([/\\]|[A-Za-z]:[/\\])/u.test(chain.authoring_ref)
+    && chain.chain_digest === todoSelfDigest(chain, 'chain_digest')) {
+    chain = { ...chain, authoring_ref: 'plan-create.json' };
+    chain.chain_digest = todoSelfDigest(chain, 'chain_digest');
+    validatePlanBackchain(chain, authoring);
+    return { ...binding, chain };
+  }
+  validatePlanBackchain(chain, authoring);
   return binding;
 }
 
@@ -867,7 +876,7 @@ export function splitCreateGoal(given, authoringRef) {
   const waited = new Set([...requires.values()].flatMap((set) => [...set]));
   const required = goal.required_task_ids ?? [...ids].filter((id) => !waited.has(id)).sort();
   const sorted = [...ids].sort();
-  const chain = { schema: BACKCHAIN_SCHEMA, authoring_ref: authoringRef, project_id: input.project_id, plan_key: input.plan_key,
+  const chain = { schema: BACKCHAIN_SCHEMA, authoring_ref: isTodoRef(authoringRef) ? authoringRef : 'plan-create.json', project_id: input.project_id, plan_key: input.plan_key,
     plan_version: input.plan_version,
     goal: { purpose: goal.purpose, outcome: goal.outcome, acceptance: goal.acceptance, required_feature_ids: required.map((id) => `f-${id}`) },
     features: sorted.map((id) => {
