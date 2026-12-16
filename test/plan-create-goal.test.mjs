@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,7 +10,7 @@ import { readTodoStore } from '../src/todo-store-read.mjs';
 // dfd-audit-fixes-f5-f7-f8-f9.md: F8 (optional goal on plan create) and F9 (compact plan show).
 const BIN = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 async function repo(context) {
-  const root = await mkdtemp(path.join(tmpdir(), 'lattice-create-goal-'));
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lattice-create-goal-')));
   context.after(() => rm(root, { recursive: true, force: true }));
   execFileSync('git', ['init', '--quiet'], { cwd: root });
   return root;
