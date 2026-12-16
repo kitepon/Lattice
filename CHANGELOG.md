@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.131.1 — 2026-12-16
+
+Emergency fix for `plan create --input <absolute-path>` with top-level `goal` persisting an invalid `authoring_ref` (`PLAN_BACKCHAIN_INVALID authoring_ref_invalid`).
+
+- **Plan/lifecycle (`src/plan-backchain.mjs`):** `splitCreateGoal` now guards `authoring_ref` with `isTodoRef(authoringRef) ? authoringRef : 'plan-create.json'` (matching `src/plan-draft.mjs`), preventing absolute temp `--input` paths (such as BellTeam's `/tmp/lattice-input-*/input.json`) from breaking subsequent `todo show`, `todo start`, `todo predecessor add`, and `plan show` calls.
+- **Self-healing read for `0.131.0` plans (`src/plan-backchain.mjs`):** `readPlanBackchainBinding` now normalizes digest-verified `0.131.0` bindings whose `authoring_ref` is an absolute path to `'plan-create.json'` on read (while keeping `validatePlanBackchain` and `plan backchain --input` strictly rejecting absolute paths).
+
 ## 0.131.0 — 2026-12-16
 
 Plan authoring, audit, and payload hygiene fixes (Endless audit F5 / F7 / F8 / F9; zero Store schema bump, 100% compatible with `0.130.1` readers).
