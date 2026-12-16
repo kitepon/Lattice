@@ -702,7 +702,12 @@ export function projectTodoStatus(readModel, options = undefined, openPlans = nu
   for (const [name, value] of Object.entries(lists)) {
     lists[name] = cut(name, value, TODO_STATUS_LIST_LIMIT);
   }
-  const findings = readModel.cross_plan_findings ?? [];
+  // the same (ref, reason) can be recorded once per member head; report each once, first in canonical order
+  const seenFindings = new Set();
+  const findings = (readModel.cross_plan_findings ?? []).filter((entry) => {
+    const key = `${entry.ref.project_id}\0${entry.ref.plan_key}\0${entry.ref.task_id ?? entry.ref.phase_id}\0${entry.reason}`;
+    return !seenFindings.has(key) && seenFindings.add(key);
+  });
   const build = () => {
     for (const [name, value] of Object.entries(lists)) {
       if (value.length < totals[name]) truncated.set(name, { list: name, total: totals[name], shown: value.length });

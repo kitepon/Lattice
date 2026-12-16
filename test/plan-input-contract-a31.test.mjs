@@ -80,7 +80,7 @@ test('plan reviseはplan createと同じ形を受け、包みの形と無いplan
 test('plan createのgoal・titleの断りは、計画の目的を書く場所を言う（6）', async (t) => {
   const { cli, write, template } = await workspace(t);
   const refused = refusal(cli(['plan', 'create', '--input',
-    await write('g.json', { ...template, title: 'T', goal: {} })]));
-  assert.deepEqual(refused.detail.unexpected_keys, ['goal', 'title']);
+    await write('g.json', { ...template, title: 'T', goal: { purpose: 'p', outcome: 'o', acceptance: 'a' } })]));
+  assert.deepEqual(refused.detail.unexpected_keys, ['title']); // F8: goal is accepted on v7
   assert.match(refused.detail.next_action, /`goal` of `lattice plan backchain`/u);
 });

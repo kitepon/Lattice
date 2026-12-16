@@ -434,7 +434,9 @@ async function draftFindings({ repoRoot, draft, chain, member, baseIds, scope, e
     }
   }
   const byCapability = new Map();
-  for (const feature of chain.features.filter(inScope)) {
+  // finished providers are history, not a duplicate to resolve (same filter as todo-chart-audit live())
+  const live = (feature) => !(feature.provider.kind === 'task' && ['done', 'retired'].includes(stateOf(feature.provider.task_id)));
+  for (const feature of chain.features.filter((f) => inScope(f) && live(f))) {
     const key = `${feature.capability.trim()}\u0000${feature.acceptance.trim()}`; // same capability with another acceptance/scope is a different result
     byCapability.set(key, [...(byCapability.get(key) ?? []), feature]);
   }

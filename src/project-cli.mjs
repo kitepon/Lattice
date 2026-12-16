@@ -896,10 +896,17 @@ export async function runPlanCreate({
       next_action: `Omit project_id (the machine fills "${projectId}") or set it to "${projectId}".`,
     });
   }
-  const { input: authored, touches } = splitTouches(given, '', scoped());
+  // F8: an optional top-level goal is not part of the stored plan; it becomes the plan's backchain binding.
+  const { splitCreateGoal, attachBackchainMemos } = await import('./plan-backchain.mjs');
+  const { goal: authoredGoal, ...withoutGoal } = isPlainRecord(given) ? given : {};
+  const { input: authored, touches } = splitTouches(isPlainRecord(given) ? withoutGoal : given, '', scoped());
   const completed = completeCreateInput(authored, { env, now: new Date(), projectId, planVersion: 'v1' });
   validatePlanCreateInput(completed);
-  const input = dropDefaultTaskKinds(completed);
+  const completedInput = dropDefaultTaskKinds(completed);
+  const goalChain = authoredGoal !== undefined && featureChain === null
+    ? splitCreateGoal({ ...completedInput, goal: authoredGoal }, inputRef ?? 'plan-create.json').goal : null;
+  const input = goalChain === null ? completedInput : attachBackchainMemos(goalChain, completedInput);
+  if (goalChain !== null) featureChain = goalChain;
   // a27: 同じplanの中の無いtaskを指す辺と循環は、入力の誤りとして作業を名指して返す。
   // createだけで見る（revise・dependency connectは自分の辺を名指す拒否を持つ）。Storeの検査は最後の砦のまま。
   const graphProblems = describeCreateGraphViolations(input);
@@ -1081,6 +1088,11 @@ export async function runPlanShow({ cwd, planKey, stdout }) {
     }
   }
 
+  const binding = await (await import('./plan-backchain.mjs')).readPlanBackchainBinding({ repoRoot, plan }).catch(() => null);
+  const goal = binding?.chain.goal ?? null;
+  // F9: the goal is returned once at the top level, so the generated 機能契約 footer is not repeated in every memo (todo show/start keep it).
+  const { localDesignMemo } = await import('./plan-backchain.mjs');
+  const memoOf = (task) => (goal !== null && typeof task.design_memo === 'string' ? localDesignMemo(task.design_memo, binding.chain, task.task_id) : task.design_memo ?? null);
   const taskList = plan.tasks.map((task) => ({
     task_id: task.task_id,
     title: task.title,
@@ -1091,7 +1103,7 @@ export async function runPlanShow({ cwd, planKey, stdout }) {
     done_condition: task.done_condition ?? null,
     purpose: task.purpose ?? null,
     // a39: with design_memo, plan show holds every authored field a plan revise input needs.
-    design_memo: task.design_memo ?? null,
+    design_memo: memoOf(task),
     depends_on_count: dependsOnCount.get(task.task_id) ?? 0,
   }));
 
@@ -1124,7 +1136,11 @@ export async function runPlanShow({ cwd, planKey, stdout }) {
     hard_dependencies: plan.hard_dependencies,
     joins: plan.joins,
     // ADR 0208: the one-line routes from every root task to the plan's goal tasks (live in-plan predecessor edges included).
-    purpose_chains: derivePurposeChainRoots(plan, liveInPlanEdges(store, plan)),
+    // F9: path nodes are already in tasks[]; only the task id and the one-line route (plus other routes' lines) are repeated.
+    purpose_chains: derivePurposeChainRoots(plan, liveInPlanEdges(store, plan)).map(({ task_id: taskId, purpose_chain: chain }) => ({
+      task_id: taskId, line: chain.line,
+      ...(chain.additional_paths === undefined ? {} : { additional_lines: chain.additional_paths.map(({ line }) => line) }),
+    })),
     phase_accept_dependencies: plan.phase_accept_dependencies ?? [],
     topology: {
       task_count: dispatchShape.task_count,
@@ -1133,7 +1149,7 @@ export async function runPlanShow({ cwd, planKey, stdout }) {
       serialization_ratio: dispatchShape.serialization_ratio,
     },
     // The goal bound by `plan backchain` (null when the plan has none or its binding is unreadable), so the next author starts from it.
-    goal: (await (await import('./plan-backchain.mjs')).readPlanBackchainBinding({ repoRoot, plan }).catch(() => null))?.chain.goal ?? null,
+    goal,
     result_digest: '',
   };
   result.result_digest = resultDigest(result);
