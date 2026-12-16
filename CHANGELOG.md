@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.131.0 — 2026-12-16
+
+Plan authoring, audit, and payload hygiene fixes (Endless audit F5 / F7 / F8 / F9; zero Store schema bump, 100% compatible with `0.130.1` readers).
+
+- **F5 (`src/plan-draft.mjs`):** `duplicate_result` in `plan backchain --draft` now skips `done` and `retired` task providers (matching `todo-chart-audit.mjs`), preventing completed tasks from lingering in `draft_findings`.
+- **F7 (`src/todo-status.mjs`):** `cross_plan_findings` in `todo status` and `session-context` is now deduplicated by `(project_id, plan_key, task_id|phase_id, reason)` with `total` reflecting distinct findings.
+- **F8 (`plan create`, `lattice.plan_create_input.v7`):** Accepts optional top-level `goal: { purpose, outcome, acceptance, required_task_ids? }` (also included in `plan create --template --json`), writing the standard backchain binding at creation so `plan show` exposes `goal` and `todo-chart-audit` does not emit spurious `goal_not_declared` notices.
+- **F9 (`plan show` payload compaction):** `plan show` now emits compact `purpose_chains` (`{ task_id, line, additional_lines? }` instead of duplicating full `tasks[]` path objects) and strips the auto-appended `## 機能契約` goal footer from each `tasks[].design_memo` when top-level `goal` is present (`todo show` and `todo start` keep the full `design_memo` unchanged).
+
 ## 0.130.1 — 2026-12-14
 
 Emergency fix for production `todo show`/`start`/`done` 60s timeout hang and leaked `/tmp/lattice-independence-observation-*` worktrees on join tasks.
