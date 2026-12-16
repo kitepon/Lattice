@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { auditFindings } from '../src/todo-chart-audit.mjs';
+import { todoSelfDigest } from '../src/todo-contracts.mjs';
 import { readTodoStore } from '../src/todo-store-read.mjs';
 
 // dfd-audit-fixes-f5-f7-f8-f9.md: F8 (optional goal on plan create) and F9 (compact plan show).
@@ -58,4 +59,38 @@ test('without goal the chart audit still reports goal_not_declared (control for 
   ok(root, ['plan', 'create', '--input', await write(root, plan())]);
   const findings = await auditFindings({ repoRoot: root, store: await readTodoStore({ repoRoot: root }) });
   assert.equal(findings.some(({ finding }) => finding === 'goal_not_declared'), true);
+});
+
+const bcPath = (root) => path.join(root, '.lattice/todo/plans/p/v1/backchain.json');
+async function legacyAbsolute(root) {
+  const { readFile } = await import('node:fs/promises');
+  const binding = JSON.parse(await readFile(bcPath(root), 'utf8'));
+  binding.chain.authoring_ref = path.join(root, 'plan.json');
+  binding.chain.chain_digest = todoSelfDigest(binding.chain, 'chain_digest');
+  binding.binding_digest = todoSelfDigest(binding, 'binding_digest');
+  await writeFile(bcPath(root), JSON.stringify(binding));
+}
+const reads = async (root) => { ok(root, ['todo', 'show', '--plan', 'p', '--task', 'a']); ok(root, ['plan', 'show', 'p']); await writeFile(path.join(root, 'draft.json'), JSON.stringify({ ...ok(root, ['plan', 'backchain', '--template', '--plan', 'p', '--json']), steps: [] })); ok(root, ['plan', 'backchain', '--draft', 'draft.json']); };
+
+test('plan create --input <absolute path> with goal stores authoring_ref plan-create.json and later commands work', async (context) => {
+  const root = await repo(context);
+  ok(root, ['plan', 'create', '--input', path.join(root, await write(root, plan({ goal: GOAL })))]);
+  const { readFile } = await import('node:fs/promises');
+  assert.equal(JSON.parse(await readFile(bcPath(root), 'utf8')).chain.authoring_ref, 'plan-create.json');
+  await reads(root);
+  ok(root, ['todo', 'start', '--plan', 'p', '--task', 'a']);
+});
+
+test('a 0.131.0 binding with absolute authoring_ref reads, starts and redrafts; plan backchain --input still rejects it', async (context) => {
+  const root = await repo(context);
+  ok(root, ['plan', 'create', '--input', await write(root, plan({ goal: GOAL }))]);
+  await legacyAbsolute(root);
+  await reads(root);
+  ok(root, ['todo', 'start', '--plan', 'p', '--task', 'a']);
+    const bad = JSON.parse((await import('node:fs')).readFileSync(bcPath(root), 'utf8')).chain;
+  bad.authoring_ref = '/abs/plan.json';
+  await writeFile(path.join(root, 'bc.json'), JSON.stringify(bad));
+  const r = run(root, ['plan', 'backchain', '--input', 'bc.json']);
+  assert.notEqual(r.status, 0);
+  assert.match(JSON.stringify(r.err), /authoring_ref_invalid/u);
 });
