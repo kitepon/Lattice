@@ -383,7 +383,7 @@ test('v8 cross_plan_findings: Store findings pass through, the body is cut at th
     owner_plan_key: 'p000', event_digest: index % 2 === 0 ? null : 'd'.repeat(64),
     side: index % 3 === 0 ? 'from' : 'to', reason: index % 2 === 0 ? 'endpoint_missing' : 'binding_stale',
     ref: index % 5 === 0
-      ? { project_id: 'other', plan_key: 'up', phase_id: 'ph', expected_topology_digest: 'e'.repeat(64) }
+      ? { project_id: 'other', plan_key: 'up', phase_id: `ph${index}`, expected_topology_digest: 'e'.repeat(64) }
       : { project_id: 'other', plan_key: 'up', task_id: `t${index}`, expected_topology_digest: 'e'.repeat(64) },
   });
   const readModel = syntheticReadModel(1);
@@ -397,4 +397,16 @@ test('v8 cross_plan_findings: Store findings pass through, the body is cut at th
   broken.cross_plan_findings.entries[1].ref.phase_id = 'ph';
   broken.result_digest = todoSelfDigest({ ...broken, result_digest: '' }, 'result_digest');
   assert.equal(validateTodoStatusResult(broken), false);
+});
+
+test('F7 cross_plan_findings: the same (ref, reason) recorded per member head is reported once; total counts the distinct findings', () => {
+  const finding = (taskId, reason, side) => ({ owner_plan_key: 'p000', event_digest: null, side, reason,
+    ref: { project_id: 'other', plan_key: 'up', task_id: taskId, expected_topology_digest: 'e'.repeat(64) } });
+  const readModel = syntheticReadModel(1);
+  readModel.cross_plan_findings = [finding('t1', 'endpoint_missing', 'from'), finding('t1', 'endpoint_missing', 'to'),
+    finding('t1', 'endpoint_missing', 'from'), finding('t1', 'binding_stale', 'from'), finding('t2', 'endpoint_missing', 'from')];
+  const result = projectTodoStatus(readModel, { planNotes: [], parallelCandidates: [] });
+  assert.equal(result.cross_plan_findings.total, 3);
+  assert.deepEqual(result.cross_plan_findings.entries, [readModel.cross_plan_findings[0], readModel.cross_plan_findings[3], readModel.cross_plan_findings[4]]);
+  assert.equal(validateTodoStatusResult(result), true);
 });

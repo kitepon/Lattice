@@ -296,7 +296,7 @@ export function backchainTaskMemo(chain, taskId) {
   return lines.join('\n');
 }
 
-function localDesignMemo(memo, chain, taskId) {
+export function localDesignMemo(memo, chain, taskId) {
   const generated = chain?.tasks.some(({ task_id: id }) => id === taskId)
     ? backchainTaskMemo(chain, taskId) : null;
   const text = memo.trimEnd();
@@ -836,6 +836,49 @@ function backchainPurposeChains(plan, draftReport) {
   if (plan.schema !== PURPOSE_PLAN_SCHEMA) return {};
   const added = draftReport?.summary.added_task_ids;
   return { purpose_chains: added === undefined ? derivePurposeChainRoots(plan) : derivePurposeChains(plan, added) };
+}
+
+/**
+ * F8: `plan create` input with an optional top-level `goal` {purpose, outcome, acceptance, required_task_ids?}.
+ * Returns the input without `goal` plus the standard feature chain that binds it (one feature per task, provided by that task,
+ * requiring the features of its in-plan prerequisites), so `plan show` exposes the goal and no `goal_not_declared` fires.
+ * Without `goal` the input comes back untouched with `chain: null`.
+ */
+export function splitCreateGoal(given, authoringRef) {
+  if (given === null || typeof given !== 'object' || !('goal' in given)) return { input: given, goal: null };
+  const { goal, ...input } = given;
+  const bad = (pointer, expected) => { throw new TodoStoreError('INPUT_INVALID', 'plan_create_goal_invalid', undefined, {
+    pointer, expected, actual: goal ?? null,
+    next_action: 'Write goal as {"purpose": "...", "outcome": "...", "acceptance": "...", "required_task_ids": ["<task_id>"]}; required_task_ids is optional (default: the plan\'s final tasks).' }); };
+  if (!exactRecord(goal, ['purpose', 'outcome', 'acceptance']) && !exactRecord(goal, ['purpose', 'outcome', 'acceptance', 'required_task_ids'])) bad('/goal', 'object');
+  for (const key of ['purpose', 'outcome', 'acceptance']) if (!text(goal[key])) bad(`/goal/${key}`, 'non-blank text');
+  const tasks = Array.isArray(input.tasks) ? input.tasks.filter((task) => isTodoIdentifier(task?.task_id)) : [];
+  const ids = new Set(tasks.map(({ task_id: id }) => id));
+  if (goal.required_task_ids !== undefined && (!identifiers(goal.required_task_ids, { nonempty: true }) || !goal.required_task_ids.every((id) => ids.has(id)))) {
+    bad('/goal/required_task_ids', 'unique task_ids of this plan');
+  }
+  const requires = new Map(tasks.map(({ task_id: id }) => [id, new Set()]));
+  const mine = (ref) => ref?.plan_key === undefined || ref.plan_key === input.plan_key;
+  for (const { from, to } of input.hard_dependencies ?? []) if (mine(from) && mine(to) && requires.has(to?.task_id) && ids.has(from?.task_id)) requires.get(to.task_id).add(from.task_id);
+  for (const { before, after } of input.joins ?? []) {
+    if (!mine(before) || !requires.has(before?.task_id)) continue;
+    for (const ref of after ?? []) if (mine(ref) && ids.has(ref?.task_id)) requires.get(before.task_id).add(ref.task_id);
+  }
+  const waited = new Set([...requires.values()].flatMap((set) => [...set]));
+  const required = goal.required_task_ids ?? [...ids].filter((id) => !waited.has(id)).sort();
+  const sorted = [...ids].sort();
+  const chain = { schema: BACKCHAIN_SCHEMA, authoring_ref: authoringRef, project_id: input.project_id, plan_key: input.plan_key,
+    plan_version: input.plan_version,
+    goal: { purpose: goal.purpose, outcome: goal.outcome, acceptance: goal.acceptance, required_feature_ids: required.map((id) => `f-${id}`) },
+    features: sorted.map((id) => {
+      const task = tasks.find(({ task_id: other }) => other === id);
+      return { feature_id: `f-${id}`, capability: String(task.title ?? id), acceptance: String(task.done_condition ?? task.purpose ?? task.title ?? id),
+        requires_feature_ids: [...requires.get(id)].sort().map((from) => `f-${from}`), provider: { kind: 'task', task_id: id } };
+    }),
+    tasks: sorted.map((id) => ({ task_id: id, requires_feature_ids: [...requires.get(id)].sort().map((from) => `f-${from}`), provides_feature_ids: [`f-${id}`] })),
+    chain_digest: '' };
+  chain.chain_digest = todoSelfDigest(chain, 'chain_digest');
+  return { input, goal: chain };
 }
 
 /** `plan backchain --template [--plan K]`: the draft skeleton, seeded from the active plan when one is named. */

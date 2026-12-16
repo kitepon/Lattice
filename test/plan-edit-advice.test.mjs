@@ -140,6 +140,14 @@ test('a duplicate handoff names the real provider tasks, never a result id as a 
   assert.deepEqual(dry.out.finding_handoff.items.map(({ task_id: id }) => id).sort(), ['fallback', 'stable']);
   assert.ok(dry.out.finding_handoff.items.every(({ why }) => why.includes('current-capability') && /stable|fallback/u.test(why)));
   assert.equal(run(['plan', 'backchain', '--draft', 'd.json']).out.finding_handoff.items.length, 2);
+  // F5: a retired provider no longer counts in duplicate_result; the active ones still do.
+  assert.equal(run(['todo', 'retire', '--plan', 'dup', '--task', 'stable', '--reason', 'superseded']).status, 0);
+  await writeFile(path.join(root, 'again.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'dup',
+    steps: [{ before: 'goal', task: task('third'), result: { ...res, feature_id: 'third-capability' } }] }));
+  const finished = run(['plan', 'backchain', '--draft', 'again.json', '--dry-run']);
+  assert.equal(finished.status, 0, finished.err);
+  const left = finished.out.draft_findings.find(({ reason }) => reason === 'duplicate_result'); // active duplicates still report
+  assert.deepEqual(left.task_ids, ['fallback', 'third']);
   await writeFile(path.join(root, 'o.json'), JSON.stringify({ schema: 'lattice.plan_draft.v1', plan_key: 'obs',
     goal: { purpose: 'p', outcome: 'o', acceptance: 'a' }, final: { task: task('goal'), result: { capability: 'goal', acceptance: 'goal ok' } },
     steps: [{ before: 'goal', existing: { evidence_ref: 'x.md' }, result: { ...res, feature_id: 'seen' } },
