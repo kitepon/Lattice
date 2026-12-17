@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.132.0 — 2026-12-17
+
+Cross-product tool-efficiency improvements (`C1-code`, `B12`, `D4`; zero Store schema bump, zero feature/gate removal, 100% compatible with `0.131.1` readers).
+
+- **C1-code (`src/todo-status.mjs`):** When `openPlans` is provided (`session-context`), `cross_plan_findings.entries` now lists only findings whose owning plan (`owner_plan_key ?? ref.plan_key`) has open tasks, while keeping `cross_plan_findings.total` exact and adding `omitted_closed_count` when closed-plan findings are omitted. `todo status` remains unchanged.
+- **B12 (`lattice todo note`, `src/todo-cli-flags.mjs`, `src/todo-cli-read.mjs`, `src/todo-cli.mjs`):** Supports repeatable `--message <text>` flags to append multiple ordered notes in one batch Store write (`appendTodoNotes`), returning `event` (last) plus additive `events` array. Single `--message` output is unchanged; combining multiple `--message` with `--supersedes` or `--input` is refused.
+- **D4 (`lattice todo done --note`, `src/todo-store-write.mjs`, `src/todo-cli-mutate.mjs`, `src/todo-cause.mjs`):** Adds optional `--note <text>` to `todo done`, validating the note before writing the lifecycle journal and appending it only when `done` commits (returning additive `note_event`). Refused `done` writes zero notes; repeated `done` reports `['--note']` in `not_recorded` cleanly; `kind: "bug"` tasks refuse `原因:`/`止血:` lines in `--note` (`note_states_cause`) so `--note` never bypasses `todo cause` / `--message`.
+
 ## 0.131.1 — 2026-12-16
 
 Emergency fix for `plan create --input <absolute-path>` with top-level `goal` persisting an invalid `authoring_ref` (`PLAN_BACKCHAIN_INVALID authoring_ref_invalid`).
