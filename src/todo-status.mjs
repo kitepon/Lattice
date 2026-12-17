@@ -356,9 +356,13 @@ function crossPlanFindingEntry(value) {
 }
 
 function crossPlanFindings(value) {
-  return exactRecord(value, ['total', 'entries']) && isNonNegativeSafeInteger(value.total)
+  // C1: session-context drops findings of closed plans from entries; total stays the distinct count of all of them.
+  const omitted = value?.omitted_closed_count ?? 0;
+  return exactRecord(value, Object.hasOwn(value ?? {}, 'omitted_closed_count') ? ['total', 'entries', 'omitted_closed_count'] : ['total', 'entries'])
+    && isNonNegativeSafeInteger(value.total) && isNonNegativeSafeInteger(omitted)
+    && (!Object.hasOwn(value, 'omitted_closed_count') || (omitted > 0 && omitted <= value.total))
     && Array.isArray(value.entries) && value.entries.length <= TODO_STATUS_FINDING_LIMIT
-    && value.entries.length === Math.min(value.total, TODO_STATUS_FINDING_LIMIT)
+    && value.entries.length === Math.min(value.total - omitted, TODO_STATUS_FINDING_LIMIT)
     && value.entries.every(crossPlanFindingEntry);
 }
 
@@ -708,6 +712,10 @@ export function projectTodoStatus(readModel, options = undefined, openPlans = nu
     const key = `${entry.ref.project_id}\0${entry.ref.plan_key}\0${entry.ref.task_id ?? entry.ref.phase_id}\0${entry.reason}`;
     return !seenFindings.has(key) && seenFindings.add(key);
   });
+  // C1: with openPlans (session-context) only findings owned by an open plan are listed; the rest are counted.
+  const openFindings = openPlans
+    ? findings.filter((entry) => openPlans.get(entry.owner_plan_key ?? entry.ref.plan_key)?.open_count > 0) : findings;
+  const omittedClosed = findings.length - openFindings.length;
   const build = () => {
     for (const [name, value] of Object.entries(lists)) {
       if (value.length < totals[name]) truncated.set(name, { list: name, total: totals[name], shown: value.length });
@@ -739,7 +747,8 @@ export function projectTodoStatus(readModel, options = undefined, openPlans = nu
       // 一覧で上限に達してもstatusを拒否しないよう、本文は先頭から切り、件数は全数を返す。
       cross_plan_findings: {
         total: findings.length,
-        entries: findings.slice(0, TODO_STATUS_FINDING_LIMIT),
+        entries: openFindings.slice(0, TODO_STATUS_FINDING_LIMIT),
+        ...(omittedClosed > 0 ? { omitted_closed_count: omittedClosed } : {}),
       },
       member_heads: lists.member_heads,
       truncated: [...truncated.values()].sort((left, right) => left.list.localeCompare(right.list)),

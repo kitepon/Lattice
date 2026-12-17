@@ -94,7 +94,7 @@ test('todo helpは構造opt-inからrealization・finalization・独立dashboard
 test('公開subcommand helpは正規構文をstore非依存で表示する', () => {
   const cases = [
     [['todo', 'show', '--help'], /show --plan <key> --task <id> --json/u],
-    [['todo', 'note', '--help'], /--message <text>\|--input <file>/u],
+    [['todo', 'note', '--help'], /--message <text> \[--message <text>\.\.\.\]\|--input <file>/u],
     [['help', 'todo', 'note', 'list'], /note list --plan <key> \[--task <id>\] \[--json\]/u],
     [['todo', 'reopen', '--help'], /--override-reason <text>/u],
     [['todo', 'phase', 'accept', '-h'], /--message <text>/u],

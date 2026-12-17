@@ -346,7 +346,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
   'event verify': 'event verify --run .lattice/runs/<id>',
   'todo status': 'todo status [--json]',
   'todo show': 'todo show --plan <key> --task <id> --json',
-  'todo note': 'todo note --plan <key> [--task <id>] (--message <text>|--input <file>) | list --plan <key> [--task <id>] --json',
+  'todo note': 'todo note --plan <key> [--task <id>] (--message <text> [--message <text>...]|--input <file>) | list --plan <key> [--task <id>] --json',
   'todo cause': 'todo cause --plan <key> --task <id> (--cause <upstream mechanism and evidence> | --mitigation <stopgap> --followup <plan/task>) [--json]  # lattice.todo_cause_result.v1; bug tasks only',
   'todo note list': 'todo note list --plan <key> [--task <id>] [--json]',
   'todo notice': 'todo notice list [--lane <lane>] [--include-acked] [--json] | ack --lane <lane> --notice <id>[,<id>...] [--json]',
@@ -411,7 +411,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
   'todo retire': 'todo retire --plan <key> --task <id> --reason <text>',
   'todo update': 'todo update --plan <key> --task <id> [--title <text>] [--design-memo <text>] --reason <text>  # pending task only; at least one of --title / --design-memo',
   'todo add': 'todo add  # retired: lattice plan backchain --template --plan <key> --json, then --draft <file> [--dry-run] --json',
-  'todo done': 'todo done --plan <key> --task <id> [--message <text>] [--test-result <markdown-file>]',
+  'todo done': 'todo done --plan <key> --task <id> [--message <text>] [--note <text>] [--test-result <markdown-file>]',
   'todo reopen': 'todo reopen --plan <key> --task <id> --reason <text> [--override-reason <text>]',
   'todo predecessor': [
     'todo predecessor add --plan <key> --task <id> --after <plan>/<task> --reason <text>',

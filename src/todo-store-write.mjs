@@ -2,7 +2,7 @@
 // Part of the Store split (Issue #350); src/todo-store.mjs re-exports the public surface.
 import { sha256Bytes } from './hash-chain.mjs';
 import { LOCK_WAIT_MS, StoreLockError, withStoreLock } from './store-lock.mjs';
-import { TODO_LIMITS, TODO_PLAN_SCOPED_EVENT_KINDS, exactRecord, todoSelfDigest, validateTodoEvent } from './todo-contracts.mjs';
+import { TODO_LIMITS, TODO_NOTE_EVENT_SCHEMA, TODO_PLAN_SCOPED_EVENT_KINDS, exactRecord, validateTodoNoteEvent, todoSelfDigest, validateTodoEvent } from './todo-contracts.mjs';
 import { isPhaseTodoPlanSchema, projectTodoCrossPlanDependencies, projectTodoScheduleConnections } from './todo-store-view.mjs';
 import { lstat, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { CROSS_PLAN_RECOVERY_CLAIMS_REF, MANIFEST_REF, STORE_LOCK_HELD, STORE_RO
 import { mergedTaskKey, structuralEvidenceVerifier, structuralImportSourceVerifier } from './todo-store-evidence.mjs';
 import { crossPlanDependencyTask, validateMergedGraph } from './todo-store-graph.mjs';
 import { PLAN_SCOPED_SEALED_DIRECTORY, canonicalLine, planScopedJournalRef } from './todo-store-journal.mjs';
+import { appendTodoNote } from './todo-note-store.mjs';
 import { publishTodoOperation, settleTodoOperation, withTodoOperation } from './todo-store-operation.mjs';
 import { readTodoStoreLocked, readTodoStoreView, repairCrossPlanBindings } from './todo-store-read.mjs';
 import { projectPhaseStates, projectTodoCoordination, replay } from './todo-store-replay.mjs';
@@ -381,8 +382,20 @@ async function appendTodoEventUnderOperation(options) {
   if (typeof options.validateProspectiveEvent !== 'function') {
     throw new TypeError('appendTodoEvent requires a Plan-supplied validateProspectiveEvent');
   }
+  // D4: the optional note rides on a done only, and is checked with the note contract before anything is written,
+  // so a bad note never commits the done.
+  const note = options.note ?? null;
+  if (note !== null) {
+    const probe = { schema: TODO_NOTE_EVENT_SCHEMA, project_id: 'probe', plan_key: 'probe', task_id: 'probe', plan_version: 'v1',
+      sequence: 1, previous_digest: null, actor: options.event.actor,
+      recorded_at: options.event.recorded_at ?? new Date().toISOString(), body: note?.body, supersedes: null, event_digest: '' };
+    probe.event_digest = todoSelfDigest(probe, 'event_digest');
+    if (options.event.kind !== 'done' || !exactRecord(note, ['body']) || !validateTodoNoteEvent(probe)) {
+      throw new TypeError('appendTodoEvent note invalid');
+    }
+  }
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
-  return withLock(repoRoot, async (assertHeld) => {
+  const committed = await withLock(repoRoot, async (assertHeld) => {
     const store = await readTodoStoreLocked({
       repoRoot, forWrite: true, now: options.now, assertHeld,
       repairContext: { assertHeld, actor: options.event.actor,
@@ -493,6 +506,14 @@ async function appendTodoEventUnderOperation(options) {
       new Map(tasks.map((task) => [task.task_id, task])));
     return { event, snapshot, plan: member.plan, phases, cross_plan_repairs: store.cross_plan_repairs };
   });
+  if (note === null) return { ...committed, note_event: null };
+  // Reached only when the done committed. shortcut: appendTodoNote runs unscoped (not an effect of the caller's operation),
+  // so a crash between the two leaves a done without its note; upgrade when the operation layer can carry two effects.
+  const note_event = await appendTodoNote({ repoRoot, projectId: committed.plan.project_id,
+    planKey: options.planKey, planVersion: committed.plan.plan_version, taskId: committed.event.task_id,
+    actor: committed.event.actor, recordedAt: committed.event.recorded_at, body: note.body,
+    supersedes: null, eligibleSupersedes: [] });
+  return { ...committed, note_event };
 }
 
 /**

@@ -11,7 +11,7 @@ export const TODO_COMMAND_NAMES = Object.freeze([
 ]);
 
 export const DONE_FLAG_SPEC = Object.freeze({
-  known: ['plan', 'task', 'evidence', 'test-result', 'message'],
+  known: ['plan', 'task', 'evidence', 'test-result', 'message', 'note'],
   required: ['plan', 'task'],
 });
 
@@ -117,6 +117,16 @@ function repairedCommand(head, spec, flags) {
   return words.join(' ');
 }
 
+/** B12: every value of a repeatable `--name <text>` flag, in order (parseFlagMap keeps only the last). */
+export function repeatedFlagValues(argv, name) {
+  const values = [];
+  argv.forEach((token, index) => {
+    const next = argv[index + 1];
+    if (token === `--${name}` && typeof next === 'string' && !next.startsWith('--')) values.push(next);
+  });
+  return values;
+}
+
 /** `dependency connect|disconnect` flags by name (order-free), or null. */
 export function dependencyFlags(argv) {
   const flags = matchFlagCommand(argv, argv.slice(0, 2), DEPENDENCY_FLAG_SPEC);
@@ -213,6 +223,10 @@ export function explainArgumentRefusal(argv) {
       return { pointer: '--supersedes', rule: 'digest_invalid', actual: flags.supersedes,
         next_action: `Pass the note_digest of the note to replace (see \`lattice todo note list --plan ${flags.plan} --json\`).` };
     }
+    if (repeatedFlagValues(argv, 'message').length >= 2 && (flags.supersedes !== undefined || flags.input !== undefined)) {
+      return { pointer: flags.input !== undefined ? '--input' : '--supersedes', rule: 'flags_exclusive',
+        next_action: 'Repeat --message alone (one note per --message, appended in order); --supersedes and --input take a single note.' };
+    }
     if (given.length === 2) {
       return { pointer: '--input', rule: 'flags_exclusive',
         next_action: `Pass either --message or --input, not both: \`${repairedCommand(head, spec, { ...flags, input: undefined })}\`.` };
@@ -254,6 +268,7 @@ export function explainArgumentRefusal(argv) {
   if (argv[0] !== 'done') return {};
   const hasMessage = typeof flags.message === 'string' && flags.message.length > 0;
   if (flags.message !== undefined && !hasMessage) return { pointer: '--message', rule: 'flag_missing' };
+  if (flags.note !== undefined && !(typeof flags.note === 'string' && flags.note.length > 0)) return { pointer: '--note', rule: 'flag_missing' };
   if (flags.evidence !== undefined && !isAuthoringPathToken(flags.evidence)) {
     return { pointer: '--evidence', rule: 'path_token_invalid' };
   }
