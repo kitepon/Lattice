@@ -145,6 +145,7 @@
     "test/todo-cause.test.mjs",
     "test/todo-tool-efficiency.test.mjs",
     "test/session-context.test.mjs",
-    "test/plan-create-goal.test.mjs"
+    "test/plan-create-goal.test.mjs",
+    "test/cli-help.test.mjs"
   ]
 }
