@@ -7,7 +7,7 @@ import { isAuthoringPathToken, matchFlagCommand } from './todo-authoring-input.m
 import { TODO_COORDINATION_MODES, isTodoDigest, isTodoIdentifier, todoSelfDigest } from './todo-contracts.mjs';
 import { removeTodoDashboardProject, stopTodoDashboardDaemon } from './todo-dashboard-registry.mjs';
 import { TODO_GANTT_SCOPES } from './todo-gantt-scope.mjs';
-import { compactTodoVersions, createTodoStoreWriter, TodoStoreError, readTodoStoreDisplaySource } from './todo-store.mjs';
+import { compactTodoVersions, createTodoStoreWriter, TodoStoreError, readTodoStore, readTodoStoreDisplaySource } from './todo-store.mjs';
 import { runTodoWaits } from './todo-wait-graph.mjs';
 import { reorganizeNotSplit, splitDoneGate, verifySplit } from './todo-function-split.mjs';
 import { commitTodoStoreMutation } from './todo-store-git-transaction.mjs';
@@ -15,7 +15,7 @@ import { changesChart, revisesPlan, settleRelations, writesTodoStore } from './t
 import { TODO_SCHEMA_COMMANDS, atomicStoreCommitUnsupported, guidanceContext, internalFailure, resolveRepoRoot, runTodoSchemaCommand, supportsAtomicStoreCommit, typedArgumentFailure, typedFailure } from './todo-cli-core.mjs';
 import { connectCondition, dependencyConnect, dependencyDisconnect, parseConditionTarget, parsePredecessorTarget, predecessorChange, retiredDependencyCommand, updateTask } from './todo-cli-dependency.mjs';
 import { displayHistory, displayRead, historyFlags } from './todo-cli-display.mjs';
-import { DONE_FLAG_SPEC, NOTE_FLAG_SPEC, PREDECESSOR_FLAG_SPEC, TODO_COMMAND_NAMES, TODO_FLAG_SPECS, WITNESS_TEMPLATE_FLAG_SPEC, dependencyFlags, explainArgumentRefusal, phaseReasonFlags, phaseReopenFlags, readFlags } from './todo-cli-flags.mjs';
+import { DONE_FLAG_SPEC, NOTE_FLAG_SPEC, PREDECESSOR_FLAG_SPEC, TODO_COMMAND_NAMES, TODO_FLAG_SPECS, WITNESS_TEMPLATE_FLAG_SPEC, dependencyFlags, explainArgumentRefusal, phaseReasonFlags, phaseReopenFlags, readFlags, repeatedFlagValues } from './todo-cli-flags.mjs';
 import { serveGantt } from './todo-cli-gantt-serve.mjs';
 import { bindings } from './todo-cli-git.mjs';
 import { carryIndependenceAfterRevision, independence, independenceCompile, independenceMode, independenceWitnessMigrate, seamProfile, seamProposalCompile } from './todo-cli-independence.mjs';
@@ -26,7 +26,7 @@ import { isNoticeLane, noticeAck, noticeList, noticePriority, openNoticeView, wi
 import { parseBaselineExceptFlags, phaseBaseline, phaseDecision, phaseMutation, phaseStatus } from './todo-cli-phase.mjs';
 import { adoptDashboardRoot, appendNote, listNotes, status, todoDetail } from './todo-cli-read.mjs';
 import { revise, revisePhase, reviseSet, splitTodo } from './todo-cli-revise.mjs';
-import { recordTodoCause } from './todo-cause.mjs';
+import { checkDoneNote, recordTodoCause } from './todo-cause.mjs';
 import { rebindStart, retractStart, splitDeps, startTask } from './todo-cli-start.mjs';
 import { parseAutomatedStructureRealizeArgs, structure, structureCompile, structureFinalize, structureInput, structureInputDryRun, structureRealize, structureRealizeActual } from './todo-cli-structure.mjs';
 import { ensureActiveProjectDashboard, rebuildSnapshot, repairStoreEol, verify, verifyVerdictLine } from './todo-cli-verify.mjs';
@@ -155,7 +155,10 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     const flags = matchFlagCommand(argv, ['note'], NOTE_FLAG_SPEC);
     const hasMessage = typeof flags?.message === 'string' && flags.message.length > 0;
     const hasInput = isAuthoringPathToken(flags?.input);
+    const messages = repeatedFlagValues(argv, 'message');
+    const many = messages.length >= 2; // B12: one --message each; never with --supersedes or --input
     if (flags !== null && isTodoIdentifier(flags.plan)
+      && (!many || (flags.supersedes === undefined && flags.input === undefined && messages.every((text) => text.length > 0)))
       && (flags.task === undefined || isTodoIdentifier(flags.task))
       && (flags.supersedes === undefined || isTodoDigest(flags.supersedes))
       && hasMessage !== hasInput) {
@@ -165,6 +168,7 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
         message: hasMessage ? flags.message : null,
         inputRef: hasInput ? flags.input : null,
         supersedes: flags.supersedes ?? null,
+        messages: many ? messages : null,
       });
     }
   } else if (argv[0] === 'notice' && argv[1] === 'list'
@@ -502,13 +506,15 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     if (flags !== null && isTodoIdentifier(flags.plan) && isTodoIdentifier(flags.task)
       && (flags.message === undefined || flags.evidence === undefined)
       && (flags.evidence === undefined || isAuthoringPathToken(flags.evidence))
-      && (flags['test-result'] === undefined || isAuthoringPathToken(flags['test-result']))) {
+      && (flags['test-result'] === undefined || isAuthoringPathToken(flags['test-result']))
+      && (flags.note === undefined || (typeof flags.note === 'string' && flags.note.length > 0))) {
       action = (repoRoot) => mutateUnlessUnchanged({ repoRoot, env, planKey: flags.plan, taskId: flags.task,
         kind: 'done', dropped: (recorded) => doneDropped({ repoRoot, flags, recorded }),
         action: async () => {
+          if (flags.note !== undefined) checkDoneNote({ store: await readTodoStore({ repoRoot }), planKey: flags.plan, taskId: flags.task, note: flags.note });
           await splitDoneGate({ repoRoot, planKey: flags.plan, taskId: flags.task, deps: splitDeps(repoRoot, flags.plan) });
           const result = await mutate({
-            repoRoot, env, planKey: flags.plan, taskId: flags.task, kind: 'done', payload: 'authored',
+            repoRoot, env, planKey: flags.plan, taskId: flags.task, kind: 'done', payload: 'authored', note: flags.note ?? null,
             message: await doneMessage({ repoRoot, flags }),
             testResultRef: flags['test-result'] ?? null,
           });

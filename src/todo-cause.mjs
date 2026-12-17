@@ -28,6 +28,22 @@ export function deriveTaskCause(noteContext) {
   return { ...NONE };
 }
 
+/**
+ * D4: `todo done --note` is a plain task note. It is checked like one (clean INPUT_INVALID), and on a `kind: "bug"` task it may not
+ * state a cause or mitigation line: the cause gate reads `--message` / `todo cause` only, so a --note must never create has_cause.
+ */
+export function checkDoneNote({ store, planKey, taskId, note }) {
+  const explained = explainTodoDesignMemo(note);
+  if (!explained.valid) {
+    throw refuse('INPUT_INVALID', 'note_text_invalid', '--note', 'Give --note a non-blank text within the note size limit.', { expected: explained.expected, actual: explained.actual });
+  }
+  const task = store.members.find(({ plan }) => plan.plan_key === planKey)?.plan.tasks.find(({ task_id: id }) => id === taskId);
+  if (taskKindOf(task) === 'bug' && (CAUSE_LINE.test(note) || MITIGATION_LINE.test(note))) {
+    throw refuse('INPUT_INVALID', 'note_states_cause', '--note',
+      `A kind:"bug" task states its cause with \`lattice todo cause --plan ${planKey} --task ${taskId} --cause <text>\` before done; --note does not count as the cause.`);
+  }
+}
+
 /** `{task_kind, has_cause, cause_mode}` of one authored task; a normal task pays no note read. */
 export async function causeFields({ repoRoot, store, planKey, task }) {
   const task_kind = taskKindOf(task);

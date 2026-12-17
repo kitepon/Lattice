@@ -15,7 +15,7 @@ import { derivePurposeChain, liveInPlanEdges } from './todo-purpose-chain.mjs';
 export async function mutate({
   repoRoot, env, planKey, taskId, kind, payload, message = null,
   advisory = null, noteContext = null, structureContext = null, featureContext = null,
-  testResultRef = null, actor: carriedActor = null, externalTasks = null,
+  testResultRef = null, actor: carriedActor = null, externalTasks = null, note = null,
 }) {
   const actor = carriedActor ?? resolveTodoActor(env);
   // xchart: start and authored done check predecessors on other charts too, read before the lock.
@@ -28,12 +28,13 @@ export async function mutate({
     // The store canonicalizes only the legacy {evidence} input, so the CLI sends the recorded shape itself.
     eventPayload = { done_mode: 'authored', imported: false, message, ...(testResult === null ? {} : { test_result: testResult }) };
   }
-  const { event, snapshot, plan, phases } = await appendTodoEvent({
+  const { event, snapshot, plan, phases, note_event: noteEvent = null } = await appendTodoEvent({
     ...publication('event'), validateProspectiveEvent: validator,
     repoRoot,
     writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
     planKey,
     event: { kind, task_id: taskId, actor, payload: eventPayload },
+    ...(note === null ? {} : { note: { body: note } }), // D4: the Store writes it with the done, or neither
   });
   const task = snapshot.tasks.find(({ task_id: current }) => current === event.task_id);
   const authoredTask = plan.tasks.find(({ task_id: current }) => current === event.task_id);
@@ -78,6 +79,7 @@ export async function mutate({
     status: task.status,
     advisory: resolvedAdvisory,
     ...(completionAdvice === null ? {} : { advice: completionAdvice }),
+    ...(noteEvent === null ? {} : { note_event: noteEvent }),
     ...(['start', 'done', 'start_retracted'].includes(kind)
       ? await causeFields({ repoRoot, store: await readTodoStore({ repoRoot }), planKey: event.plan_key, task: authoredTask }) : {}),
     ...(includesNoteContext ? {
@@ -200,6 +202,7 @@ export async function doneDropped({ repoRoot, flags, recorded }) {
   const differs = async (same) => { try { return !(await same()); } catch { return true; } };
   const given = ['message', 'evidence'].filter((name) => flags[name] !== undefined).map((name) => `--${name}`);
   return [
+    ...(flags.note !== undefined ? ['--note'] : []), // a repeated done appends nothing, so its note is never written
     ...(given.length > 0 && await differs(sameMessage) ? given : []),
     ...(flags['test-result'] !== undefined && await differs(sameTestResult) ? ['--test-result'] : []),
   ];

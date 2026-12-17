@@ -10,7 +10,7 @@ import { readTodoStructureFinalizationsForStatus } from './todo-structure-store.
 import { projectTodoStatus } from './todo-status.mjs';
 import { readWaitAlerts } from './todo-wait-graph.mjs';
 import { deriveTaskCause, taskKindOf } from './todo-cause.mjs';
-import { appendTodoNote, readTodoNoteContext, readTodoNoteSource, readTodoNoteEvents, readTodoPlanNotesForStatus } from './todo-note-store.mjs';
+import { appendTodoNote, appendTodoNotes, readTodoNoteContext, readTodoNoteSource, readTodoNoteEvents, readTodoPlanNotesForStatus } from './todo-note-store.mjs';
 import { splitLabelsOf } from './todo-split-labels.mjs';
 import { readTodoSplit } from './todo-split-store.mjs';
 import { readTodoParallelCandidatesForStatus } from './todo-parallel-candidates.mjs';
@@ -137,7 +137,7 @@ function taskPrerequisites(store, member, taskId) {
  * `taskId === null`はplan単位note。task noteと違い宛先taskが無いので、
  * 訂正できる相手はplan noteだけ、返すcontextも特定taskのものにできない。
  */
-export async function appendNote({ repoRoot, env, planKey, taskId, message, inputRef, supersedes }) {
+export async function appendNote({ repoRoot, env, planKey, taskId, message, inputRef, supersedes, messages = null }) {
   const store = await readTodoStore({ repoRoot });
   const [member] = selectMembers(store, planKey);
   const task = taskId === null ? null : selectNoteTask(member, taskId);
@@ -154,7 +154,17 @@ export async function appendNote({ repoRoot, env, planKey, taskId, message, inpu
       ? (await readTodoNoteEvents({ repoRoot, planKey, scope: 'plan' })).events.map(({ event_digest: digest }) => digest)
       : source.project().history.filter(({ scope }) => scope === 'task').map(({ event_digest: digest }) => digest);
   }
-  const event = await appendTodoNote({
+  // B12: several --message flags are one Store batch (one lock, bodies validated before the first write).
+  const events = messages === null ? null : await appendTodoNotes({
+    ...publication('note'),
+    repoRoot,
+    projectId: store.project_id,
+    planKey,
+    planVersion: member.plan.plan_version,
+    notes: messages.map((text) => ({ taskId: task?.task_id ?? null, actor: resolveTodoActor(env),
+      recordedAt: new Date().toISOString(), body: text })),
+  });
+  const event = events?.at(-1) ?? await appendTodoNote({
     ...publication('note'),
     repoRoot,
     projectId: store.project_id,
@@ -169,7 +179,7 @@ export async function appendNote({ repoRoot, env, planKey, taskId, message, inpu
   });
   // plan noteはどのtaskのcontextにも載るので、1つを選んで返すと嘘になる。全部読むなら
   // `note list --plan <k>`。書けたことの証拠はeventそのものが持つ。
-  const context = source === null ? null : source.project([event]).context;
+  const context = source === null ? null : source.project(events ?? [event]).context;
   const result = {
     schema: 'lattice.todo_note_append_result.v2',
     project_id: store.project_id,
@@ -177,6 +187,7 @@ export async function appendNote({ repoRoot, env, planKey, taskId, message, inpu
     scope: task === null ? 'plan' : 'task',
     task_id: task?.task_id ?? null,
     event,
+    ...(events === null ? {} : { events }),
     note_context: context,
     result_digest: '',
   };
