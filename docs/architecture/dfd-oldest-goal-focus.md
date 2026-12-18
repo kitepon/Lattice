@@ -42,7 +42,8 @@ plan tasks (kind, title)       ──►    compareTaskEntries := order key
 
 | Port | Provider | Consumer | Contract |
 |---|---|---|---|
-| `todo status` / `session-context` JSON | Alice | seats, Tove, Flora | `next_ready` and `dispatch_frontier` sorted by the key; each `next_ready` entry carries `severity_rank` (0-2) and `goal_created_at` (ISO or null); status carries `focus_plan_key` (plan key or null when nothing is open). Schema version bumped; readers registered. |
+| `todo display read --json --open` (K3, `lattice.todo_display_open_result`) | Alice (`src/todo-cli-display.mjs` passes the status list and `focus_plan_key`); schema string in `src/todo-store-view.mjs` `openDisplayResult` is Ludmilla's | Flora (BellTeam nudge reads this, per chart; `todo status` only as fallback) | `next_ready[i].severity_rank`, `next_ready[i].goal_created_at` (same entries as `todo status`, verified reads only, else `next_ready: null`), top-level `focus_plan_key`. |
+| `todo status` / `session-context` JSON | Alice | seats, Tove, Flora (fallback) | `next_ready` and `dispatch_frontier` sorted by the key; each `next_ready` entry carries `severity_rank` (0-2) and `goal_created_at` (ISO or null); status carries `focus_plan_key` (plan key or null when nothing is open). Schema version bumped; readers registered. |
 | Store journal view | Ludmilla (existing) | Alice | `first.at` per member, unchanged. |
 | Display projection | Alice (status) | Tove | Reads `focus_plan_key`; highlights the focus plan's open tasks. Tasks waiting on a predecessor or open connection are drawn as waiting (not as startable focus). |
 | Released CLI JSON | Lattice release (Snow White) | Flora | BellTeam sorts its per-Bot cross-chart list with the key built from the fields above; tasks waiting on a predecessor or open connection stay out, as today. |
