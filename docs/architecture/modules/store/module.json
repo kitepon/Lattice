@@ -56,6 +56,7 @@
     "src/todo-wait-graph-store.mjs",
     "test/todo-purpose-store.test.mjs",
     "test/todo-store-done-note.test.mjs",
+    "test/todo-store-readonly-receipts.test.mjs",
     "test/todo-wait-graph-store.test.mjs"
   ]
 }
