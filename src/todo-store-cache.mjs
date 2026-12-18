@@ -52,8 +52,9 @@ async function manifestContentDigest(repoRoot) {
 /**
  * @param {object} [options]
  * @param {(options: object) => Promise<object>} [options.readStable] injection point for tests
+ * @param {boolean} [options.persistReceipts] false: reads never write receipts.json (read-only monitors)
  */
-export function createTodoStoreCache({ readStable = readTodoStoreStable } = {}) {
+export function createTodoStoreCache({ readStable = readTodoStoreStable, persistReceipts = true } = {}) {
   const cache = new Map();
   return {
     async read(repoRoot) {
@@ -64,7 +65,7 @@ export function createTodoStoreCache({ readStable = readTodoStoreStable } = {}) 
       // detection) must not populate the cache, so the very next call re-reads instead
       // of serving a poisoned entry.
       let store;
-      try { store = await readStable({ repoRoot }); }
+      try { store = await readStable({ repoRoot, persistReceipts }); }
       catch (error) {
         const ref = error?.detail?.ref;
         const absolute = typeof ref === 'string' ? path.resolve(repoRoot, ref) : null;

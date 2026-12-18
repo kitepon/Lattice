@@ -309,6 +309,61 @@ export async function removeTodoDashboardProject({ projectId, env = process.env 
   return { projectId, removed: true };
 }
 
+/**
+ * 休眠したstale登録を自動で外す入口。読んだ時点のlast_seen_atが今も同じ時だけ消す——
+ * 読んでから消すまでの間に同じrepoで走った登録（last_seen_at更新）を巻き込まないため。
+ */
+export async function pruneStaleTodoDashboardProject({ projectId, expectedLastSeenAt, env = process.env }) {
+  if (!identifier(projectId) || typeof expectedLastSeenAt !== 'string') {
+    throw new TypeError('dashboard stale prune target is invalid');
+  }
+  const refs = paths(env);
+  await mkdir(refs.root, { recursive: true, mode: 0o700 });
+  return withLock(refs.lock, async () => {
+    const current = await readRegistry(refs.registry);
+    const projects = current.projects.filter((entry) => entry.project_id !== projectId
+      || entry.last_seen_at !== expectedLastSeenAt);
+    if (projects.length === current.projects.length) return { removed: false };
+    await atomicJson(refs.registry, { schema: REGISTRY_SCHEMA, projects });
+    return { removed: true };
+  });
+}
+
+/**
+ * readVisibleTodoDashboardProjectsのprojectHasActiveRun（stale登録だけが通る）。同じ
+ * repo_root＋last_seen_atは1度しか読まない——読むたびにDeveloper Cloudの退避stubが再水和され、
+ * 1秒周期の同期が休眠repoを起こし続けた。active=表示維持、清潔にinactive=記録して登録簿から外す、
+ * 読めない=記録だけして外さない（読めないものを消す根拠は無い）。tick終了時に登録簿から消えた
+ * 記録を捨てる（beginTick/endTick）。
+ */
+export function createTodoDashboardStaleProbe({ env = process.env, readActive, onReadError = () => {} }) {
+  const checked = new Map();
+  let touched = new Set();
+  return {
+    beginTick() { touched = new Set(); },
+    endTick() {
+      for (const projectId of checked.keys()) if (!touched.has(projectId)) checked.delete(projectId);
+    },
+    async projectHasActiveRun(entry) {
+      touched.add(entry.project_id);
+      const key = `${entry.repo_root}\0${entry.last_seen_at}`;
+      if (checked.get(entry.project_id) === key) return false;
+      let active;
+      try { active = await readActive(entry); } catch (error) {
+        checked.set(entry.project_id, key);
+        onReadError(entry, error);
+        return false;
+      }
+      if (active) { checked.delete(entry.project_id); return true; }
+      checked.set(entry.project_id, key);
+      // 外せなくても次のtickは記録で止まる。外す失敗で同期を止めない。
+      await pruneStaleTodoDashboardProject({ projectId: entry.project_id,
+        expectedLastSeenAt: entry.last_seen_at, env }).catch(() => {});
+      return false;
+    },
+  };
+}
+
 /** 配信元rootを移す唯一の明示入口。通常activity登録はこのflagを立てない。 */
 export async function adoptTodoDashboardActivity(options) {
   return registerTodoDashboardActivity({ ...options, adopt: true });

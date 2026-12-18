@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.132.1 — 2026-12-18
+
+Fix `lattice-dashboard` 1-second polling of dormant repos (which triggered immediate re-hydration loops on Developer Cloud stubs) and startup/upgrade `receipts.json` writes resetting idle repo `mtime` (zero Store schema bump; 100% compatible with `0.132.0`).
+
+- **Display & Distribution (`src/todo-dashboard-registry.mjs`, `bin/lattice-dashboard.mjs`):** Added `pruneStaleTodoDashboardProject` (lock-protected, guarded by `expectedLastSeenAt`) and `createTodoDashboardStaleProbe`. `lattice-dashboard` now checks each stale entry in `projects.json` at most once per `(repo_root, last_seen_at)`, auto-pruning cleanly-confirmed inactive entries so neither the 1-second loop nor future restarts touch dormant repos, while keeping stale-active repos visible and avoiding infinite retries on unreadable stubs.
+- **Store (`src/todo-store-read.mjs`, `src/todo-store-cache.mjs`):** Added optional `persistReceipts = true` to `readTodoStore` / `readTodoStoreStable` / `createTodoStoreCache`; `bin/lattice-dashboard.mjs` passes `{ persistReceipts: false }` so read-only dashboard probes never write `.lattice/generated/store-verified/receipts.json` or reset idle repo `mtime`.
+
 ## 0.132.0 — 2026-12-17
 
 Cross-product tool-efficiency improvements (`C1-code`, `B12`, `D4`; zero Store schema bump, zero feature/gate removal, 100% compatible with `0.131.1` readers).

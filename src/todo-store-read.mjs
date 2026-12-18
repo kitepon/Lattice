@@ -211,7 +211,8 @@ export async function readTodoStoreView(options = {}) {
       tasks, phases, coordination, snapshot_stale: snapshotStale });
   }
   const crossPlanFindings = validateMergedGraph(loaded, projectTodoCrossPlanDependencies(loaded));
-  if (useReceipts) await acceptedKeys.persist(repoRoot);
+  // persistReceipts:false (dashboard, dormant repos): consult receipts, never write them (a write resets the repo's mtime).
+  if (useReceipts && options.persistReceipts !== false) await acceptedKeys.persist(repoRoot);
   return {
     schema: 'lattice.todo_store_read.v1', project_id: manifest.project_id, manifest,
     members: loaded, snapshot_stale: loaded.some((member) => member.snapshot_stale),

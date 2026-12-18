@@ -411,10 +411,11 @@ test('dashboardはstore診断の変化を親へ保存し配信集合とhealth契
     await mkdir(path.join(missing, '.lattice', 'todo'), { recursive: true });
     const manifestRef = path.join(missing, '.lattice', 'todo', 'manifest.json');
     await writeFile(manifestRef, '{secret-invalid-json\n');
-    run = await until(read, value => value?.last_failure_observed?.phase === 'store_manifest_invalid');
+    // A stale entry is read once per last_seen_at (dormant-poll fix): later store changes are not re-read.
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    run = await read();
+    assert.equal(run.last_failure_observed?.phase, 'store_manifest_missing');
     assert.equal(await readFile(manifestRef, 'utf8'), '{secret-invalid-json\n');
-    await rm(missing, { recursive: true });
-    run = await until(read, value => value?.last_failure_observed?.phase === 'store_root_missing');
     assert.equal(run.observed_exit.status, 'unknown');
     assert.equal(run.exit_observed_at, null);
     assert.doesNotMatch(JSON.stringify(run), /secret-/u);

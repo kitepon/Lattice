@@ -5,6 +5,7 @@ import { createTodoStoreCache, todoStoreReadFailurePhase } from '../src/todo-sto
 import { createTodoGanttDisplayServing } from '../src/todo-cli.mjs';
 import {
   forgetTodoDashboardDaemonRecord,
+  createTodoDashboardStaleProbe,
   readVisibleTodoDashboardProjects,
   todoDashboardMemberNeedsVisibility,
   writeTodoDashboardDaemonRecord,
@@ -40,37 +41,40 @@ const reportedStoreReadFailures = new Map();
 // only a process restart cleared, with the store and git both already fixed) traced to
 // this cache — see src/todo-store-cache.mjs for why it is content-digest keyed rather
 // than stat()-fingerprint keyed.
-const storeCache = createTodoStoreCache();
+const storeCache = createTodoStoreCache({ persistReceipts: false });
 const readCachedStore = (repoRoot) => storeCache.read(repoRoot);
 
 // After ready, the 1 s sync reports only its outcome: the supervisor rewrites the record
 // (fsync) on every phase change, so routine registry/store steps would write it twice a second.
 let serving = false;
 
+const staleProbe = createTodoDashboardStaleProbe({ env,
+  readActive: async (entry) => {
+    if (!serving) dashboardLifecyclePhase('store');
+    const store = await readCachedStore(entry.repo_root);
+    const active = projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY).active_set.length > 0
+      || store.members.some(todoDashboardMemberNeedsVisibility);
+    reportedStoreReadFailures.delete(entry.project_id);
+    return active;
+  },
+  onReadError: (entry, error) => {
+    const phase = todoStoreReadFailurePhase(error);
+    if (reportedStoreReadFailures.get(entry.project_id) !== phase) {
+      reportedStoreReadFailures.set(entry.project_id, phase);
+      // This finite stage survives in the parent's receipt without project/error text.
+      // A lost supervisor leaves no stderr reader; do not create an EPIPE failure
+      // in an otherwise serving daemon by writing to its abandoned pipe.
+      dashboardLifecyclePhase(phase);
+    }
+  },
+});
+
 async function synchronize() {
   if (!serving) dashboardLifecyclePhase('registry');
+  staleProbe.beginTick();
   const active = await readVisibleTodoDashboardProjects({ env,
-    projectHasActiveRun: async (entry) => {
-      if (!serving) dashboardLifecyclePhase('store');
-      try {
-        const store = await readCachedStore(entry.repo_root);
-        const active = projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY).active_set.length > 0
-          || store.members.some(todoDashboardMemberNeedsVisibility);
-        reportedStoreReadFailures.delete(entry.project_id);
-        return active;
-      } catch (error) {
-        const phase = todoStoreReadFailurePhase(error);
-        if (reportedStoreReadFailures.get(entry.project_id) !== phase) {
-          reportedStoreReadFailures.set(entry.project_id, phase);
-          // This finite stage survives in the parent's receipt without project/error text.
-          // A lost supervisor leaves no stderr reader; do not create an EPIPE failure
-          // in an otherwise serving daemon by writing to its abandoned pipe.
-          dashboardLifecyclePhase(phase);
-        }
-        return false;
-      }
-    },
-  });
+    projectHasActiveRun: staleProbe.projectHasActiveRun });
+  staleProbe.endTick();
   const activeIds = new Set(active.map(({ project_id: projectId }) => projectId));
   for (const projectId of roots.keys()) {
     if (!activeIds.has(projectId)) {
