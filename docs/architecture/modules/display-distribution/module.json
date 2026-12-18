@@ -35,6 +35,7 @@
     "src/setup-config.mjs",
     "src/setup-mcp-probe.mjs",
     "src/todo-gantt-html-independence.mjs",
+    "test/todo-dashboard-stale-prune.test.mjs",
     "test/todo-gantt-purpose-chain.test.mjs",
     "src/todo-gantt-html-style.mjs",
     "src/todo-gantt-nested.mjs",
