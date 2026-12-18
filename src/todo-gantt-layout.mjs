@@ -3,7 +3,6 @@ import { buildTodoGanttHierarchy } from './todo-gantt-nested.mjs';
 import { projectTodoCrossPlanDependencies } from './todo-store.mjs';
 import { projectTodoChainV1 } from './todo-chain.mjs';
 import { createTodoReadiness } from './todo-readiness.mjs';
-
 const SWEEP_ROUNDS = 4;
 // A notice names at most this many refs; the count always covers all of them.
 const NOTICE_SAMPLE = 20;
@@ -601,6 +600,8 @@ function layoutTodoGanttFlat(readModel, options = {}) {
   const longestNodeKeys = new Set(chain.longest_chain_node_refs.map(refKey));
   const longestEdgeKeys = new Set(chain.longest_chain_edges.map(edge => JSON.stringify([refKey(edge.from), refKey(edge.to)])));
   const readyKeys = readyTaskKeys(readModel, full.nodes);
+  // options.focusPlanKey is the status projection's focus_plan_key, passed in by the caller; display never re-derives it.
+  const focusPlanKey = typeof options.focusPlanKey === 'string' ? options.focusPlanKey : null;
   const independence = normalizeIndependence(options.independence ?? null, full.nodesByKey, full.notices);
   const seamProposals = normalizeSeamProposals(options.seamProposals ?? null);
 
@@ -773,6 +774,7 @@ function layoutTodoGanttFlat(readModel, options = {}) {
       visibility: {
         longest_dependency_chain: longestNodeKeys.has(node.key),
         active: node.status === 'in-progress', next_ready: readyKeys.has(node.key),
+        focus: focusPlanKey !== null && node.ref.plan_key === focusPlanKey && !['done', 'retired'].includes(node.status),
         selected: false,
         // 記録が語らないtaskはnull。「独立と分かっている」と「まだ何も言えない」を
         // 図の上でも同じ顔にしない（ADR 0129 Decision 1）。

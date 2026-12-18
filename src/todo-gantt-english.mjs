@@ -97,7 +97,9 @@ const PHRASES = new Map(Object.entries({
   '要直列です。': 'Must run in series.',
   // legend
   工程図の凡例: 'Chart legend', カテゴリ説明: 'Category descriptions',
-  '破線枠: 今すぐ着手できる工程': 'Dashed frame: ready to start now', '太線: 構造上の最長依存鎖': 'Thick line: longest dependency chain',
+  '破線枠: 今すぐ着手できる工程': 'Dashed frame: ready to start now',
+  '◆ 紫の太枠: 最古ゴールの未完了工程（着手可否は破線枠で見分ける）': '◆ Thick purple frame: open tasks of the oldest goal (dashed frame shows which can start)',
+  '◆ 最古ゴール': '◆ Oldest goal', '太線: 構造上の最長依存鎖': 'Thick line: longest dependency chain',
   '半円: 非接触の線交差': 'Half circle: lines crossing without joining', '黒丸: 論理上の合流': 'Black dot: logical join',
   '∥ 独立検証済': '∥ Verified independent', '⛓ 要直列': '⛓ Must run in series', '? 未検査': '? Not checked',
   '縦方向は時間ではなく、登録済み依存関係による工程段階です。今すぐ着手できる工程は、全部同時に始めるのが既定です。登録していない資源や、作業する側の制約で一部だけを選ぶ場合は、理由を記録します。構造上の最長依存鎖は各工程を同じ重みとして数え、実時間・工数・納期を表しません。': 'Vertical position is the dependency stage, not time. By default every task that is ready to start begins at the same time; choosing only some of them because of unregistered resources or limits on the side doing the work needs a recorded reason. The longest dependency chain counts every task with the same weight and does not show real time, effort or deadlines.',
