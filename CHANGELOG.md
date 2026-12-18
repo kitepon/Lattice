@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.133.0 — 2026-12-19
+
+Oldest-goal focus: help every Bot keep WIP=1 by finishing the oldest open goal first (Owner instruction via BellTeam coordinator; contract [dfd-oldest-goal-focus.md](docs/architecture/dfd-oldest-goal-focus.md)). Additive JSON fields only; readiness unchanged; zero Store schema bump.
+
+- **Plan/lifecycle (`src/todo-status.mjs`, `src/todo-cli-display.mjs`, `src/todo-cli-gantt.mjs`):** `lattice.todo_status_result.v11` orders `next_ready` and `dispatch_frontier` by `(severity_rank, goal_created_at, plan_key, task_id)` (severity_rank 0 = `[FATAL]` bug, 1 = `[HIGH]` bug, 2 = other; goal_created_at = the plan's first journal event). Each `next_ready` entry carries `severity_rank` and `goal_created_at`; status carries `focus_plan_key` (the open plan with the oldest goal). The same fields ride `todo display read --json --open`.
+- **Display (`src/todo-gantt-*.mjs`):** dashboard and Gantt draw the open tasks of `focus_plan_key` with a purple 3px frame, a "◆ 最古ゴール" badge, aria label and legend line; waiting tasks keep the frame but not the startable mark.
+
 ## 0.132.1 — 2026-12-18
 
 Fix `lattice-dashboard` 1-second polling of dormant repos (which triggered immediate re-hydration loops on Developer Cloud stubs) and startup/upgrade `receipts.json` writes resetting idle repo `mtime` (zero Store schema bump; 100% compatible with `0.132.0`).

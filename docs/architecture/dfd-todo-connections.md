@@ -41,7 +41,7 @@ retired. If its chart cannot be read it stays open and `state_reason` names why 
 | `todo done` | A schedule 接続 never gates done. A task 接続 (cross-chart edge) gates done as it does today. |
 | A 接続 added to an in-progress task | Nothing changes for that task; readiness gates only `start`. |
 | `todo show` | `prerequisites.connections` lists open and settled entries; `blocking_tasks` is same-chart only. |
-| `todo status`, `session-context` (`lattice.todo_status_result.v10`) | `active_set[].connections` and `connection_pending: [{plan_key, task_id, label, connections}]` (pending tasks that carry any entry) hold the one list: open 他条件に接続 entries `{kind, ref, state: 'open', reason, since, state_reason?}` and 優先接続 entries. Settled entries are history that `todo show` and `todo display read` list. |
+| `todo status`, `session-context` (`lattice.todo_status_result.v11`) | `active_set[].connections` and `connection_pending: [{plan_key, task_id, label, connections}]` (pending tasks that carry any entry) hold the one list: open 他条件に接続 entries `{kind, ref, state: 'open', reason, since, state_reason?}` and 優先接続 entries. Settled entries are history that `todo show` and `todo display read` list. |
 | `todo display read` | Adds `connections: [{plan_key, task_id, connections}]` for each task that has any (open and settled 他条件に接続, and 優先接続). An unreadable store shows `[]`; the display never stops. |
 
 ## One place: 優先接続 and no edge (Owner via Trony, 2026-11-15)

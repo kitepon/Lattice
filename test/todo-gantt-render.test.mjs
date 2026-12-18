@@ -584,7 +584,7 @@ test('real store smoke draws every edge and emits readable nodes plus named cate
   assert.match(html, /\.task-index-plan h2\{[^}]*font-size:16px[^}]*font-weight:600/u);
   const palette = [...new Set(html.match(/#[0-9a-f]{6}/gu) ?? [])].sort();
   assert.deepEqual(palette, [
-    '#0b0b0b', '#0ca30c', '#2a78d6', '#52514e', '#d03b3b', '#d9d8d4', '#f4f4f2', '#fcfcfb',
+    '#0b0b0b', '#0ca30c', '#2a78d6', '#52514e', '#7a3fc4', '#d03b3b', '#d9d8d4', '#f4f4f2', '#fcfcfb',
   ]);
   assert.doesNotMatch(html, /#7c3aed|drop-shadow|font-size:30px/u);
 });

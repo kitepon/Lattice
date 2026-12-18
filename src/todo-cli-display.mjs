@@ -29,10 +29,11 @@ export async function displayRead(repoRoot, env, { compact = false, open = false
   const light = compact || open ? { ...result, schema: 'lattice.todo_display_compact_result.v1', store: result.store && compactDisplayStore(result.store, { addedByPlan, createdByPlan }) } : result;
   if (!open) return light;
   // next_ready (open v2): `todo status`'s list from this same verified read, so a host needs no second process or Store verification.
-  const nextReady = display.state === 'verified'
+  const status = display.state === 'verified'
     ? projectTodoStatus(externalTasks.length > 0 ? { ...display.store, external_tasks: externalTasks } : display.store,
-      { planNotes: [], parallelCandidates: [], structureFinalizations: [] }).next_ready : null;
-  return openDisplayResult({ ...light, next_ready: nextReady });
+      { planNotes: [], parallelCandidates: [], structureFinalizations: [] }) : null;
+  // oldest-goal focus: additive fields, so the open result schema string (Store) stays v2.
+  return openDisplayResult({ ...light, next_ready: status?.next_ready ?? null, focus_plan_key: status?.focus_plan_key ?? null });
 }
 
 /** n3: `Map<plan_key, Map<task_id, {at, agent}>>` of the members that have a journal (a raw unverified member has none). */

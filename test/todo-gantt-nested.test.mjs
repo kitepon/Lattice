@@ -151,7 +151,7 @@ test('parentless layout and SVG remain byte-identical to the pre-hierarchy rende
   ], [edge('A', 'B')]);
   const layout = layoutTodoGantt(input.read);
   assert.equal(layout.hierarchy, undefined);
-  assert.equal(digest(JSON.stringify(layout)), '1441709bdec782246de2bdc9ddaca92d7c459578f6d9567bb0f1b7df1e3c6dc3');
+  assert.equal(digest(JSON.stringify(layout)), 'd6c215ab17554f2e499c5e94f7e96ca78b2e9236a92c0b957f287786fd552a43');
   const svg = renderTodoGanttSvg(layout);
   assert.match(svg, /工程 A<\/text>/u);
   // F12 changed only the ready card's aria wording (ready frontierの同時dispatch候補 -> 今すぐ着手できる工程).

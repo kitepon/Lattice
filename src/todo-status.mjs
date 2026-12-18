@@ -31,7 +31,8 @@ import {
  * plan単位noteは工程に属する義務で、taskへ着手した人のcontextには届くが、**まだ誰も
  * 着手していない工程の義務は、この欄が無いとどこにも出ない**。
  */
-export const TODO_STATUS_SCHEMA = 'lattice.todo_status_result.v10';
+export const TODO_STATUS_SCHEMA = 'lattice.todo_status_result.v11';
+/** v11: `next_ready[]` and `dispatch_frontier` follow the oldest-goal key (severity_rank, goal_created_at, plan_key, task_id); entries add `severity_rank` and `goal_created_at`, status adds `focus_plan_key`. */
 /** v10: `active_set[].connections` and `connection_pending[]` carry the one `connections` list: open 他条件に接続 and 優先接続 entries. */
 /** v9 (u03 A77): `truncated: [{list, total, shown}]` records every cut of an output list. */
 /** v8: cross_plan_findingsは件数だけ全数、本文は先頭からこの件数まで（statusを止めない）。 */
@@ -109,11 +110,47 @@ function compareTaskEntries(left, right) {
     : left.task_id < right.task_id ? -1 : left.task_id > right.task_id ? 1 : 0;
 }
 
+/** Oldest-goal order key (docs/architecture/dfd-oldest-goal-focus.md): urgent bugs first, then the older goal; a plan with no dated journal sorts last. */
+function compareReadyEntries(left, right) {
+  if (left.severity_rank !== right.severity_rank) return left.severity_rank - right.severity_rank;
+  const byGoal = compareGoalCreatedAt(left.goal_created_at, right.goal_created_at);
+  return byGoal !== 0 ? byGoal : compareTaskEntries(left, right);
+}
+
+function compareGoalCreatedAt(left, right) {
+  if (left === right) return 0;
+  if (left === null) return 1;
+  if (right === null) return -1;
+  return left < right ? -1 : 1;
+}
+
+/** 0 = [FATAL] bug, 1 = [HIGH] bug, 2 = the rest (common rule lattice.task). */
+function severityRank(task) {
+  if (task.kind !== 'bug' || typeof task.title !== 'string') return 2;
+  const title = task.title.trimStart();
+  return title.startsWith('[FATAL]') ? 0 : title.startsWith('[HIGH]') ? 1 : 2;
+}
+
+/** Plan creation time = the earliest journal event; revisions append later events, so a plan never gets younger. */
+function goalCreatedAt(events) {
+  let first = null;
+  for (const event of events) {
+    if (typeof event?.recorded_at === 'string' && (first === null || event.recorded_at < first)) first = event.recorded_at;
+  }
+  return first;
+}
+
 function taskEntry(value) {
   return exactRecord(value, ['plan_key', 'task_id', 'label', 'done_condition'])
     && isTodoIdentifier(value.plan_key) && isTodoIdentifier(value.task_id)
     && isTodoStatusBoundedText(value.label, TODO_STATUS_LABEL_LIMIT)
     && (value.done_condition === null || isTodoStatusBoundedText(value.done_condition, TODO_STATUS_REASON_LIMIT));
+}
+
+function readyTaskEntry(value) {
+  if (!plain(value)) return false;
+  const { severity_rank: rank, goal_created_at: at, ...base } = value;
+  return taskEntry(base) && [0, 1, 2].includes(rank) && (at === null || typeof at === 'string');
 }
 
 function taskRefEntry(value) {
@@ -370,12 +407,13 @@ function crossPlanFindings(value) {
 export function validateTodoStatusResult(value) {
   try {
     return exactRecord(value, [
-      'schema', 'project_id', 'active_set', 'next_ready', 'dispatch_frontier',
+      'schema', 'project_id', 'focus_plan_key', 'active_set', 'next_ready', 'dispatch_frontier',
       'blocked', 'connection_pending', 'audit_pending', 'structure_finalization_pending', 'plan_notes',
       'coordination', 'parallel_candidates', 'cross_plan_findings',
       'member_heads', 'truncated', 'result_digest',
     ]) && value.schema === TODO_STATUS_SCHEMA && isTodoIdentifier(value.project_id)
-      && boundedList(value.active_set, activeTaskEntry) && boundedList(value.next_ready, taskEntry)
+      && (value.focus_plan_key === null || isTodoIdentifier(value.focus_plan_key))
+      && boundedList(value.active_set, activeTaskEntry) && boundedList(value.next_ready, readyTaskEntry)
       && dispatchFrontierEntry(value.dispatch_frontier, value.project_id, value.next_ready)
       && boundedList(value.blocked, blockedEntry) && boundedList(value.connection_pending, connectionPendingEntry) && boundedList(value.audit_pending, auditPendingEntry)
       && boundedList(value.structure_finalization_pending, structureFinalizationPendingEntry)
@@ -517,6 +555,8 @@ function buildTodoGraph(readModel) {
         plan_key: member.plan.plan_key,
         task_id: task.task_id,
         ...todoStatusTaskDisplay(task),
+        severity_rank: severityRank(task),
+        goal_created_at: goalCreatedAt(member.journal.events),
         status: state.status,
         finished: isFinishedTodoTaskState(state),
         blocked_reason: state.blocked_reason,
@@ -563,6 +603,22 @@ function buildTodoGraph(readModel) {
   return { nodes, incoming, memberHeads, auditPending, coordination, readiness: createTodoReadiness(readModel) };
 }
 
+function readyEntry(node) {
+  return { plan_key: node.plan_key, task_id: node.task_id, label: node.label, done_condition: node.done_condition,
+    severity_rank: node.severity_rank, goal_created_at: node.goal_created_at };
+}
+
+/** The open plan (some task not finished) with the oldest goal; null when nothing is open. */
+function focusPlanKey(nodes) {
+  let focus = null;
+  for (const node of nodes.values()) {
+    if (node.finished) continue;
+    const byGoal = focus === null ? -1 : compareGoalCreatedAt(node.goal_created_at, focus.goal_created_at);
+    if (byGoal < 0 || (byGoal === 0 && node.plan_key < focus.plan_key)) focus = node;
+  }
+  return focus?.plan_key ?? null;
+}
+
 /** 先行完了とphase gateを満たしたpending taskだけがreadyになる。 */
 function isNodeReady(node, { readiness }) {
   return readiness.isReady(node.key);
@@ -578,9 +634,8 @@ export function computeReadyFrontier(readModel) {
   const graph = buildTodoGraph(readModel);
   const ready = [...graph.nodes.values()]
     .filter((node) => isNodeReady(node, graph))
-    .map((node) => ({ plan_key: node.plan_key, task_id: node.task_id, label: node.label,
-      done_condition: node.done_condition }));
-  ready.sort(compareTaskEntries);
+    .map(readyEntry);
+  ready.sort(compareReadyEntries);
   return ready;
 }
 
@@ -671,7 +726,7 @@ export function projectTodoStatus(readModel, options = undefined, openPlans = nu
       }
       activeSet.push({ ...task, unmet_dependencies: shownDependencies, connections: openConnections(node.key) });
     }
-    if (isNodeReady(node, graph)) nextReady.push({ ...task, done_condition: node.done_condition });
+    if (isNodeReady(node, graph)) nextReady.push(readyEntry(node));
     if (node.status === 'blocked') {
       blocked.push({
         plan_key: node.plan_key,
@@ -681,7 +736,7 @@ export function projectTodoStatus(readModel, options = undefined, openPlans = nu
     }
   }
   activeSet.sort(compareTaskEntries);
-  nextReady.sort(compareTaskEntries);
+  nextReady.sort(compareReadyEntries);
   blocked.sort(compareTaskEntries);
   connectionPending.sort(compareTaskEntries);
   memberHeads.sort((left, right) => left.plan_key < right.plan_key ? -1 : left.plan_key > right.plan_key ? 1 : 0);
@@ -723,6 +778,7 @@ export function projectTodoStatus(readModel, options = undefined, openPlans = nu
     const result = {
       schema: TODO_STATUS_SCHEMA,
       project_id: readModel.project_id,
+      focus_plan_key: focusPlanKey(nodes),
       active_set: lists.active_set,
       next_ready: lists.next_ready,
       dispatch_frontier: dispatchFrontier(readModel.project_id, lists.next_ready),
