@@ -530,6 +530,7 @@ test('todo display read --open / display history over the CLI: a closed tree lea
   // C1: next_ready is todo status's own list, from the same verified read (no second process).
   const statusReady = () => JSON.parse(run('todo', 'status', '--json')).next_ready;
   assert.deepEqual(open.next_ready, statusReady());
+  assert.equal(open.focus_plan_key, JSON.parse(run('todo', 'status', '--json')).focus_plan_key, 'oldest-goal focus rides the open read');
   assert.equal(open.next_ready.length, 2);
   const same = (flags) => ({ ...read(...flags), verified_at: null });
   assert.deepEqual(same(['--json', '--open']), { ...open, verified_at: null }, 'flags in any order');
@@ -545,7 +546,7 @@ test('todo display read --open / display history over the CLI: a closed tree lea
   assert.deepEqual(open.closed, { trees: 2, tasks: 2 });
   assert.deepEqual(open.closed, { trees: full.trees.filter(({ finished, total }) => finished >= total).length,
     tasks: full.trees.filter(({ finished, total }) => finished >= total).reduce((sum, { total }) => sum + total, 0) });
-  assert.deepEqual(Object.keys(open).sort(), [...Object.keys(read('--json', '--compact')), 'closed', 'next_ready'].sort());
+  assert.deepEqual(Object.keys(open).sort(), [...Object.keys(read('--json', '--compact')), 'closed', 'focus_plan_key', 'next_ready'].sort());
   assert.equal(read('--json', '--compact').next_ready, undefined, '--compact (v1) is unchanged');
 
   const all = history('--json');

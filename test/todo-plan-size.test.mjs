@@ -47,7 +47,7 @@ test('a 600-task plan with 150 joins and 3000 edges accepts todo add and replays
   assert.ok(member.plan.hard_dependencies.length > 2048);
   assert.equal(member.tasks.length, 601);
   assert.ok(member.plan.joins.length > 128);
-  assert.equal(run(['todo', 'status', '--json']).schema, 'lattice.todo_status_result.v10');
+  assert.equal(run(['todo', 'status', '--json']).schema, 'lattice.todo_status_result.v11');
   // Size is not bounded by count.
   const bytes = (await stat(path.join(root, member.descriptor.plan_ref))).size;
   context.diagnostic(`600 tasks + 3000 edges: plan.json ${bytes} bytes`);
