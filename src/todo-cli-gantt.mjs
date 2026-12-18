@@ -362,12 +362,14 @@ export async function renderTodoGanttForProject({
       notesForGantt({ repoRoot, store }),
       loadTodoStructurePresentation({ repoRoot, readModel: store }),
     ]);
-  const layout = layoutTodoGantt(store, { scope, independence, seamProposals });
+  // oldest-goal focus: one projection, read by display (dfd-oldest-goal-focus.md); an unverified store draws no focus.
+  const focusPlanKey = degraded ? null : (projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY).focus_plan_key ?? null);
+  const layout = layoutTodoGantt(store, { scope, independence, seamProposals, focusPlanKey });
   // When the diagram hides history, the page also carries the full diagram so
   // the reader can bring it back in place. Nothing is hidden under `all`.
   const expandedLayout = layout.scope.folded_task_count === 0
     ? null : layoutTodoGantt(store, {
-      scope: 'all', independence, seamProposals,
+      scope: 'all', independence, seamProposals, focusPlanKey,
     });
   const narrative = degraded ? { narratives: [], bindings: [] }
     : await loadNarratives(store, repoRoot);
