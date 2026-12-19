@@ -81,3 +81,39 @@ test('a revised plan (journal restarts at the revision) keeps goal_created_at, o
   assert.equal(result.next_ready[0].goal_created_at, OLD);
   assert.equal(result.focus_plan_key, 'b-revised');
 });
+
+// dfd-oldest-goal-focus.md section 6: plans created F, G, U; F/f1 feeds G/t1 -> t2 -> t3; U has u1.
+const link = (planA, a, planB, b) => ({ from: { project_id: 'p', plan_key: planA, task_id: a }, to: { project_id: 'p', plan_key: planB, task_id: b } });
+const FGU = (tweak = () => {}) => {
+  const f = member('F', [{ id: 'f1', title: 'f1' }], '2026-01-01T00:00:00.000Z');
+  const g = member('G', [{ id: 't1', title: 't1' }, { id: 't2', title: 't2' }, { id: 't3', title: 't3' }], '2026-02-01T00:00:00.000Z');
+  const u = member('U', [{ id: 'u1', title: 'u1' }], '2026-03-01T00:00:00.000Z');
+  g.plan.hard_dependencies = [link('F', 'f1', 'G', 't1'), link('G', 't1', 'G', 't2'), link('G', 't2', 'G', 't3')];
+  tweak({ f, g, u });
+  return model(f, g, u);
+};
+
+test('goal is the right end of a tree across plans: the feeder plan is not the focus', () => {
+  const result = status(FGU());
+  assert.equal(result.focus_plan_key, 'G');
+  assert.deepEqual(result.focus_goal_card_ids, ['G/t3']);
+  assert.deepEqual(result.focus_tree_card_ids, ['F/f1', 'G/t1', 'G/t2', 'G/t3']);
+  assert.deepEqual(ids(result), ['F/f1', 'U/u1']);
+  assert.equal(result.next_ready[0].goal_created_at, '2026-02-01T00:00:00.000Z');
+  assert.equal(result.next_ready[1].goal_created_at, '2026-03-01T00:00:00.000Z');
+  assert.equal(validateTodoStatusResult(result), true);
+});
+
+test('a done middle card ends the tree walk; the revised plan keeps its goal age', () => {
+  const result = status(FGU(({ g }) => { g.tasks[1].status = 'done'; }));
+  // t2 done: t1 no longer has an open successor, so it is a goal itself (same plan age, smaller task_id than t3).
+  assert.deepEqual(result.focus_goal_card_ids, ['G/t1']);
+  assert.deepEqual(result.focus_tree_card_ids, ['F/f1', 'G/t1']);
+  const same = status(FGU(({ g }) => { g.journal.events[0].recorded_at = '2026-12-01T00:00:00.000Z'; }));
+  assert.equal(same.focus_plan_key, 'G');
+});
+
+test('nothing open: no focus', () => {
+  const result = status(model(member('d', [{ id: 'd', title: 'd', status: 'done' }], OLD)));
+  assert.deepEqual([result.focus_plan_key, result.focus_goal_card_ids, result.focus_tree_card_ids], [null, [], []]);
+});
