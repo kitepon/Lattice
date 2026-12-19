@@ -11,7 +11,7 @@ const member = (planKey, tasks, createdAt, extraEvents = []) => ({
   plan_created_at: createdAt ?? null,
   phases: [],
   plan: { project_id: 'p', plan_key: planKey, plan_version: 'v1', plan_digest: 'c'.repeat(64),
-    tasks: tasks.map(({ id, title, kind }) => ({ task_id: id, title, ...(kind ? { kind } : {}) })),
+    tasks: tasks.map(({ id, title, kind, lane }) => ({ task_id: id, title, ...(kind ? { kind } : {}), ...(lane ? { lane } : {}) })),
     hard_dependencies: [], joins: [] },
   tasks: tasks.map(({ id, status = 'pending' }) => ({ task_id: id, status, blocked_reason: null })),
   journal: { events: [
@@ -116,4 +116,37 @@ test('a done middle card ends the tree walk; the revised plan keeps its goal age
 test('nothing open: no focus', () => {
   const result = status(model(member('d', [{ id: 'd', title: 'd', status: 'done' }], OLD)));
   assert.deepEqual([result.focus_plan_key, result.focus_goal_card_ids, result.focus_tree_card_ids], [null, [], []]);
+});
+
+// a6: a tree whose whole frontier waits on an open 接続 is not movable and is skipped by the focus.
+const wait = (member, taskId) => {
+  member.plan_scoped = { events: [{ kind: 'connection_added', event_digest: 'e'.repeat(64), recorded_at: OLD,
+    actor: null, provenance: null, payload: { task_id: taskId, to: { id: 'schedule-1' }, reason: 'npm release' } }] };
+};
+
+test('a connection-blocked oldest tree is skipped; the next movable tree is the focus and leads next_ready', () => {
+  const blocked = member('a-oldest', [{ id: 'x', title: 'x' }], '2026-01-01T00:00:00.000Z');
+  wait(blocked, 'x');
+  const result = status(model(blocked, member('b-mid', [{ id: 'm', title: 'm' }], OLD), member('c-young', [{ id: 'y', title: 'y' }], YOUNG)));
+  assert.equal(result.focus_plan_key, 'b-mid');
+  assert.deepEqual(result.focus_goal_card_ids, ['b-mid/m']);
+  assert.deepEqual(result.focus_tree_card_ids, ['b-mid/m']);
+  assert.deepEqual(ids(result), ['b-mid/m', 'c-young/y']);
+});
+
+test('an approval-box frontier with an open 接続 counts as movable', () => {
+  const owner = member('a-oldest', [{ id: 'x', title: 'x', lane: 'approval-box' }], '2026-01-01T00:00:00.000Z');
+  wait(owner, 'x');
+  const result = status(model(owner, member('b-mid', [{ id: 'm', title: 'm' }], OLD)));
+  assert.equal(result.focus_plan_key, 'a-oldest');
+  assert.deepEqual(result.focus_tree_card_ids, ['a-oldest/x']);
+});
+
+test('no movable tree: empty focus', () => {
+  const blocked = member('a', [{ id: 'x', title: 'x' }], OLD);
+  wait(blocked, 'x');
+  const result = status(model(blocked));
+  assert.deepEqual([result.focus_plan_key, result.focus_goal_card_ids, result.focus_tree_card_ids], [null, [], []]);
+  assert.deepEqual(result.next_ready, []);
+  assert.equal(validateTodoStatusResult(result), true);
 });

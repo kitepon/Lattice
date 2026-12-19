@@ -553,6 +553,7 @@ function buildTodoGraph(readModel) {
         plan_key: member.plan.plan_key,
         task_id: task.task_id,
         ...todoStatusTaskDisplay(task),
+        lane: task.lane,
         severity_rank: severityRank(task),
         plan_created_at: typeof member.plan_created_at === 'string' ? member.plan_created_at : null, // Store: immutable across plan versions
         status: state.status,
@@ -599,7 +600,7 @@ function buildTodoGraph(readModel) {
     left.plan_key < right.plan_key ? -1 : left.plan_key > right.plan_key ? 1 : 0));
 
   return { nodes, incoming, memberHeads, auditPending, coordination, readiness: createTodoReadiness(readModel),
-    focus: assignGoals(nodes, incoming) };
+    focus: assignGoals(nodes, incoming, createTodoReadiness(readModel)) };
 }
 
 const cardId = (node) => `${node.plan_key}/${node.task_id}`;
@@ -607,16 +608,15 @@ const cardId = (node) => `${node.plan_key}/${node.task_id}`;
 /**
  * Goals on the status graph (dfd-oldest-goal-focus.md §1): a goal is an open card with no open successor. Sets each open
  * node's `goal_rank` and `goal_created_at` (its own goal's, the first goal in goal order that it reaches) and returns the focus
- * (oldest goal and its tree; a finished card ends the walk).
+ * (oldest goal and its tree; a finished card ends the walk). Only movable trees count (§1): a tree is movable when a frontier
+ * card (no open predecessor) has no open task/schedule 接続 or sits in the approval-box lane; other goals are left out.
  */
-function assignGoals(nodes, incoming) {
+function assignGoals(nodes, incoming, readiness) {
   const open = [...nodes.values()].filter((node) => !node.finished);
   const openPredecessors = (node) => [...incoming.get(node.key)].map((key) => nodes.get(key)).filter((pred) => !pred.finished);
   const hasSuccessor = new Set(open.flatMap((node) => openPredecessors(node).map((pred) => pred.key)));
-  const goals = open.filter((node) => !hasSuccessor.has(node.key)).sort((left, right) => {
-    const byAge = compareGoalCreatedAt(left.plan_created_at, right.plan_created_at);
-    return byAge !== 0 ? byAge : compareTaskEntries(left, right);
-  });
+  const waits = (node) => readiness.allConnections(node.key).some((entry) => entry.kind !== 'priority' && entry.state === 'open');
+  const free = (node) => openPredecessors(node).length === 0 && (node.lane === 'approval-box' || !waits(node));
   const walk = (goal, visit) => {
     const seen = new Set([goal.key]);
     for (const queue = [goal]; queue.length > 0;) {
@@ -625,6 +625,14 @@ function assignGoals(nodes, incoming) {
       for (const pred of openPredecessors(node)) if (!seen.has(pred.key)) { seen.add(pred.key); queue.push(pred); }
     }
   };
+  const goals = open.filter((node) => !hasSuccessor.has(node.key)).filter((goal) => {
+    let movable = false;
+    walk(goal, (node) => { movable = movable || free(node); });
+    return movable;
+  }).sort((left, right) => {
+    const byAge = compareGoalCreatedAt(left.plan_created_at, right.plan_created_at);
+    return byAge !== 0 ? byAge : compareTaskEntries(left, right);
+  });
   goals.forEach((goal, rank) => walk(goal, (node) => {
     if (node.goal_rank === undefined) {
       node.goal_rank = rank;
