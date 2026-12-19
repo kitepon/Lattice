@@ -48,7 +48,7 @@ The rules are computed once, in Plan/lifecycle (`todo-status.mjs`). Display and 
 
 ## 3. Projected focus fields
 
-`todo status` / `session-context` (`lattice.todo_status_result.v12`) and the K3 open read (`todo display read --json --open`, `lattice.todo_display_open_result.v2`, additive) carry, at top level:
+`todo status` / `session-context` (`lattice.todo_status_result.v13`) and the K3 open read (`todo display read --json --open`, `lattice.todo_display_open_result.v2`, additive) carry, at top level:
 
 | Field | Value |
 |---|---|
