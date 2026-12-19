@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.133.1 — 2026-12-19
+
+Oldest-goal focus follow-up (Owner ruling 2026-12-19 10:44 JST via BellTeam coordinator; contract [dfd-oldest-goal-focus.md](docs/architecture/dfd-oldest-goal-focus.md)). `focus_plan_key` is unchanged (the oldest open plan, whatever it waits on). Additive fields only; zero Store schema bump.
+
+- **Display (`src/todo-gantt-*.mjs`):** the focus is drawn as the whole tree into the oldest goal: the focus plan's open tasks plus every open task of any plan that reaches them through dependency edges, and the edges between them (`visibility.focus` on edges, SVG class `focus-edge`). `--focus` changes from purple to orange (`#c2410c`); legend and notes say 橙; the "◆ 最古ゴール" badge stays so the mark never relies on colour alone.
+- **Store (`src/todo-store-read.mjs`, `src/todo-store-retained.mjs`):** each read-model member carries `plan_created_at`, the plan's first creation time, recovered from the current journal and the retained predecessor chain and kept across revisions (derived cache `.lattice/generated/store-plan-created-at/`, not written under `persistReceipts: false`).
+- **Plan/lifecycle (`src/todo-status.mjs`) — bug fix:** `goal_created_at` (next_ready order, `focus_plan_key`) now reads `plan_created_at`. 0.133.0 took the earliest `recorded_at` of the current plan version's journal, and `plan revise` / `plan backchain` start a new version whose journal begins at revision time, so a revised plan looked newly created.
+
 ## 0.133.0 — 2026-12-19
 
 Oldest-goal focus: help every Bot keep WIP=1 by finishing the oldest open goal first (Owner instruction via BellTeam coordinator; contract [dfd-oldest-goal-focus.md](docs/architecture/dfd-oldest-goal-focus.md)). Additive JSON fields only; readiness unchanged; zero Store schema bump.
