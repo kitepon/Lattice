@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.134.0 — 2026-12-19
+
+Oldest goal is the right end of a tree (Owner correction 2026-12-19 13:1x JST via BellTeam coordinator, with a production screenshot; contract [dfd-oldest-goal-focus.md](docs/architecture/dfd-oldest-goal-focus.md)). Zero Store schema bump.
+
+- **Plan/lifecycle (`src/todo-status.mjs`, `src/todo-cli-display.mjs`, `src/todo-cli-gantt.mjs`) — bug fix:** a goal is an open card with no open successor on the status graph (plan edges, joins, same-chart cross-plan connections), ordered by its plan's `plan_created_at`, then plan_key and task_id. 0.133.x took the oldest open plan as the goal, so a feeder plan older than its consumer (bellteam `npm-tar8-recheck-20261212` feeding `bug-9637de1ed900-r3`) won the focus and the right end was plain. `lattice.todo_status_result.v12` adds `focus_goal_card_ids` and `focus_tree_card_ids` (`<plan_key>/<task_id>`, the goal plus every open card reaching it, across plans); `focus_plan_key` is the oldest goal's plan. `next_ready` / `dispatch_frontier` order by `(severity_rank, goal rank, plan_key, task_id)` so the focus tree starts first; each entry's `goal_created_at` is the age of the oldest goal it reaches. `todo display read --json --open` carries the same three focus fields (additive, schema string unchanged).
+- **Display (`src/todo-gantt-*.mjs`):** the Gantt/dashboard draws the focus from the passed lists only (its own upstream walk is gone): orange frame on every tree card and orange edges inside the tree; "◆ 最古ゴール" only on the goal card, "最古ゴールの木" on the other tree cards, with the accessible label starting with the same words.
+
 ## 0.133.1 — 2026-12-19
 
 Oldest-goal focus follow-up (Owner ruling 2026-12-19 10:44 JST via BellTeam coordinator; contract [dfd-oldest-goal-focus.md](docs/architecture/dfd-oldest-goal-focus.md)). `focus_plan_key` is unchanged (the oldest open plan, whatever it waits on). Additive fields only; zero Store schema bump.
