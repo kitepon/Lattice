@@ -15,7 +15,7 @@ Startable tasks are ordered by `(severity_rank, goal_created_at, plan_key, task_
 | Field | Value | Source |
 |---|---|---|
 | `severity_rank` | 0 = `kind: "bug"` and title starts with `[FATAL]`; 1 = `kind: "bug"` and title starts with `[HIGH]`; 2 = everything else | task kind + title (common rule lattice.task) |
-| `goal_created_at` | ISO time the plan was created (first journal event). Revisions and added tasks never make a plan younger. `null` only for a plan whose journal has no first event; it sorts after every dated plan. | Store journal view `first.at` |
+| `goal_created_at` | ISO time the plan (its goal) was first created. Revisions (`plan revise`, `plan backchain`) and added tasks never make a plan younger. `null` only when the Store holds no creation time for the plan; it sorts after every dated plan. | Store: the plan creation time, kept immutable across plan versions (Ludmilla). 0.133.0 read the current version's first journal event, which a revision resets (BellTeam report 2026-12-19: audit-gemini-web-wave2-20261218 jumped from 2026-12-18T20:10Z to 2026-12-19T01:39Z after one backchain step). |
 | `plan_key`, `task_id` | tie-breakers (today's order) | plan |
 
 The **focus plan** of a chart is the open plan (has a not-done, not-retired task) with the smallest `goal_created_at` (ties by `plan_key`). Severity does not change the focus plan; it only moves urgent bug tasks to the front of the startable list.
@@ -50,12 +50,12 @@ plan tasks (kind, title)       ──►    compareTaskEntries := order key
 
 ## 3. Failure
 
-- A missing `first.at`: `goal_created_at: null`, sorted last; the plan still shows and stays startable. No refusal.
+- No creation time in the Store: `goal_created_at: null`, sorted last; the plan still shows and stays startable. No refusal.
 - An old BellTeam reading the new JSON ignores the added fields; order changes only, no missing tasks.
 - The highlight never hides or disables a task; it only colours.
 
 ## 4. Verification (diff-scoped)
 
-- Alice: unit test with three plans (old normal, young `[HIGH]` bug, young normal): `next_ready` = young `[HIGH]` bug, old normal, young normal; `focus_plan_key` = old plan; adding a task to the young plan does not change its `goal_created_at`.
+- Alice: unit test with three plans (old normal, young `[HIGH]` bug, young normal): `next_ready` = young `[HIGH]` bug, old normal, young normal; `focus_plan_key` = old plan; adding a task to the young plan, or revising it with `plan backchain`/`plan revise`, does not change its `goal_created_at`.
 - Tove: render test showing the focus plan's open tasks and their open upstream tasks (including another plan's task feeding them) carry the focus class and the orange frame/badge, their connecting edges carry the focus edge class, unrelated and done tasks do not; waiting tasks are not marked startable.
 - Acceptance (Snow White): real dashboard screenshot and a real BellTeam nudge after release.
