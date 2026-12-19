@@ -170,16 +170,16 @@ function renderNode(node, maps) {
   const taskNumber = maps.taskNumbers.get(key);
   const visibleReference = `工程 ${node.ref.task_id}`;
   const spokenReference = `工程${node.ref.task_id}`;
-  const readyLabel = (node.visibility.focus ? '。最古ゴールの工程' : '')
-    + (node.visibility.next_ready ? '。今すぐ着手できる工程' : '');
+  const readyLabel = node.visibility.next_ready ? '。今すぐ着手できる工程' : '';
+  const focusWords = node.visibility.focus_goal ? '最古ゴール' : node.visibility.focus ? '最古ゴールの木' : null;
   const independenceLabel = independence === null ? '' : `。並列可否は${independence.label}`;
   const identity = `正規ID ${node.ref.plan_key}/${node.ref.task_id}`;
-  const ariaLabel = `${spokenReference}。${status.label}。${laneLabel}。${node.title}。${identity}${readyLabel}${independenceLabel}`;
+  const ariaLabel = `${focusWords === null ? '' : `${focusWords}。`}${spokenReference}。${status.label}。${laneLabel}。${node.title}。${identity}${readyLabel}${independenceLabel}`;
   // カードの右上へ寄せる。node_width／node_heightは変えないので配線規約に影響しない。
   const independenceBadge = independence === null ? ''
     : `<text class="independence-badge" x="${x + width - 10}" y="${y + 20}" text-anchor="end">${escapeSvgText(`${independence.mark} ${independence.label}`)}</text>`;
-  const focusBadge = node.visibility.focus
-    ? `<text class="focus-badge" x="${x + width - 10}" y="${y + height - 8}" text-anchor="end">◆ 最古ゴール</text>` : '';
+  const focusBadge = focusWords === null ? ''
+    : `<text class="focus-badge" x="${x + width - 10}" y="${y + height - 8}" text-anchor="end">${node.visibility.focus_goal ? '◆ 最古ゴール' : '最古ゴールの木'}</text>`;
   const statusBar = node.status === 'in-progress'
     ? `<line class="status-bar" x1="${x + 5}" y1="${y + 6}" x2="${x + 5}" y2="${y + height - 6}"></line>` : '';
   const titleLines = wrapLabel(node.title);
