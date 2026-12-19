@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.135.1 — 2026-12-19
+
+Per-chart reads no longer scan the whole charts root (BellTeam report 2026-12-19: 2.8-5.6 s per chart read over 215 charts; contract [dfd-charts-read.md](docs/architecture/dfd-charts-read.md) Speed "Cost bound"). JSON shapes and tokens unchanged; zero Store schema bump.
+
+- **Plan/lifecycle (`src/chart-cli.mjs`, `src/todo-wait-graph.mjs`, `src/todo-waiters.mjs`) — bug fix:** `charts source --project <id>` (K2), its `wait_alerts`, and the `waiters` of `todo display read` (K3) read only the asked charts and the charts linked to them, named by the wait-graph index (each slice now carries `link_targets`). A chart the index cannot vouch for is read directly; an unreadable index falls back to the whole root. `charts list` (K1) and `todo waits --all-charts` stay whole-root and refresh the index. 0.135.0 and older observed every chart on every per-chart call (production copy, 216 charts: K2 3.0 s for any chart, files of all 216 charts opened).
+- **Wait graph — bug fix:** `todo connect condition add` and `todo dependency connect` now swap the chart's wait-graph slice after the commit; before, a new 接続 edge left the slice stale until a whole-root refresh.
+
 ## 0.135.0 — 2026-12-19
 
 Oldest-goal focus on movable trees only (Owner ruling 2026-12-19 16:22 JST via BellTeam coordinator: "a tree that cannot move because of a connection is useless as WIP1"; contract [dfd-oldest-goal-focus.md](docs/architecture/dfd-oldest-goal-focus.md)). Field shapes unchanged (status v12, K3 open read unchanged); zero Store schema bump.
