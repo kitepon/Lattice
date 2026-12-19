@@ -31,7 +31,8 @@ import {
  * plan単位noteは工程に属する義務で、taskへ着手した人のcontextには届くが、**まだ誰も
  * 着手していない工程の義務は、この欄が無いとどこにも出ない**。
  */
-export const TODO_STATUS_SCHEMA = 'lattice.todo_status_result.v12';
+export const TODO_STATUS_SCHEMA = 'lattice.todo_status_result.v13';
+/** v13: tree order = (tree severity, goal age null last, plan_key, task_id) over movable goals; `next_ready` and `dispatch_frontier` follow (tree_rank, severity_rank, plan_key, task_id); entries add `tree_rank`, `tree_severity_rank`, `tree_goal_created_at`; `focus_*` = the first tree. */
 /** v12: goal = open card with no open successor (right end of a tree, across plans); `next_ready` follows (severity_rank, goal rank, plan_key, task_id) with `goal_created_at` = the own goal's age; status adds `focus_goal_card_ids` and `focus_tree_card_ids`, `focus_plan_key` = the oldest goal's plan. */
 /** v11: `next_ready[]` and `dispatch_frontier` follow the oldest-goal key (severity_rank, goal_created_at, plan_key, task_id); entries add `severity_rank` and `goal_created_at`, status adds `focus_plan_key`. */
 /** v10: `active_set[].connections` and `connection_pending[]` carry the one `connections` list: open 他条件に接続 and 優先接続 entries. */
@@ -111,14 +112,10 @@ function compareTaskEntries(left, right) {
     : left.task_id < right.task_id ? -1 : left.task_id > right.task_id ? 1 : 0;
 }
 
-// goal rank of a ready entry (position of its own goal in goal order); kept off the wire.
-const goalRankOf = new WeakMap();
-
-/** Oldest-goal order key (docs/architecture/dfd-oldest-goal-focus.md): urgent bugs first, then the older goal. */
+/** Tree order key (docs/architecture/dfd-oldest-goal-focus.md §2): own tree first (severity, then oldest goal), then urgent bugs. */
 function compareReadyEntries(left, right) {
-  if (left.severity_rank !== right.severity_rank) return left.severity_rank - right.severity_rank;
-  const byGoal = goalRankOf.get(left) - goalRankOf.get(right);
-  return byGoal !== 0 ? byGoal : compareTaskEntries(left, right);
+  if (left.tree_rank !== right.tree_rank) return left.tree_rank - right.tree_rank;
+  return left.severity_rank !== right.severity_rank ? left.severity_rank - right.severity_rank : compareTaskEntries(left, right);
 }
 
 function compareGoalCreatedAt(left, right) {
@@ -146,8 +143,9 @@ const isCardId = (value) => typeof value === 'string' && value.split('/').length
 
 function readyTaskEntry(value) {
   if (!plain(value)) return false;
-  const { severity_rank: rank, goal_created_at: at, ...base } = value;
-  return taskEntry(base) && [0, 1, 2].includes(rank) && (at === null || typeof at === 'string');
+  const { severity_rank: rank, goal_created_at: at, tree_rank: treeRank, tree_severity_rank: treeSeverity, tree_goal_created_at: treeAt, ...base } = value;
+  return taskEntry(base) && [0, 1, 2].includes(rank) && [0, 1, 2].includes(treeSeverity) && isNonNegativeSafeInteger(treeRank)
+    && (at === null || typeof at === 'string') && treeAt === at;
 }
 
 function taskRefEntry(value) {
@@ -607,7 +605,7 @@ const cardId = (node) => `${node.plan_key}/${node.task_id}`;
 
 /**
  * Goals on the status graph (dfd-oldest-goal-focus.md §1): a goal is an open card with no open successor. Sets each open
- * node's `goal_rank` and `goal_created_at` (its own goal's, the first goal in goal order that it reaches) and returns the focus
+ * node's `tree_rank`, `tree_severity_rank` and `goal_created_at` (its own tree's, the first tree in tree order that it belongs to) and returns the focus
  * (oldest goal and its tree; a finished card ends the walk). Only movable trees count (§1): a tree is movable when a frontier
  * card (no open predecessor) has no open task/schedule 接続 or sits in the approval-box lane; other goals are left out.
  */
@@ -625,17 +623,17 @@ function assignGoals(nodes, incoming, readiness) {
       for (const pred of openPredecessors(node)) if (!seen.has(pred.key)) { seen.add(pred.key); queue.push(pred); }
     }
   };
-  const goals = open.filter((node) => !hasSuccessor.has(node.key)).filter((goal) => {
+  const goals = open.filter((node) => !hasSuccessor.has(node.key)).map((goal) => {
     let movable = false;
-    walk(goal, (node) => { movable = movable || free(node); });
-    return movable;
-  }).sort((left, right) => {
-    const byAge = compareGoalCreatedAt(left.plan_created_at, right.plan_created_at);
-    return byAge !== 0 ? byAge : compareTaskEntries(left, right);
-  });
+    let severity = 2;
+    walk(goal, (node) => { movable = movable || free(node); severity = Math.min(severity, node.severity_rank); });
+    return movable ? Object.assign(goal, { tree_severity_rank: severity }) : null;
+  }).filter((goal) => goal !== null).sort((left, right) => (left.tree_severity_rank - right.tree_severity_rank)
+    || compareGoalCreatedAt(left.plan_created_at, right.plan_created_at) || compareTaskEntries(left, right));
   goals.forEach((goal, rank) => walk(goal, (node) => {
-    if (node.goal_rank === undefined) {
-      node.goal_rank = rank;
+    if (node.tree_rank === undefined) {
+      node.tree_rank = rank;
+      node.tree_severity_rank = goal.tree_severity_rank;
       node.goal_created_at = goal.plan_created_at;
     }
   }));
@@ -646,8 +644,8 @@ function assignGoals(nodes, incoming, readiness) {
 
 function readyEntry(node) {
   const entry = { plan_key: node.plan_key, task_id: node.task_id, label: node.label, done_condition: node.done_condition,
-    severity_rank: node.severity_rank, goal_created_at: node.goal_created_at };
-  goalRankOf.set(entry, node.goal_rank);
+    severity_rank: node.severity_rank, goal_created_at: node.goal_created_at,
+    tree_rank: node.tree_rank, tree_severity_rank: node.tree_severity_rank, tree_goal_created_at: node.goal_created_at };
   return entry;
 }
 

@@ -36,7 +36,7 @@ test('next_ready: [HIGH] bug first, then older goal, then younger; entries carry
   assert.deepEqual(ids(result), ['b-young-high/h1', 'a-old/n1', 'c-young/y1']);
   assert.deepEqual(result.next_ready.map((entry) => [entry.severity_rank, entry.goal_created_at]),
     [[1, YOUNG], [2, OLD], [2, YOUNG]]);
-  assert.equal(result.focus_plan_key, 'a-old');
+  assert.equal(result.focus_plan_key, 'b-young-high'); // tree order: severity first
   assert.equal(result.dispatch_frontier.recommended_parallelism, 3);
   assert.deepEqual(computeReadyFrontier(three()).map(({ plan_key: p, task_id: t }) => `${p}/${t}`), ids(result));
   assert.equal(validateTodoStatusResult(result), true);
@@ -149,4 +149,37 @@ test('no movable tree: empty focus', () => {
   assert.deepEqual([result.focus_plan_key, result.focus_goal_card_ids, result.focus_tree_card_ids], [null, [], []]);
   assert.deepEqual(result.next_ready, []);
   assert.equal(validateTodoStatusResult(result), true);
+});
+
+// a1 tree order (dfd-oldest-goal-focus.md section 6): severity first, then oldest goal; own tree = minimum tree rank.
+const treeFields = (result) => result.next_ready.map((e) => [`${e.plan_key}/${e.task_id}`, e.tree_rank, e.tree_severity_rank, e.tree_goal_created_at]);
+
+test('tree order: a newer tree holding a [HIGH] bug anywhere is the focus and leads next_ready', () => {
+  const old = member('a-old', [{ id: 'n1', title: 'plain' }], OLD);
+  const young = member('b-young', [{ id: 'f1', title: 'feed' }, { id: 'h1', title: '[HIGH] bug', kind: 'bug' }, { id: 'g1', title: 'goal' }], YOUNG);
+  young.plan.hard_dependencies = [link('b-young', 'f1', 'b-young', 'h1'), link('b-young', 'h1', 'b-young', 'g1')];
+  const result = status(model(old, young));
+  assert.equal(result.focus_plan_key, 'b-young');
+  assert.deepEqual(treeFields(result), [['b-young/f1', 0, 1, YOUNG], ['a-old/n1', 1, 2, OLD]]);
+  assert.equal(result.next_ready[0].goal_created_at, YOUNG);
+  assert.equal(validateTodoStatusResult(result), true);
+});
+
+test('tree order: equal severity goes by goal age; inside one tree a [HIGH] task precedes a normal one', () => {
+  const t = member('a-tree', [{ id: 'n', title: 'plain' }, { id: 'h', title: '[HIGH] bug', kind: 'bug' }, { id: 'g', title: 'goal' }], YOUNG);
+  t.plan.hard_dependencies = [link('a-tree', 'n', 'a-tree', 'g'), link('a-tree', 'h', 'a-tree', 'g')];
+  const result = status(model(t, member('z-other', [{ id: 'z', title: 'z' }], OLD)));
+  assert.deepEqual(treeFields(result).map((e) => e.slice(0, 3)), [['a-tree/h', 0, 1], ['a-tree/n', 0, 1], ['z-other/z', 1, 2]]);
+  const plain = status(model(member('a', [{ id: 'x', title: 'x' }], YOUNG), member('b', [{ id: 'y', title: 'y' }], OLD)));
+  assert.deepEqual(treeFields(plain).map((e) => e.slice(0, 2)), [['b/y', 0], ['a/x', 1]]);
+});
+
+test('tree order: a card in two trees takes the lower rank and that tree\'s goal age', () => {
+  const f = member('F', [{ id: 'f1', title: 'shared' }], OLD);
+  const g = member('G', [{ id: 'g1', title: 'g1' }], YOUNG);
+  const h = member('H', [{ id: 'h1', title: '[HIGH] bug', kind: 'bug' }], '2026-03-01T00:00:00.000Z');
+  g.plan.hard_dependencies = [link('F', 'f1', 'G', 'g1')];
+  h.plan.hard_dependencies = [link('F', 'f1', 'H', 'h1')];
+  const result = status(model(f, g, h));
+  assert.deepEqual(treeFields(result), [['F/f1', 0, 1, '2026-03-01T00:00:00.000Z']]); // tree H (severity 1) outranks tree G
 });

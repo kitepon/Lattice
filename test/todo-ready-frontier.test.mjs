@@ -84,7 +84,7 @@ async function workspace(context) {
 }
 
 // 切り出し前のprojectTodoStatusが出していたバイト列。挙動不変の錨。
-const GOLDEN_STATUS = '{"schema":"lattice.todo_status_result.v12","project_id":"project-1","focus_plan_key":"main","focus_goal_card_ids":["main/B"],"focus_tree_card_ids":["main/B"],'
+const GOLDEN_STATUS = '{"schema":"lattice.todo_status_result.v13","project_id":"project-1","focus_plan_key":"main","focus_goal_card_ids":["main/B"],"focus_tree_card_ids":["main/B"],'
   + '"active_set":[{"plan_key":"main","task_id":"A","label":"Active work",'
   + '"unmet_dependencies":[],"connections":[]}],'
   // u12: ready entryは作成者が書いた終了条件を足して載せる（欄なしplanはnull）。

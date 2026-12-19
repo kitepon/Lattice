@@ -222,7 +222,7 @@ test('(e) v9契約: 上位キーexact 15・result_digestの自証・旧形の拒
   const root = await workspace(context);
   const status = json(root, ['todo', 'status', '--json']);
 
-  assert.equal(status.schema, 'lattice.todo_status_result.v12');
+  assert.equal(status.schema, 'lattice.todo_status_result.v13');
   assert.deepEqual(Object.keys(status), [
     'schema', 'project_id', 'focus_plan_key', 'focus_goal_card_ids', 'focus_tree_card_ids', 'active_set', 'next_ready', 'dispatch_frontier',
     'blocked', 'connection_pending', 'audit_pending', 'structure_finalization_pending', 'plan_notes',
