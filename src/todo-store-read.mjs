@@ -12,7 +12,7 @@ import { validateMergedGraph } from './todo-store-graph.mjs';
 import { assertNoCrossPlanImportRecoveryNeeded, recoverCrossPlanImports } from './todo-store-import.mjs';
 import { acceptedKeys, canonicalLine, decodeUtf8, readArtifact, readJournal, readManifest, readPlanScopedJournal, readSnapshotArtifact } from './todo-store-journal.mjs';
 import { projectPhaseStates, projectTodoCoordination, replay } from './todo-store-replay.mjs';
-import { inheritedTodoCoordination, retainedPlanVersions } from './todo-store-retained.mjs';
+import { inheritedTodoCoordination, readTodoPlanCreatedAt, retainedPlanVersions } from './todo-store-retained.mjs';
 import { buildPlanScopedEvent, pushPlanScopedEvent, snapshotFor, stagePlanScopedChain, withLock, writePlanScopedChain } from './todo-store-write.mjs';
 
 function recoverableReadError(error) {
@@ -206,9 +206,12 @@ export async function readTodoStoreView(options = {}) {
     const planScoped = await readPlanScopedJournal(repoRoot, descriptor.journal_ref, { verify: verifyHistory });
     const coordination = projectTodoCoordination(planScoped.events)
       ?? await inheritedTodoCoordination(repoRoot, plan);
+    // s2: the plan's creation time, kept by every revision (Plan's goal_created_at reads it).
+    const planCreatedAt = await readTodoPlanCreatedAt({ repoRoot, member: { descriptor, plan, journal },
+      persist: options.persistReceipts !== false });
     loaded.push({ descriptor, plan, revision, journal, plan_scoped: planScoped,
       snapshot: snapshotStale ? expectedSnapshot : snapshot,
-      tasks, phases, coordination, snapshot_stale: snapshotStale });
+      tasks, phases, coordination, plan_created_at: planCreatedAt, snapshot_stale: snapshotStale });
   }
   const crossPlanFindings = validateMergedGraph(loaded, projectTodoCrossPlanDependencies(loaded));
   // persistReceipts:false (dashboard, dormant repos): consult receipts, never write them (a write resets the repo's mtime).
