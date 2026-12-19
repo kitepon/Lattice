@@ -137,7 +137,7 @@ test('todo statusはactive/next-ready/blockedを混在投影しstore bytesを変
     'coordination', 'parallel_candidates', 'cross_plan_findings',
     'member_heads', 'truncated', 'result_digest',
   ]);
-  assert.equal(result.schema, 'lattice.todo_status_result.v12');
+  assert.equal(result.schema, 'lattice.todo_status_result.v13');
   assert.deepEqual(result.truncated, []);
   // このstoreはまだ全taskがdoneではない(Phaseはactive)ので監査前は無い。
   assert.deepEqual(result.audit_pending, []);
@@ -145,7 +145,7 @@ test('todo statusはactive/next-ready/blockedを混在投影しstore bytesを変
     plan_key: 'main', task_id: 'A', label: 'Active work', unmet_dependencies: [], connections: [],
   }]);
   assert.deepEqual(result.next_ready, [{ plan_key: 'main', task_id: 'C', label: 'Ready work', done_condition: null,
-    severity_rank: 2, goal_created_at: NOW }]);
+    severity_rank: 2, goal_created_at: NOW, tree_rank: 1, tree_severity_rank: 2, tree_goal_created_at: NOW }]);
   assert.equal(result.focus_plan_key, 'main');
   assert.deepEqual(result.dispatch_frontier, {
     schema: 'lattice.todo_dispatch_frontier.v1',
@@ -275,7 +275,7 @@ function syntheticReadModel(activeCount) {
 
 function syntheticStatusResult(activeCount) {
   const result = {
-    schema: 'lattice.todo_status_result.v12',
+    schema: 'lattice.todo_status_result.v13',
     project_id: 'scale-project',
     focus_plan_key: 'main',
     focus_goal_card_ids: [],

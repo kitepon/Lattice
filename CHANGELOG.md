@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.136.0 — 2026-12-19
+
+One tree order for the orange tree and the idle nudge (Owner ruling 2026-12-19 JST via BellTeam coordinator; BellTeam design tree-order-severity-20261219, audit TO-01/TO-03; contract [dfd-oldest-goal-focus.md](docs/architecture/dfd-oldest-goal-focus.md)). Zero Store schema bump.
+
+- **Plan/lifecycle (`src/todo-status.mjs`):** trees are ordered by `(tree severity, goal age null last, plan_key, task_id)`, where tree severity is the lowest `severity_rank` among the tree's open cards (movable trees only, as in 0.135.0). `focus_plan_key` / `focus_goal_card_ids` / `focus_tree_card_ids` name the first tree of that order, so a tree holding a `[FATAL]`/`[HIGH]` bug is orange ahead of an older normal tree. `lattice.todo_status_result.v13`: each `next_ready` entry adds `tree_rank` (chart-local, 0 = the orange tree), `tree_severity_rank` and `tree_goal_created_at` (`goal_created_at` unchanged, same value); `next_ready` and `dispatch_frontier` order by `(tree_rank, severity_rank, plan_key, task_id)`. `todo display read --json --open` (K3) carries the same entries. 0.135.x sorted startable tasks by severity first while the orange tree ignored severity, so the nudge and the orange tree named different trees (bellteam, 2026-12-19). A host merging several charts sorts by `(tree_severity_rank, tree_goal_created_at, tree_rank, project, plan_key, task_id)`.
+
 ## 0.135.1 — 2026-12-19
 
 Per-chart reads no longer scan the whole charts root (BellTeam report 2026-12-19: 2.8-5.6 s per chart read over 215 charts; contract [dfd-charts-read.md](docs/architecture/dfd-charts-read.md) Speed "Cost bound"). JSON shapes and tokens unchanged; zero Store schema bump.

@@ -190,7 +190,7 @@ test('statusのcoordination欄は宣言済みplanだけを列挙する', async (
   // 未宣言は載せない。全plan分をmode:nullで出すと、plan数ぶん常に埋まって読み飛ばされる
   // 列になる（前campaignでaudit_pendingの設計時に避けた形）。
   const before = projectTodoStatus(await read(), { parallelCandidates: [], planNotes: [] });
-  assert.equal(before.schema, 'lattice.todo_status_result.v12');
+  assert.equal(before.schema, 'lattice.todo_status_result.v13');
   assert.deepEqual(before.coordination, []);
   assert.deepEqual(before.member_heads.map(({ plan_key: key }) => key), ['main'],
     '未宣言はmember_headsに居てcoordinationに居ない、で引ける');
