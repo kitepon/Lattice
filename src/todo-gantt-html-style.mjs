@@ -9,7 +9,7 @@ export const CSS = `
   --accent:#2a78d6;
   --good:#0ca30c;
   --critical:#d03b3b;
-  --focus:#7a3fc4;
+  --focus:#c2410c;
   font-family:system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;
   font-size:13.5px;
   font-weight:400;
@@ -107,9 +107,10 @@ button.fold-chip[aria-expanded="true"]{border-color:var(--text-primary)}
 .status-blocked .node-surface{fill:var(--surface-1);stroke:var(--critical);stroke-width:2}
 .status-blocked .status-mark{fill:var(--critical)}
 .next-ready-node .node-surface{stroke:var(--accent);stroke-width:2;stroke-dasharray:4 3}
-/* 最古ゴール: 紫の太枠＋◆文字。色だけに頼らない。破線はready（着手可）の印のまま残る。 */
+/* 最古ゴール: 橙の太枠・橙の線＋◆文字。色だけに頼らない。破線はready（着手可）の印のまま残る。 */
 .focus-node .node-surface{stroke:var(--focus);stroke-width:3}
 .focus-badge{fill:var(--focus);font-size:10px;font-weight:700}
+.focus-edge .edge-route{stroke:var(--focus);stroke-width:2.5;opacity:1}.focus-edge .edge-arrow{fill:var(--focus);opacity:1}
 .focus-legend{color:var(--focus);font-weight:600}.focus-note strong{color:var(--focus)}
 /* 独立性は記号と色で示す。枠線はstatusとready frontierが使い切っている（ADR 0129）。 */
 .independence-badge{font-size:10px;font-weight:600;letter-spacing:0.02em}

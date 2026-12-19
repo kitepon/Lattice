@@ -258,7 +258,7 @@ export function renderRightPane(
       ? `元plan: ${sourceRef}${sourceLine} — 行対応を確認済み`
       : `元plan: ${sourceRef}${sourceLine} — 行対応を確認できないため、本文位置との対応は表示していません`;
     const focusNote = node?.visibility.focus
-      ? `<p class="readiness-note focus-note"><strong>◆ 最古ゴール:</strong> このplanが、いま先に終えるべき最古のゴールです。${node.visibility.next_ready ? '' : '前提工程か接続が終わるまで着手できません。'}</p>` : '';
+      ? `<p class="readiness-note focus-note"><strong>◆ 最古ゴール:</strong> 最古のゴール、またはそこへ繋がる未完了の前提工程です。いま先に進めるべき流れです。${node.visibility.next_ready ? '' : '前提工程か接続が終わるまで着手できません。'}</p>` : '';
     const readiness = focusNote + (node?.visibility.next_ready
       ? `<p class="readiness-note">${ready.length > 1 ? '今すぐ着手できる工程の一つです。着手できる他の工程と同時に始められるかは、下の並列可否で判断してください。' : '今すぐ着手できる工程はこれだけです。'}</p>`
       : incoming.get(key).length === 0 ? '<p class="readiness-note">登録済みの前提工程はありません。図だけでは着手してよいかを判定しません。</p>' : '');
@@ -296,7 +296,7 @@ export function renderDiagramLegend(presentation, layout = null, expandable = fa
       ? '<p class="fold-note">後続に作業中・未着手が残っていない完了工程は図から外しています。生きた工程とその直接の前提工程は必ず描きます。上のバッジを押すと外した工程も含めて描きます。総数・進捗・最長依存鎖は外す前の全工程で数えています。</p>'
       : '<p class="fold-note">後続に作業中・未着手が残っていない完了工程は図から外しています。生きた工程とその直接の前提工程は必ず描きます。外した工程は右の「全工程」から辿れ、図に出すには動的dashboardを <code>lattice todo gantt serve --port &lt;port&gt; --scope all</code> で起動してください。総数・進捗・最長依存鎖は外す前の全工程で数えています。</p>';
   const focusLegend = [...(layout?.nodes ?? []), ...(layout?.hierarchy_nodes ?? [])].some((node) => node.visibility.focus)
-    ? '<span class="focus-legend">◆ 紫の太枠: 最古ゴールの未完了工程（着手可否は破線枠で見分ける）</span>' : '';
+    ? '<span class="focus-legend">◆ 橙の太枠と橙の線: 最古ゴールと、そこへ繋がる未完了工程（着手可否は破線枠で見分ける）</span>' : '';
   const independenceLegend = layout.independence === null ? ''
     : '<span>∥ 独立検証済</span><span>⛓ 要直列</span><span>? 未検査</span>';
   // 独立性の記録がある間は「全件同時dispatchが既定」と無条件に述べない（ADR 0129 Decision 3）。
