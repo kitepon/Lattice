@@ -158,7 +158,7 @@ test('候補の状態が変わってもdispatchは1バイトも動かない', as
   assert.deepEqual(after.parallel_candidates[0].unjudged_task_ids, []);
   assert.deepEqual(after.parallel_candidates[0].verified_parallel_groups, [{ task_ids: ['T1', 'T2'] }]);
   // dispatch面は変わらない。vacuous対策として、比較の前に対象が空でないことを固定する。
-  assert.deepEqual(before.next_ready.map(({ task_id: id }) => id), ['T1', 'T2']);
+  assert.deepEqual(before.next_ready.map(({ task_id: id }) => id), ['T2', 'T1']); // T1 feeds goal T3, so its own goal ranks after goal T2
   assert.equal(dispatchFacing(after), dispatchFacing(before));
   assert.equal(after.dispatch_frontier.frontier_digest, before.dispatch_frontier.frontier_digest);
 });
@@ -180,7 +180,7 @@ test('読めない記録は理由つきで出し、status面ごと落とさな�
   // 1 planの壊れで面ごと落ちない——statusは組み上がる。
   const status = projectTodoStatus(store, { planNotes: [], parallelCandidates: [entry] });
   assert.equal(status.parallel_candidates.length, 1);
-  assert.deepEqual(status.next_ready.map(({ task_id: id }) => id), ['T1', 'T2']);
+  assert.deepEqual(status.next_ready.map(({ task_id: id }) => id), ['T2', 'T1']); // T1 feeds goal T3, so its own goal ranks after goal T2
 });
 
 test('HEADが解決できない時は鮮度を断言せず理由を載せる', async (context) => {
