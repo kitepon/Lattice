@@ -6,7 +6,7 @@
   - Plan/lifecycle (`src/todo-status.mjs`, session-context projection): Alice (`bot-97f2d937`)
   - Display/distribution (`src/todo-gantt-*.mjs`, dashboard): Tove (`bot-f5890d37`)
   - BellTeam idle nudge (BellTeam Lattice integration): Flora (`bot-7e777fe5`), through released CLI JSON only
-- **State ownership:** no new state. Plan creation time is already in the Store journal view (`src/todo-store-view.mjs` member journal `first.at`, Ludmilla). Readiness is unchanged.
+- **State ownership:** no new state. Plan creation time is the Store member field `plan_created_at` (`readTodoPlanCreatedAt`, rule in `dfd-store-display-read.md`, Ludmilla), immutable across plan versions. Readiness is unchanged.
 
 ## 1. Order key (one rule, one place)
 
@@ -44,7 +44,7 @@ plan tasks (kind, title)       ──►    compareTaskEntries := order key
 |---|---|---|---|
 | `todo display read --json --open` (K3, `lattice.todo_display_open_result`) | Alice (`src/todo-cli-display.mjs` passes the status list and `focus_plan_key`); schema string in `src/todo-store-view.mjs` `openDisplayResult` is Ludmilla's | Flora (BellTeam nudge reads this, per chart; `todo status` only as fallback) | `next_ready[i].severity_rank`, `next_ready[i].goal_created_at` (same entries as `todo status`, verified reads only, else `next_ready: null`), top-level `focus_plan_key`. |
 | `todo status` / `session-context` JSON | Alice | seats, Tove, Flora (fallback) | `next_ready` and `dispatch_frontier` sorted by the key; each `next_ready` entry carries `severity_rank` (0-2) and `goal_created_at` (ISO or null); status carries `focus_plan_key` (plan key or null when nothing is open). Schema version bumped; readers registered. |
-| Store journal view | Ludmilla (existing) | Alice | `first.at` per member, unchanged. |
+| Store member read model | Ludmilla | Alice | `members[i].plan_created_at` (ISO or null): the plan creation time, carried unchanged by every revision; `todo-status` reads it as `goal_created_at`, never the current version's journal events. |
 | Display projection | Alice (status) | Tove | Reads `focus_plan_key`; highlights the **focus tree** in orange (`--focus`, 橙) with a 3px frame and the text badge "◆ 最古ゴール" (never colour alone): the focus plan's open tasks plus every open upstream task that leads into them through drawn dependency edges (any plan on the chart), and those edges. Tasks waiting on a predecessor or open connection are drawn as waiting (not as startable focus). Owner ruling 2026-12-19 10:44 JST: the oldest goal is the WIP to prioritise, whatever it waits on; show its related tree in orange. |
 | Released CLI JSON | Lattice release (Snow White) | Flora | BellTeam sorts its per-Bot cross-chart list with the key built from the fields above; tasks waiting on a predecessor or open connection stay out, as today. |
 

@@ -229,7 +229,7 @@ export async function readTodoCarriedBlocks({ repoRoot = process.cwd(), member, 
  * A retained version's genesis, shape-only (a read never re-validates history, k4): the first line of its first journal
  * segment (a sealed one when the journal was split, else the active file, plain or gzip-packed). Null when unreadable.
  */
-async function readRetainedGenesis(repoRoot, journalRef) {
+async function readRetainedFirstEvent(repoRoot, journalRef) {
   const directory = path.posix.dirname(journalRef);
   const sealed = (await readdir(path.resolve(repoRoot, directory, 'sealed')).catch(() => [])).sort()[0];
   let bytes;
@@ -241,7 +241,11 @@ async function readRetainedGenesis(repoRoot, journalRef) {
   // The line's weight is `state_migration` (one state per task); canonical keys put it after everything this needs, so cut it off unparsed.
   const end = bytes.indexOf('\n');
   const cut = bytes.indexOf(',"state_migration":', 0, 'utf8');
-  return taskAddedGenesis(JSON.parse(cut >= 0 && cut < end ? `${bytes.toString('utf8', 0, cut)}}` : bytes.toString('utf8', 0, end)));
+  return JSON.parse(cut >= 0 && cut < end ? `${bytes.toString('utf8', 0, cut)}}` : bytes.toString('utf8', 0, end));
+}
+
+async function readRetainedGenesis(repoRoot, journalRef) {
+  return taskAddedGenesis(await readRetainedFirstEvent(repoRoot, journalRef));
 }
 
 /** What the added-by walk needs of a plan_genesis: `{at, agent, predecessor, moves}`, or null when it is not one. */
@@ -347,6 +351,48 @@ export async function readTodoTaskAdded({ repoRoot = process.cwd(), member }) {
     if (complete) await publishTaskAddedCache(root, plan, added).catch(() => {}); // derived: a lost write is a later walk
     return added;
   }, 'task-added');
+}
+
+const PLAN_CREATED_AT_CACHE_DIRECTORY = '.lattice/generated/store-plan-created-at';
+const PLAN_CREATED_AT_CACHE_SCHEMA = 'lattice.todo_plan_created_at_cache.v1';
+
+/**
+ * s2-plan-created-at: when the member's plan was first created (ISO), immutable across plan versions: the earliest
+ * `recorded_at` among this version's journal and every retained predecessor version's first event (a revision's
+ * `plan_genesis` or, for a genesis-less v1, its first event), walked along `predecessor_plan_digest`. Revising or backchaining
+ * only adds later versions, so the value never moves. A chain that cannot reach v1 returns the oldest time it did reach
+ * (not cached); null only when no dated event is held. The derived cache `.lattice/generated/store-plan-created-at/<plan_key>.json`
+ * holds only a complete (v1 reached) answer and is not written when `persist` is false. Never throws.
+ */
+export async function readTodoPlanCreatedAt({ repoRoot = process.cwd(), member, persist = true }) {
+  const { plan } = member;
+  const root = path.resolve(repoRoot);
+  let oldest = null;
+  const earlier = (at) => { if (typeof at === 'string' && (oldest === null || at < oldest)) oldest = at; };
+  for (const event of member.journal?.events ?? []) earlier(event?.recorded_at);
+  if (!plan.predecessor_plan_digest) return oldest;
+  earlier(await memoByFileIdentity([path.resolve(root, member.descriptor.plan_ref)], async () => {
+    let reached = null;
+    const cached = await readDerivedPlanCache(root, PLAN_CREATED_AT_CACHE_DIRECTORY, PLAN_CREATED_AT_CACHE_SCHEMA, plan.plan_key);
+    if (typeof cached?.created_at === 'string') return cached.created_at;
+    let complete = false;
+    try {
+      const byDigest = await retainedPlanVersions(root, plan);
+      let version = byDigest.get(plan.predecessor_plan_digest);
+      for (let steps = 0; version !== undefined && steps <= byDigest.size; steps += 1) {
+        const at = (await readRetainedFirstEvent(root, version.journalRef))?.recorded_at;
+        if (typeof at === 'string' && (reached === null || at < reached)) reached = at;
+        if (!version.plan.predecessor_plan_digest) { complete = true; break; }
+        version = byDigest.get(version.plan.predecessor_plan_digest);
+      }
+    } catch { /* an unreadable version leaves the oldest time reached */ }
+    if (complete && persist && reached !== null) {
+      await publishDerivedPlanCache(root, PLAN_CREATED_AT_CACHE_DIRECTORY, { schema: PLAN_CREATED_AT_CACHE_SCHEMA,
+        plan_key: plan.plan_key, created_at: reached }).catch(() => {});
+    }
+    return reached;
+  }, `plan-created-at:${persist}:${plan.predecessor_plan_digest}`));
+  return oldest;
 }
 
 const PLAN_CREATED_BY_CACHE_DIRECTORY = '.lattice/generated/store-plan-created-by';

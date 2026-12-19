@@ -19,7 +19,7 @@ export { admitTodoOperation, finishTodoOperation, publishTodoOperation, readTodo
 export { applyPhaseTodoRevision } from './todo-store-phase-revision.mjs';
 export { readTodoStore, readTodoStoreReadOnly, readTodoStoreStable } from './todo-store-read.mjs';
 export { TERMINAL_AUDIT_PHASE_ID, projectTodoCoordination, resolveTodoStartRetractionBinding, todoPhaseDefinitions } from './todo-store-replay.mjs';
-export { compactTodoVersions, publishDerivedPlanCache, readDerivedPlanCache, readRetainedVersion, readTodoCarriedBlocks, readTodoPlanCreatedBy, readTodoTaskAdded } from './todo-store-retained.mjs';
+export { compactTodoVersions, publishDerivedPlanCache, readDerivedPlanCache, readRetainedVersion, readTodoCarriedBlocks, readTodoPlanCreatedAt, readTodoPlanCreatedBy, readTodoTaskAdded } from './todo-store-retained.mjs';
 export { applyTodoRevision, applyTodoRevisionSet, createSuccessorTodoPlan } from './todo-store-revision.mjs';
 export { verifyPhaseTodoRevisionSources, verifyTodoRevisionSources } from './todo-store-sources.mjs';
 export { appendTodoStructureRealization, readTodoStructureBinding, readTodoStructureCompileArtifact, readTodoStructureFinalization, readTodoStructureRealizationChain, readTodoStructureSource, todoStructureBindingRef, todoStructureCompileArtifactRef, todoStructureFinalizationRef, todoStructureRealizationRef, todoStructureSourceRef, writeTodoStructureBinding, writeTodoStructureCompileArtifact, writeTodoStructureFinalization, writeTodoStructureSource } from './todo-store-structure.mjs';

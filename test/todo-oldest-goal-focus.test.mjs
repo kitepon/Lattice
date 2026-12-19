@@ -8,6 +8,7 @@ import {
 
 const member = (planKey, tasks, createdAt, extraEvents = []) => ({
   descriptor: { plan_key: planKey },
+  plan_created_at: createdAt ?? null,
   phases: [],
   plan: { project_id: 'p', plan_key: planKey, plan_version: 'v1', plan_digest: 'c'.repeat(64),
     tasks: tasks.map(({ id, title, kind }) => ({ task_id: id, title, ...(kind ? { kind } : {}) })),
@@ -70,4 +71,13 @@ test('a plan without a dated journal sorts after dated plans and still shows; fo
 test('focus_plan_key ties on goal time break by plan_key', () => {
   const result = status(model(member('b', [{ id: 'x', title: 'x' }], OLD), member('a', [{ id: 'x', title: 'x' }], OLD)));
   assert.equal(result.focus_plan_key, 'a');
+});
+
+test('a revised plan (journal restarts at the revision) keeps goal_created_at, order and focus from the Store creation time', () => {
+  const revised = member('b-revised', [{ id: 'r', title: 'r' }], '2026-12-19T01:39:00.000Z');
+  revised.plan_created_at = OLD;
+  const result = status(model(member('a-mid', [{ id: 'm', title: 'm' }], YOUNG), revised));
+  assert.deepEqual(ids(result), ['b-revised/r', 'a-mid/m']);
+  assert.equal(result.next_ready[0].goal_created_at, OLD);
+  assert.equal(result.focus_plan_key, 'b-revised');
 });
