@@ -1,61 +1,92 @@
-# DFD: Oldest-Goal Focus (highlight and idle-nudge order)
+# DFD: Oldest-Goal Focus (goal, tree, highlight and idle-nudge order)
 
 - **Owner:** Lattice coordinator (Snow White, `bot-fc291ae4`)
-- **Request:** Owner instruction via Trony (BellTeam coordinator), 2026-12-18, reconfirmed 2026-12-19: help every Bot keep WIP=1 by finishing the branch of the oldest open goal first.
+- **Request:** Owner instruction via Trony (BellTeam coordinator), 2026-12-18, reconfirmed 2026-12-19; corrected 2026-12-19 13:1x JST with a screenshot: "a goal is the thing on the right, and the whole tree should be orange." Help every Bot keep WIP=1 by finishing the tree of the oldest goal first.
 - **Implementation owners:**
-  - Plan/lifecycle (`src/todo-status.mjs`, session-context projection): Alice (`bot-97f2d937`)
+  - Plan/lifecycle (`src/todo-status.mjs`, `src/todo-cli-display.mjs`, `src/todo-cli-gantt.mjs`): Alice (`bot-97f2d937`)
   - Display/distribution (`src/todo-gantt-*.mjs`, dashboard): Tove (`bot-f5890d37`)
-  - BellTeam idle nudge (BellTeam Lattice integration): Flora (`bot-7e777fe5`), through released CLI JSON only
+  - BellTeam chart snapshot and idle nudge (BellTeam Lattice integration): Flora (`bot-7e777fe5`), through released CLI JSON only
 - **State ownership:** no new state. Plan creation time is the Store member field `plan_created_at` (`readTodoPlanCreatedAt`, rule in `dfd-store-display-read.md`, Ludmilla), immutable across plan versions. Readiness is unchanged.
 
-## 1. Order key (one rule, one place)
+## 1. Goal, goal age, oldest goal, tree
 
-Startable tasks are ordered by `(severity_rank, goal_created_at, plan_key, task_id)`, ascending.
+All terms are computed on one chart, on the dependency graph `todo status` already builds for readiness (`buildTodoGraph`): plan `hard_dependencies`, `joins`, and same-chart cross-plan connections (`projectTodoCrossPlanDependencies`). A connection to a task of another chart is not an edge here.
 
-| Field | Value | Source |
-|---|---|---|
-| `severity_rank` | 0 = `kind: "bug"` and title starts with `[FATAL]`; 1 = `kind: "bug"` and title starts with `[HIGH]`; 2 = everything else | task kind + title (common rule lattice.task) |
-| `goal_created_at` | ISO time the plan (its goal) was first created. Revisions (`plan revise`, `plan backchain`) and added tasks never make a plan younger. `null` only when the Store holds no creation time for the plan; it sorts after every dated plan. | Store: the plan creation time, kept immutable across plan versions (Ludmilla). 0.133.0 read the current version's first journal event, which a revision resets (BellTeam report 2026-12-19: audit-gemini-web-wave2-20261218 jumped from 2026-12-18T20:10Z to 2026-12-19T01:39Z after one backchain step). |
-| `plan_key`, `task_id` | tie-breakers (today's order) | plan |
+| Term | Rule |
+|---|---|
+| open card | a task that is not `done` and not `retired` |
+| card id | `<plan_key>/<task_id>` (identifiers never contain `/`, so the id is unambiguous; BellTeam uses the same string as its card id) |
+| goal | an open card with no open successor |
+| goal age | `plan_created_at` of the goal card's plan (`null` when the Store holds none; sorts after every dated goal) |
+| goal order | ascending `(goal age, plan_key, task_id)` over all goals of the chart |
+| oldest goal | the first goal in goal order (none when nothing is open) |
+| tree of a goal | the goal plus every open card that reaches it through edges; a finished card ends the walk (it no longer holds the goal back) |
+| focus tree | the tree of the oldest goal |
 
-The **focus plan** of a chart is the open plan (has a not-done, not-retired task) with the smallest `goal_created_at` (ties by `plan_key`). Severity does not change the focus plan; it only moves urgent bug tasks to the front of the startable list.
+Every open card reaches at least one goal. A card that reaches several goals belongs to each of their trees.
 
-The rule is computed once, in Plan/lifecycle (`todo-status.mjs`). Display and BellTeam read the projected fields and never re-derive them from titles or journals.
+## 2. Order key (one rule, one place)
 
-## 2. Data flow and ports
+Each open card's **own goal** is the first goal in goal order among the goals it reaches (itself when it is a goal). Startable tasks are ordered ascending by `(severity_rank, goal rank, plan_key, task_id)`, where goal rank is the position of the task's own goal in goal order. The focus tree's startable tasks therefore come first among equal severity.
+
+| Field on each `next_ready` entry | Value |
+|---|---|
+| `severity_rank` | 0 = `kind: "bug"` and title starts with `[FATAL]`; 1 = `kind: "bug"` and title starts with `[HIGH]`; 2 = everything else (common rule lattice.task) |
+| `goal_created_at` | the goal age of the task's own goal (ISO or `null`). Revisions and added tasks never make a plan younger. |
+
+Severity does not change the oldest goal; it only moves urgent bug tasks to the front of the startable list. A consumer that merges several charts sorts stably by `(severity_rank, goal_created_at)` and keeps each chart's Lattice order on ties.
+
+The rules are computed once, in Plan/lifecycle (`todo-status.mjs`). Display and BellTeam read the projected fields and never re-derive goals, trees or ages from edges, titles or journals.
+
+## 3. Projected focus fields
+
+`todo status` / `session-context` (`lattice.todo_status_result.v12`) and the K3 open read (`todo display read --json --open`, `lattice.todo_display_open_result.v2`, additive) carry, at top level:
+
+| Field | Value |
+|---|---|
+| `focus_plan_key` | the plan of the oldest goal, or `null` when nothing is open (or the open read is not verified) |
+| `focus_goal_card_ids` | `[<card id of the oldest goal>]`, or `[]` |
+| `focus_tree_card_ids` | card ids of the focus tree, goal included, sorted ascending; `[]` when nothing is open |
+
+The lists are never cut (they are bounded by the chart's open cards).
+
+## 4. Data flow and ports
 
 ```text
-Store journal view (first.at)  ──►  todo-status (Alice)
-plan tasks (kind, title)       ──►    compareTaskEntries := order key
-                                      next_ready[] / dispatch_frontier sorted by key
-                                      next_ready[i] += { severity_rank, goal_created_at }
-                                      status += focus_plan_key
-                                          │
-             ┌────────────────────────────┼───────────────────────────────┐
-             ▼                            ▼                               ▼
-  dashboard / Gantt (Tove)        lattice session-context / status   BellTeam idle nudge (Flora)
-  open tasks of focus_plan_key     JSON for seats                    merge startable tasks of one Bot
-  drawn in one distinct colour                                        across charts, sort by the same key
-  + legend label (not colour only)                                    from the fields, name the first
-                                                                      one as "start this"
+Store members (plan_created_at)   ──►  todo-status (Alice)
+plan tasks, edges, connections    ──►    goals, goal order, own goal per open card, focus tree
+                                         next_ready[] / dispatch_frontier sorted by the key
+                                         status += focus_plan_key, focus_goal_card_ids, focus_tree_card_ids
+                                             │
+            ┌────────────────────────────────┼─────────────────────────────────────┐
+            ▼                                ▼                                     ▼
+ todo-cli-gantt (Alice) passes        session-context / status JSON       K3 open read (todo-cli-display, Alice)
+ focusGoalCardIds/focusTreeCardIds    for seats                           passes the same three fields
+            ▼                                                                      ▼
+ dashboard / Gantt (Tove)                                                 BellTeam (Flora): snapshot focus
+ orange frame + orange inner edges on tree cards,                         {planKey, goalCardIds, cardIds} passed
+ "◆ 最古ゴール" on the goal only, "最古ゴールの木" on                       through; idle nudge sorts by the key
+ the other tree cards                                                     fields of §2
 ```
 
 | Port | Provider | Consumer | Contract |
 |---|---|---|---|
-| `todo display read --json --open` (K3, `lattice.todo_display_open_result`) | Alice (`src/todo-cli-display.mjs` passes the status list and `focus_plan_key`); schema string in `src/todo-store-view.mjs` `openDisplayResult` is Ludmilla's | Flora (BellTeam nudge reads this, per chart; `todo status` only as fallback) | `next_ready[i].severity_rank`, `next_ready[i].goal_created_at` (same entries as `todo status`, verified reads only, else `next_ready: null`), top-level `focus_plan_key`. |
-| `todo status` / `session-context` JSON | Alice | seats, Tove, Flora (fallback) | `next_ready` and `dispatch_frontier` sorted by the key; each `next_ready` entry carries `severity_rank` (0-2) and `goal_created_at` (ISO or null); status carries `focus_plan_key` (plan key or null when nothing is open). Schema version bumped; readers registered. |
-| Store member read model | Ludmilla | Alice | `members[i].plan_created_at` (ISO or null): the plan creation time, carried unchanged by every revision; `todo-status` reads it as `goal_created_at`, never the current version's journal events. |
-| Display projection | Alice (status) | Tove | Reads `focus_plan_key`; highlights the **focus tree** in orange (`--focus`, 橙) with a 3px frame and the text badge "◆ 最古ゴール" (never colour alone): the focus plan's open tasks plus every open upstream task that leads into them through drawn dependency edges (any plan on the chart), and those edges. Tasks waiting on a predecessor or open connection are drawn as waiting (not as startable focus). Owner ruling 2026-12-19 10:44 JST: the oldest goal is the WIP to prioritise, whatever it waits on; show its related tree in orange. |
-| Released CLI JSON | Lattice release (Snow White) | Flora | BellTeam sorts its per-Bot cross-chart list with the key built from the fields above; tasks waiting on a predecessor or open connection stay out, as today. |
+| `todo display read --json --open` (K3) | Alice (`src/todo-cli-display.mjs` passes the status fields; `openDisplayResult` in `src/todo-store-view.mjs`, Ludmilla's, spreads them unchanged) | Flora | `next_ready[i].severity_rank`, `next_ready[i].goal_created_at` (same entries as `todo status`, verified reads only, else `next_ready: null`), top-level `focus_plan_key`, `focus_goal_card_ids`, `focus_tree_card_ids` (§3; `null`, `[]`, `[]` when not verified). |
+| status projection focus (`projectTodoStatus`) | Alice | seats, Alice's gantt caller, Flora (fallback) | §2 and §3. Schema `lattice.todo_status_result.v12`; readers registered. |
+| Gantt layout options (`layoutTodoGantt(store, {focusGoalCardIds, focusTreeCardIds})`) | Alice (`src/todo-cli-gantt.mjs` passes the two status lists, `[]` when degraded) | Tove | Display never walks edges for the focus. A node in `focusTreeCardIds` gets `visibility.focus`; a node in `focusGoalCardIds` also gets `visibility.focus_goal`; an edge gets `visibility.focus` when both ends are tree nodes. |
+| Display rendering | Tove | dashboard viewers | Tree nodes: orange (`--focus`, `#c2410c`) 3px frame; tree edges orange and thicker. Text (never colour alone): the goal card shows "◆ 最古ゴール", every other tree card shows "最古ゴールの木"; the accessible label starts with the same words. Legend: "◆ 橙の太枠と橙の線: 最古ゴール（右端）と、そこへ繋がる未完了工程". Waiting tasks stay drawn as waiting. |
+| Store member read model | Ludmilla | Alice | `members[i].plan_created_at` (ISO or null), carried unchanged by every revision. |
+| Released CLI JSON | Lattice release (Snow White) | Flora | Exact version and the fields above. |
 
-## 3. Failure
+## 5. Failure
 
-- No creation time in the Store: `goal_created_at: null`, sorted last; the plan still shows and stays startable. No refusal.
+- No creation time in the Store: goal age `null`, sorted last; the card still shows and stays startable. No refusal.
 - An old BellTeam reading the new JSON ignores the added fields; order changes only, no missing tasks.
-- The highlight never hides or disables a task; it only colours.
+- A cycle cannot exist (plans refuse it); the walk still marks visited cards once.
+- The highlight never hides or disables a task; it only colours and labels.
 
-## 4. Verification (diff-scoped)
+## 6. Verification (diff-scoped)
 
-- Alice: unit test with three plans (old normal, young `[HIGH]` bug, young normal): `next_ready` = young `[HIGH]` bug, old normal, young normal; `focus_plan_key` = old plan; adding a task to the young plan, or revising it with `plan backchain`/`plan revise`, does not change its `goal_created_at`.
-- Tove: render test showing the focus plan's open tasks and their open upstream tasks (including another plan's task feeding them) carry the focus class and the orange frame/badge, their connecting edges carry the focus edge class, unrelated and done tasks do not; waiting tasks are not marked startable.
-- Acceptance (Snow White): real dashboard screenshot and a real BellTeam nudge after release.
+- Alice: a chart with a feeder plan F (old, one task f1) whose f1 feeds plan G (younger) t1 -> t2 -> t3, plus an unrelated plan U (between F and G in age) with one open task: the goals are G/t3 and U/u1; the oldest goal is U/u1 only if U is older than G, else G/t3 — the feeder F is never a goal while t1 is open. With G older than U: `focus_plan_key` = G, `focus_goal_card_ids` = [G/t3], `focus_tree_card_ids` = [F/f1, G/t1, G/t2, G/t3], and `next_ready` lists F/f1 before U/u1 with `goal_created_at` = G's age. A done middle card ends the walk. Revising a plan does not change any age. The K3 open read carries the same three fields.
+- Tove: render test: tree cards carry the focus class and orange frame, only the goal card has "◆ 最古ゴール", the other tree cards have "最古ゴールの木", edges between tree cards carry the focus edge class, unrelated and done cards do not; no focus without the option lists.
+- Acceptance (Snow White): on the live bellteam chart data the goal is the right end of the tree and the tree spans plans; real dashboard screenshot after release.

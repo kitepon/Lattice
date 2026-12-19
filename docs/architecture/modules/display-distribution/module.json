@@ -20,7 +20,7 @@
     },
     {
       "module": "plan",
-      "port": "status projection focus_plan_key (projectTodoStatus)"
+      "port": "status projection focus (projectTodoStatus)"
     }
   ],
   "source": [
