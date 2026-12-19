@@ -600,21 +600,13 @@ function layoutTodoGanttFlat(readModel, options = {}) {
   const longestNodeKeys = new Set(chain.longest_chain_node_refs.map(refKey));
   const longestEdgeKeys = new Set(chain.longest_chain_edges.map(edge => JSON.stringify([refKey(edge.from), refKey(edge.to)])));
   const readyKeys = readyTaskKeys(readModel, full.nodes);
-  // options.focusPlanKey is the status projection's focus_plan_key, passed in by the caller; display never re-derives it.
-  const focusPlanKey = typeof options.focusPlanKey === 'string' ? options.focusPlanKey : null;
-  // The focus tree: the focus plan's open tasks plus every open task that reaches them through dependency edges
-  // (any plan). A done/retired task ends the walk: it no longer holds the goal back.
-  const isOpen = (key) => !['done', 'retired'].includes(full.nodesByKey.get(key).status);
-  const focusKeys = new Set(focusPlanKey === null ? []
-    : full.nodes.filter((node) => node.ref.plan_key === focusPlanKey && isOpen(node.key)).map(({ key }) => key));
-  const upstream = new Map();
-  for (const edge of full.edges) upstream.set(edge.to, [...(upstream.get(edge.to) ?? []), edge.from]);
-  const pending = [...focusKeys];
-  for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
-    for (const from of upstream.get(key) ?? []) {
-      if (!focusKeys.has(from) && isOpen(from)) { focusKeys.add(from); pending.push(from); }
-    }
-  }
+  // The focus lists are the status projection's focus_goal_card_ids / focus_tree_card_ids ('<plan_key>/<task_id>'),
+  // passed in by the caller; display never walks edges or derives goals itself.
+  const cardSet = (value) => new Set(Array.isArray(value) ? value.filter((id) => typeof id === 'string') : []);
+  const focusGoalIds = cardSet(options.focusGoalCardIds);
+  const focusTreeIds = cardSet(options.focusTreeCardIds);
+  const cardId = (key) => { const { plan_key: plan, task_id: task } = full.nodesByKey.get(key).ref; return `${plan}/${task}`; };
+  const inTree = (key) => focusTreeIds.has(cardId(key));
   const independence = normalizeIndependence(options.independence ?? null, full.nodesByKey, full.notices);
   const seamProposals = normalizeSeamProposals(options.seamProposals ?? null);
 
@@ -787,7 +779,8 @@ function layoutTodoGanttFlat(readModel, options = {}) {
       visibility: {
         longest_dependency_chain: longestNodeKeys.has(node.key),
         active: node.status === 'in-progress', next_ready: readyKeys.has(node.key),
-        focus: focusKeys.has(node.key),
+        focus: inTree(node.key),
+        focus_goal: focusGoalIds.has(cardId(node.key)),
         selected: false,
         // 記録が語らないtaskはnull。「独立と分かっている」と「まだ何も言えない」を
         // 図の上でも同じ顔にしない（ADR 0129 Decision 1）。
@@ -855,7 +848,7 @@ function layoutTodoGanttFlat(readModel, options = {}) {
       join_ids: branch.joinIdentity === null ? [] : [branch.joinIdentity.join_id],
       join_owners: branch.joinIdentity === null ? [] : [{ ...branch.joinIdentity }],
       visible: true, visibility: { longest_dependency_chain: onLongestChain, selected_incident: false,
-        focus: focusKeys.has(edge.from) && focusKeys.has(edge.to) },
+        focus: inTree(edge.from) && inTree(edge.to) },
       route, bridges: [], junction: null,
     };
   });
