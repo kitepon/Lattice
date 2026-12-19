@@ -158,7 +158,7 @@ test('候補の状態が変わってもdispatchは1バイトも動かない', as
   assert.deepEqual(after.parallel_candidates[0].unjudged_task_ids, []);
   assert.deepEqual(after.parallel_candidates[0].verified_parallel_groups, [{ task_ids: ['T1', 'T2'] }]);
   // dispatch面は変わらない。vacuous対策として、比較の前に対象が空でないことを固定する。
-  assert.deepEqual(before.next_ready.map(({ task_id: id }) => id), ['T1', 'T2']);
+  assert.deepEqual(before.next_ready.map(({ task_id: id }) => id), ['T2', 'T1']); // T1 feeds goal T3, so its own goal ranks after goal T2
   assert.equal(dispatchFacing(after), dispatchFacing(before));
   assert.equal(after.dispatch_frontier.frontier_digest, before.dispatch_frontier.frontier_digest);
 });
@@ -173,14 +173,14 @@ test('読めない記録は理由つきで出し、status面ごと落とさな�
   // coverageは名乗らない。「壊れている」と「まだ判定していない」を同じ形にしない。
   assert.equal(entry.coverage, null);
   assert.match(entry.unreadable_reason, /INDEPENDENCE_ARTIFACT_INVALID/u);
-  assert.deepEqual(entry.unjudged_task_ids, ['T1', 'T2']);
+  assert.deepEqual(entry.unjudged_task_ids, ['T2', 'T1']);
   assert.deepEqual(entry.next_commands,
     ['lattice todo independence compile --plan main --input <file>']);
 
   // 1 planの壊れで面ごと落ちない——statusは組み上がる。
   const status = projectTodoStatus(store, { planNotes: [], parallelCandidates: [entry] });
   assert.equal(status.parallel_candidates.length, 1);
-  assert.deepEqual(status.next_ready.map(({ task_id: id }) => id), ['T1', 'T2']);
+  assert.deepEqual(status.next_ready.map(({ task_id: id }) => id), ['T2', 'T1']); // T1 feeds goal T3, so its own goal ranks after goal T2
 });
 
 test('HEADが解決できない時は鮮度を断言せず理由を載せる', async (context) => {
@@ -200,5 +200,5 @@ test('HEADが解決できない時は鮮度を断言せず理由を載せる', a
   // placeholderで代用して「判定済みだが古い」と断言しない。知らないことを知っていると言わない。
   assert.equal(candidates[0].coverage, null);
   assert.match(candidates[0].unreadable_reason, /INDEPENDENCE_BASE_UNRESOLVED/u);
-  assert.deepEqual(candidates[0].unjudged_task_ids, ['T1', 'T2']);
+  assert.deepEqual(candidates[0].unjudged_task_ids, ['T2', 'T1']);
 });

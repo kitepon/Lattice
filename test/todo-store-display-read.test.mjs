@@ -546,7 +546,7 @@ test('todo display read --open / display history over the CLI: a closed tree lea
   assert.deepEqual(open.closed, { trees: 2, tasks: 2 });
   assert.deepEqual(open.closed, { trees: full.trees.filter(({ finished, total }) => finished >= total).length,
     tasks: full.trees.filter(({ finished, total }) => finished >= total).reduce((sum, { total }) => sum + total, 0) });
-  assert.deepEqual(Object.keys(open).sort(), [...Object.keys(read('--json', '--compact')), 'closed', 'focus_plan_key', 'next_ready'].sort());
+  assert.deepEqual(Object.keys(open).sort(), [...Object.keys(read('--json', '--compact')), 'closed', 'focus_goal_card_ids', 'focus_plan_key', 'focus_tree_card_ids', 'next_ready'].sort());
   assert.equal(read('--json', '--compact').next_ready, undefined, '--compact (v1) is unchanged');
 
   const all = history('--json');

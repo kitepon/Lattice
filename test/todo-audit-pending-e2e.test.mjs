@@ -37,7 +37,7 @@ const ACTOR_ENV = {
 };
 const TERMINAL_AUDIT = 'terminal-audit';
 const STATUS_KEYS = [
-  'schema', 'project_id', 'focus_plan_key', 'active_set', 'next_ready', 'dispatch_frontier', 'blocked',
+  'schema', 'project_id', 'focus_plan_key', 'focus_goal_card_ids', 'focus_tree_card_ids', 'active_set', 'next_ready', 'dispatch_frontier', 'blocked',
   'connection_pending', 'audit_pending', 'structure_finalization_pending', 'plan_notes',
   'coordination', 'parallel_candidates', 'cross_plan_findings',
   'member_heads', 'truncated', 'result_digest',
