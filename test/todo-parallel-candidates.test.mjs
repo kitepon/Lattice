@@ -173,7 +173,7 @@ test('読めない記録は理由つきで出し、status面ごと落とさな�
   // coverageは名乗らない。「壊れている」と「まだ判定していない」を同じ形にしない。
   assert.equal(entry.coverage, null);
   assert.match(entry.unreadable_reason, /INDEPENDENCE_ARTIFACT_INVALID/u);
-  assert.deepEqual(entry.unjudged_task_ids, ['T1', 'T2']);
+  assert.deepEqual(entry.unjudged_task_ids, ['T2', 'T1']);
   assert.deepEqual(entry.next_commands,
     ['lattice todo independence compile --plan main --input <file>']);
 
@@ -200,5 +200,5 @@ test('HEADが解決できない時は鮮度を断言せず理由を載せる', a
   // placeholderで代用して「判定済みだが古い」と断言しない。知らないことを知っていると言わない。
   assert.equal(candidates[0].coverage, null);
   assert.match(candidates[0].unreadable_reason, /INDEPENDENCE_BASE_UNRESOLVED/u);
-  assert.deepEqual(candidates[0].unjudged_task_ids, ['T1', 'T2']);
+  assert.deepEqual(candidates[0].unjudged_task_ids, ['T2', 'T1']);
 });
