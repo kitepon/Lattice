@@ -93,8 +93,18 @@ whole); `initializeAuthoredTodoStore({..., chartCreator})` stamps the creator ri
 
 ## Speed
 
-K1 and K2 run in one process for all charts (a95: in-process reads of 37 charts took 10-40 ms in production). They read
-only the manifest-level display source and `.lattice/chart.json`, never full Stores (n2: plus, for a chart with a plan-scoped chain, the Store's cheap `readTodoOutgoingConnections`: manifest and plan-scoped chain, no replay).
+K1 and K2 run in one process for all asked charts. They read only the manifest-level display source and `.lattice/chart.json`, never full Stores (n2: plus, for a chart with a plan-scoped chain, the Store's cheap `readTodoOutgoingConnections`: manifest and plan-scoped chain, no replay).
+
+**Cost bound (BellTeam report 2026-12-19, 216 charts, bellteam Store 6.3 GB).** A call about one chart costs that chart plus the charts linked to it, never every chart of the root:
+
+| Call | Reads | Never |
+|---|---|---|
+| K2 `charts source --project <id>...` | the asked charts; the charts that link to them, named by the wait-graph index (`.lattice-wait-graph.json`, kept current by every write's slice swap) and checked with their cheap token | observing every chart for incoming links; a whole-root wait-graph refresh |
+| K3 `todo display read --json --open` | this chart; its outgoing targets (`external_tasks`); the waiting charts the index names for `waiters` | reading every chart's outgoing connections |
+| `wait_alerts` on K2 | the index as it stands (stale slices of the charts read in this call are rebuilt) | a whole-root refresh |
+| K1 `charts list`, `todo waits --all-charts` | every chart once (whole-root refresh of the index) | — |
+
+Measured before the bound (0.134.0, copy of production, `work` evidence in the coordinator seat): K2 for one 4.7 KB chart 3.0 s, opening files in all 216 charts (13,239 opens, 3,297 under `bellteam`); K3 for the same chart 4.1 s, opening files in 215 charts. A chart the index does not know yet (created by an older CLI) is read once and enters the index; an index that cannot be read falls back to the whole-root refresh for that call only.
 
 ## Host Pull Port for Wait-Graph Alerts (`lattice.wait_graph.v1`)
 

@@ -9,7 +9,7 @@ import { createTodoReadiness } from './todo-readiness.mjs';
 import {
   isDecoupledPhaseTodoPlanSchema, isPhaseTodoPlanSchema, projectTodoConnections, projectTodoCrossPlanDependencies,
 } from './todo-store-view.mjs';
-import { readTodoStoreReadOnly } from './todo-store.mjs';
+import { readTodoOutgoingConnections, readTodoStoreReadOnly } from './todo-store.mjs';
 import {
   listChartsUnderRoot, observeChartWaitToken, readWaitGraphIndex, replaceWaitGraphSlices, resolveWaitGraphPaths,
   swapWaitGraphChartSlice,
@@ -139,7 +139,9 @@ export function buildChartSlice(store, { token, now = new Date() }) {
       actor: dependency.connected_by ?? null });
   }
   const sorted = [...edges.values()].sort((left, right) => compare(left.from + left.to + left.kind, right.from + right.to + right.kind));
-  return { token, updated_at: now.toISOString(), tasks, phases, in_chart_edges: sorted,
+  // The charts this chart has any 接続 edge to (same set as readTodoOutgoingConnections): lets a per-chart read name the charts linked to a chart without scanning the root.
+  const linkTargets = [...new Set(projectTodoCrossPlanDependencies(store.members).map(({ from }) => from.project_id).filter((id) => id !== projectId))].sort(compare);
+  return { token, updated_at: now.toISOString(), link_targets: linkTargets, tasks, phases, in_chart_edges: sorted,
     cross_chart_waits: cross.sort((left, right) => compare(left.task_ref + left.to_task, right.task_ref + right.to_task)),
     schedule_waits: schedules, terminal_waits: terminal };
 }
@@ -403,9 +405,11 @@ export async function updateWaitGraphAfterCommit({ repoRoot, env = process.env, 
 }
 
 /** Checked read (`todo waits`, host pull, verify): cheap token per chart, stale-only rebuild outside the leaf lock, then the swap. */
-export async function refreshWaitGraph({ repoRoot, env = process.env }) {
+export async function refreshWaitGraph({ repoRoot, env = process.env, only = null }) {
   const { chartsRoot } = resolveWaitGraphPaths({ repoRoot, env });
   const read = await readWaitGraphIndex({ repoRoot, env });
+  // only (a per-chart read): refresh just these charts of a readable index; no index to extend means the whole root.
+  const scoped = only !== null && read.status === 'ok';
   const charts = read.status === 'ok' ? structuredClone(read.index.charts) : {};
   const unreadable = new Map();
   const warnings = [];
@@ -415,16 +419,24 @@ export async function refreshWaitGraph({ repoRoot, env = process.env }) {
     targets = [{ project_id: store.project_id, repoRoot }];
   } else {
     const found = await listChartsUnderRoot({ chartsRoot });
-    targets = found.charts;
+    targets = scoped ? found.charts.filter((target) => only.has(target.project_id)) : found.charts;
     for (const finding of found.findings) warnings.push(finding.reason);
   }
   const updates = new Map();
-  const removed = new Set(Object.keys(charts).filter((id) => !targets.some((target) => target.project_id === id)));
+  const removed = new Set(scoped ? [] : Object.keys(charts).filter((id) => !targets.some((target) => target.project_id === id)));
   for (const target of targets) {
     const id = target.project_id;
     try {
       const live = await observeChartWaitToken({ repoRoot: target.repoRoot });
-      if (charts[id]?.token === live) continue;
+      if (charts[id]?.token === live) {
+        // A slice written before link_targets existed gets it from the cheap outgoing reader (no Store replay), once.
+        if (!Array.isArray(charts[id].link_targets)) {
+          const { edges } = await readTodoOutgoingConnections({ repoRoot: target.repoRoot });
+          charts[id] = { ...charts[id], link_targets: [...new Set(edges.map(({ from }) => from.project_id))].sort(compare) };
+          updates.set(id, charts[id]);
+        }
+        continue;
+      }
       const store = await readTodoStoreReadOnly({ repoRoot: target.repoRoot });
       if (store.project_id !== id) throw new Error('chart_unreadable');
       charts[id] = buildChartSlice(store, { token: live });
@@ -481,11 +493,11 @@ export async function runTodoWaits({ repoRoot, env = process.env, planKey = null
 }
 
 /** Host pull port (F7b): the alert summary `charts list` / `charts source` carry; null without a charts root. Never throws. */
-export async function hostWaitAlerts({ env = process.env }) {
+export async function hostWaitAlerts({ env = process.env, only = null }) {
   const root = env?.LATTICE_CHARTS_ROOT;
   if (typeof root !== 'string' || root === '') return { wait_alerts: null };
   try {
-    const refreshed = await refreshWaitGraph({ repoRoot: path.resolve(root), env });
+    const refreshed = await refreshWaitGraph({ repoRoot: path.resolve(root), env, only });
     const alerts = computeWaitAlerts(refreshed.charts, refreshed.unreadable);
     return { wait_alerts: {
       deadlocks: alerts.deadlocks.map(({ id, charts_involved, cycle }) => ({ id, charts_involved, cycle })),
@@ -494,4 +506,25 @@ export async function hostWaitAlerts({ env = process.env }) {
   } catch (error) {
     return { wait_alerts: null, wait_alerts_unavailable: failureReason(error) };
   }
+}
+
+/**
+ * The charts a per-chart read (K2 charts source --project, K3 waiters) must read: the asked charts, the charts whose index slice
+ * names one of them in link_targets (they hold an edge onto it), and (withTargets) the charts the asked ones link to. A chart
+ * the index cannot vouch for (no slice, or a slice from before link_targets) is included and read directly. null = no usable
+ * index: the caller reads every chart, as before. chartIds is the root's chart list.
+ */
+export async function linkNeighborhood({ env = process.env, projectIds, chartIds, withTargets = true }) {
+  const root = env?.LATTICE_CHARTS_ROOT;
+  if (typeof root !== 'string' || root === '') return null;
+  const read = await readWaitGraphIndex({ repoRoot: path.resolve(root), env });
+  if (read.status !== 'ok') return null;
+  const { charts } = read.index;
+  const near = new Set(projectIds);
+  for (const id of chartIds) {
+    const targets = charts[id]?.link_targets;
+    if (!Array.isArray(targets) || projectIds.some((project) => targets.includes(project))) near.add(id);
+  }
+  if (withTargets) for (const project of projectIds) for (const target of charts[project]?.link_targets ?? []) near.add(target);
+  return near;
 }
