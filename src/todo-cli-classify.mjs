@@ -78,6 +78,10 @@ function releasesTasks(argv) {
     || (command === 'connect' && second === 'condition' && ['remove', 'resolve'].includes(argv[2]));
 }
 
+/** The writes that add a 接続 edge: they leave the wait-graph slice stale (and a per-chart read blind to the link) unless it is swapped after the commit. */
+export const addsLink = (argv) => (argv[0] === 'connect' && argv[1] === 'condition' && argv[2] === 'add')
+  || (argv[0] === 'dependency' && argv[1] === 'connect');
+
 /** i2: every write that changes a plan or a task returns the notices it opened (startable and audit findings). */
 export function changesChart(argv) {
   const [command, second] = argv;

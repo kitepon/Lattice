@@ -8,10 +8,10 @@ import { TODO_COORDINATION_MODES, isTodoDigest, isTodoIdentifier, todoSelfDigest
 import { removeTodoDashboardProject, stopTodoDashboardDaemon } from './todo-dashboard-registry.mjs';
 import { TODO_GANTT_SCOPES } from './todo-gantt-scope.mjs';
 import { compactTodoVersions, createTodoStoreWriter, TodoStoreError, readTodoStore, readTodoStoreDisplaySource } from './todo-store.mjs';
-import { runTodoWaits } from './todo-wait-graph.mjs';
+import { runTodoWaits, updateWaitGraphAfterCommit } from './todo-wait-graph.mjs';
 import { reorganizeNotSplit, splitDoneGate, verifySplit } from './todo-function-split.mjs';
 import { commitTodoStoreMutation } from './todo-store-git-transaction.mjs';
-import { changesChart, revisesPlan, settleRelations, writesTodoStore } from './todo-cli-classify.mjs';
+import { addsLink, changesChart, revisesPlan, settleRelations, writesTodoStore } from './todo-cli-classify.mjs';
 import { TODO_SCHEMA_COMMANDS, atomicStoreCommitUnsupported, guidanceContext, internalFailure, resolveRepoRoot, runTodoSchemaCommand, supportsAtomicStoreCommit, typedArgumentFailure, typedFailure } from './todo-cli-core.mjs';
 import { connectCondition, dependencyConnect, dependencyDisconnect, parseConditionTarget, parsePredecessorTarget, predecessorChange, retiredDependencyCommand, updateTask } from './todo-cli-dependency.mjs';
 import { displayHistory, displayRead, historyFlags } from './todo-cli-display.mjs';
@@ -642,6 +642,8 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
       throw error;
     }
     if (claimsDashboard) await ensureActiveProjectDashboard({ repoRoot, env, stderr, written: true });
+    // a7: a new 接続 edge enters the wait-graph slice now, so per-chart reads (K2/K3) name the link without scanning the root. Never throws.
+    if (addsLink(argv)) await updateWaitGraphAfterCommit({ repoRoot, env });
     const noticed = changesChart(argv) ? await withNotices(repoRoot, written, before, env) : written;
     const result = ['done', 'retire', 'reopen'].includes(argv[0]) ? await withWaiters(repoRoot, noticed, env) : noticed;
     if (result !== null) stdout.write(`${plainVerify ? verifyVerdictLine(result) : JSON.stringify(result)}\n`);
