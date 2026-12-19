@@ -131,15 +131,6 @@ function severityRank(task) {
   return title.startsWith('[FATAL]') ? 0 : title.startsWith('[HIGH]') ? 1 : 2;
 }
 
-/** Plan creation time = the earliest journal event; revisions append later events, so a plan never gets younger. */
-function goalCreatedAt(events) {
-  let first = null;
-  for (const event of events) {
-    if (typeof event?.recorded_at === 'string' && (first === null || event.recorded_at < first)) first = event.recorded_at;
-  }
-  return first;
-}
-
 function taskEntry(value) {
   return exactRecord(value, ['plan_key', 'task_id', 'label', 'done_condition'])
     && isTodoIdentifier(value.plan_key) && isTodoIdentifier(value.task_id)
@@ -556,7 +547,7 @@ function buildTodoGraph(readModel) {
         task_id: task.task_id,
         ...todoStatusTaskDisplay(task),
         severity_rank: severityRank(task),
-        goal_created_at: goalCreatedAt(member.journal.events),
+        goal_created_at: typeof member.plan_created_at === 'string' ? member.plan_created_at : null, // Store: immutable across plan versions
         status: state.status,
         finished: isFinishedTodoTaskState(state),
         blocked_reason: state.blocked_reason,

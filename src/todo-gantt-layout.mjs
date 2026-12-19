@@ -602,6 +602,19 @@ function layoutTodoGanttFlat(readModel, options = {}) {
   const readyKeys = readyTaskKeys(readModel, full.nodes);
   // options.focusPlanKey is the status projection's focus_plan_key, passed in by the caller; display never re-derives it.
   const focusPlanKey = typeof options.focusPlanKey === 'string' ? options.focusPlanKey : null;
+  // The focus tree: the focus plan's open tasks plus every open task that reaches them through dependency edges
+  // (any plan). A done/retired task ends the walk: it no longer holds the goal back.
+  const isOpen = (key) => !['done', 'retired'].includes(full.nodesByKey.get(key).status);
+  const focusKeys = new Set(focusPlanKey === null ? []
+    : full.nodes.filter((node) => node.ref.plan_key === focusPlanKey && isOpen(node.key)).map(({ key }) => key));
+  const upstream = new Map();
+  for (const edge of full.edges) upstream.set(edge.to, [...(upstream.get(edge.to) ?? []), edge.from]);
+  const pending = [...focusKeys];
+  for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
+    for (const from of upstream.get(key) ?? []) {
+      if (!focusKeys.has(from) && isOpen(from)) { focusKeys.add(from); pending.push(from); }
+    }
+  }
   const independence = normalizeIndependence(options.independence ?? null, full.nodesByKey, full.notices);
   const seamProposals = normalizeSeamProposals(options.seamProposals ?? null);
 
@@ -774,7 +787,7 @@ function layoutTodoGanttFlat(readModel, options = {}) {
       visibility: {
         longest_dependency_chain: longestNodeKeys.has(node.key),
         active: node.status === 'in-progress', next_ready: readyKeys.has(node.key),
-        focus: focusPlanKey !== null && node.ref.plan_key === focusPlanKey && !['done', 'retired'].includes(node.status),
+        focus: focusKeys.has(node.key),
         selected: false,
         // 記録が語らないtaskはnull。「独立と分かっている」と「まだ何も言えない」を
         // 図の上でも同じ顔にしない（ADR 0129 Decision 1）。
@@ -841,7 +854,8 @@ function layoutTodoGanttFlat(readModel, options = {}) {
       kinds: [...edge.kinds].sort(compareText),
       join_ids: branch.joinIdentity === null ? [] : [branch.joinIdentity.join_id],
       join_owners: branch.joinIdentity === null ? [] : [{ ...branch.joinIdentity }],
-      visible: true, visibility: { longest_dependency_chain: onLongestChain, selected_incident: false },
+      visible: true, visibility: { longest_dependency_chain: onLongestChain, selected_incident: false,
+        focus: focusKeys.has(edge.from) && focusKeys.has(edge.to) },
       route, bridges: [], junction: null,
     };
   });

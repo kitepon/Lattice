@@ -97,6 +97,7 @@ function renderEdge(edge, laneKeysByNode) {
   const classes = ['dependency-edge'];
   if (edge.visibility.longest_dependency_chain) classes.push('longest-chain-edge');
   if (edge.visibility.selected_incident) classes.push('selected-incident-edge');
+  if (edge.visibility.focus) classes.push('focus-edge');
   const fromLaneKey = laneKeysByNode.get(nodeKey(edge.from));
   const toLaneKey = laneKeysByNode.get(nodeKey(edge.to));
   return `<g class="${classes.join(' ')}" data-edge-id="${escapeSvgAttribute(edge.id)}" data-from-node-key="${escapeSvgAttribute(nodeKey(edge.from))}" data-to-node-key="${escapeSvgAttribute(nodeKey(edge.to))}" data-from-lane-key="${escapeSvgAttribute(fromLaneKey)}" data-to-lane-key="${escapeSvgAttribute(toLaneKey)}"><path class="edge-route" d="${escapeSvgAttribute(edgePath(edge))}"></path>${arrowHead(edge.route)}</g>`;

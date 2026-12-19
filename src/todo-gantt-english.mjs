@@ -98,7 +98,7 @@ const PHRASES = new Map(Object.entries({
   // legend
   工程図の凡例: 'Chart legend', カテゴリ説明: 'Category descriptions',
   '破線枠: 今すぐ着手できる工程': 'Dashed frame: ready to start now',
-  '◆ 紫の太枠: 最古ゴールの未完了工程（着手可否は破線枠で見分ける）': '◆ Thick purple frame: open tasks of the oldest goal (dashed frame shows which can start)',
+  '◆ 橙の太枠と橙の線: 最古ゴールと、そこへ繋がる未完了工程（着手可否は破線枠で見分ける）': '◆ Thick orange frame and line: the oldest goal and the open tasks leading into it (dashed frame shows which can start)',
   '◆ 最古ゴール': '◆ Oldest goal', '太線: 構造上の最長依存鎖': 'Thick line: longest dependency chain',
   '半円: 非接触の線交差': 'Half circle: lines crossing without joining', '黒丸: 論理上の合流': 'Black dot: logical join',
   '∥ 独立検証済': '∥ Verified independent', '⛓ 要直列': '⛓ Must run in series', '? 未検査': '? Not checked',
