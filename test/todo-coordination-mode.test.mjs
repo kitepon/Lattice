@@ -190,7 +190,7 @@ test('statusのcoordination欄は宣言済みplanだけを列挙する', async (
   // 未宣言は載せない。全plan分をmode:nullで出すと、plan数ぶん常に埋まって読み飛ばされる
   // 列になる（前campaignでaudit_pendingの設計時に避けた形）。
   const before = projectTodoStatus(await read(), { parallelCandidates: [], planNotes: [] });
-  assert.equal(before.schema, 'lattice.todo_status_result.v11');
+  assert.equal(before.schema, 'lattice.todo_status_result.v12');
   assert.deepEqual(before.coordination, []);
   assert.deepEqual(before.member_heads.map(({ plan_key: key }) => key), ['main'],
     '未宣言はmember_headsに居てcoordinationに居ない、で引ける');
@@ -206,7 +206,7 @@ test('statusのcoordination欄は宣言済みplanだけを列挙する', async (
   }]);
   // 上位キーの並びは合意どおり（監査前→構造finalization待ち→note→coordination）。
   assert.deepEqual(Object.keys(after), [
-    'schema', 'project_id', 'focus_plan_key', 'active_set', 'next_ready', 'dispatch_frontier',
+    'schema', 'project_id', 'focus_plan_key', 'focus_goal_card_ids', 'focus_tree_card_ids', 'active_set', 'next_ready', 'dispatch_frontier',
     'blocked', 'connection_pending', 'audit_pending', 'structure_finalization_pending', 'plan_notes',
     'coordination', 'parallel_candidates', 'cross_plan_findings',
     'member_heads', 'truncated', 'result_digest',

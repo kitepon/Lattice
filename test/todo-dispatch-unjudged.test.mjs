@@ -103,7 +103,7 @@ test('independence記録が無くてもready frontierは通常どおり出る', 
 
   const status = projectTodoStatus(store, { parallelCandidates: [], planNotes: [] });
   // 未判定は「不可」ではない。T1・T2は並列readyのまま出る。
-  assert.deepEqual(status.next_ready.map(({ task_id: id }) => id), ['T1', 'T2']);
+  assert.deepEqual(status.next_ready.map(({ task_id: id }) => id), ['T2', 'T1']); // T1 feeds goal T3, so its own goal ranks after goal T2
   assert.equal(status.dispatch_frontier.recommended_parallelism, 2);
   assert.equal(status.dispatch_frontier.subset_requires_reason, true);
   assert.deepEqual(computeReadyFrontier(store), status.next_ready);
@@ -124,7 +124,7 @@ test('independence記録を書いてもdispatch面は1バイトも動かない',
   assert.equal(dispatchFacing(after), dispatchFacing(before));
   assert.equal(after.dispatch_frontier.frontier_digest, before.dispatch_frontier.frontier_digest);
   // リテラルでも固定する。両側が同時に壊れた時に通ってしまう形を避ける。
-  assert.deepEqual(after.next_ready.map(({ task_id: id }) => id), ['T1', 'T2']);
+  assert.deepEqual(after.next_ready.map(({ task_id: id }) => id), ['T2', 'T1']); // T1 feeds goal T3, so its own goal ranks after goal T2
 });
 
 test('競合を宣言した記録でもdispatchは塞がらない', async (context) => {
@@ -144,7 +144,7 @@ test('競合を宣言した記録でもdispatchは塞がらない', async (conte
   const after = projectTodoStatus(await readTodoStore({ repoRoot: root, now: NOW }), { parallelCandidates: [], planNotes: [] });
   assert.equal(dispatchFacing(after), dispatchFacing(before));
   assert.equal(after.dispatch_frontier.frontier_digest, before.dispatch_frontier.frontier_digest);
-  assert.deepEqual(after.next_ready.map(({ task_id: id }) => id), ['T1', 'T2']);
+  assert.deepEqual(after.next_ready.map(({ task_id: id }) => id), ['T2', 'T1']); // T1 feeds goal T3, so its own goal ranks after goal T2
   // 競合宣言はwave_planを2波にしているが、それも並列開始宣言の既定を変えない。
   assert.equal(after.dispatch_frontier.recommended_parallelism, 2);
   assert.equal(after.dispatch_frontier.subset_requires_reason, true);

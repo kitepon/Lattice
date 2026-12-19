@@ -8,7 +8,7 @@
     "contract: lattice CLI only (K1-K8, a102): charts list/source, chart set/repo, todo",
     "Plan bindings and independence readiness",
     "purpose chain derivation (derivePurposeChain, planForwardEdges)",
-    "status projection focus_plan_key (projectTodoStatus)"
+    "status projection focus (projectTodoStatus)"
   ],
   "uses": [
     {

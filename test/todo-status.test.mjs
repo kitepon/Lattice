@@ -132,12 +132,12 @@ test('todo statusはactive/next-ready/blockedを混在投影しstore bytesを変
   assert.equal(await storeDigest(root), before);
   const result = JSON.parse(execution.stdout);
   assertExactKeys(result, [
-    'schema', 'project_id', 'focus_plan_key', 'active_set', 'next_ready', 'dispatch_frontier',
+    'schema', 'project_id', 'focus_plan_key', 'focus_goal_card_ids', 'focus_tree_card_ids', 'active_set', 'next_ready', 'dispatch_frontier',
     'blocked', 'connection_pending', 'audit_pending', 'structure_finalization_pending', 'plan_notes',
     'coordination', 'parallel_candidates', 'cross_plan_findings',
     'member_heads', 'truncated', 'result_digest',
   ]);
-  assert.equal(result.schema, 'lattice.todo_status_result.v11');
+  assert.equal(result.schema, 'lattice.todo_status_result.v12');
   assert.deepEqual(result.truncated, []);
   // このstoreはまだ全taskがdoneではない(Phaseはactive)ので監査前は無い。
   assert.deepEqual(result.audit_pending, []);
@@ -275,9 +275,11 @@ function syntheticReadModel(activeCount) {
 
 function syntheticStatusResult(activeCount) {
   const result = {
-    schema: 'lattice.todo_status_result.v11',
+    schema: 'lattice.todo_status_result.v12',
     project_id: 'scale-project',
     focus_plan_key: 'main',
+    focus_goal_card_ids: [],
+    focus_tree_card_ids: [],
     active_set: Array.from({ length: activeCount }, (_, index) => ({
       plan_key: 'main', task_id: `t${String(index).padStart(4, '0')}`, label: 'x', unmet_dependencies: [], connections: [],
     })),

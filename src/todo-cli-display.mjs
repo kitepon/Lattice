@@ -33,7 +33,8 @@ export async function displayRead(repoRoot, env, { compact = false, open = false
     ? projectTodoStatus(externalTasks.length > 0 ? { ...display.store, external_tasks: externalTasks } : display.store,
       { planNotes: [], parallelCandidates: [], structureFinalizations: [] }) : null;
   // oldest-goal focus: additive fields, so the open result schema string (Store) stays v2.
-  return openDisplayResult({ ...light, next_ready: status?.next_ready ?? null, focus_plan_key: status?.focus_plan_key ?? null });
+  return openDisplayResult({ ...light, next_ready: status?.next_ready ?? null,
+    focus_plan_key: status?.focus_plan_key ?? null, focus_goal_card_ids: status?.focus_goal_card_ids ?? [], focus_tree_card_ids: status?.focus_tree_card_ids ?? [] });
 }
 
 /** n3: `Map<plan_key, Map<task_id, {at, agent}>>` of the members that have a journal (a raw unverified member has none). */
