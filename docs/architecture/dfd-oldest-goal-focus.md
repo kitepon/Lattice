@@ -1,7 +1,7 @@
 # DFD: Oldest-Goal Focus (goal, tree, highlight and idle-nudge order)
 
 - **Owner:** Lattice coordinator (Snow White, `bot-fc291ae4`)
-- **Request:** Owner instruction via Trony (BellTeam coordinator), 2026-12-18, reconfirmed 2026-12-19; corrected 2026-12-19 13:1x JST with a screenshot: "a goal is the thing on the right, and the whole tree should be orange." Help every Bot keep WIP=1 by finishing the tree of the oldest goal first.
+- **Request:** Owner instruction via Trony (BellTeam coordinator), 2026-12-18, reconfirmed 2026-12-19; corrected 2026-12-19 13:1x JST with a screenshot: "a goal is the thing on the right, and the whole tree should be orange."; refined 2026-12-19 16:22 JST: "a tree that cannot move because of a connection is useless as WIP1." Help every Bot keep WIP=1 by finishing the tree of the oldest goal first.
 - **Implementation owners:**
   - Plan/lifecycle (`src/todo-status.mjs`, `src/todo-cli-display.mjs`, `src/todo-cli-gantt.mjs`): Alice (`bot-97f2d937`)
   - Display/distribution (`src/todo-gantt-*.mjs`, dashboard): Tove (`bot-f5890d37`)
@@ -18,16 +18,19 @@ All terms are computed on one chart, on the dependency graph `todo status` alrea
 | card id | `<plan_key>/<task_id>` (identifiers never contain `/`, so the id is unambiguous; BellTeam uses the same string as its card id) |
 | goal | an open card with no open successor |
 | goal age | `plan_created_at` of the goal card's plan (`null` when the Store holds none; sorts after every dated goal) |
-| goal order | ascending `(goal age, plan_key, task_id)` over all goals of the chart |
-| oldest goal | the first goal in goal order (none when nothing is open) |
 | tree of a goal | the goal plus every open card that reaches it through edges; a finished card ends the walk (it no longer holds the goal back) |
+| frontier of a tree | the tree's open cards whose every predecessor on the graph is finished |
+| open 接続 | an open connection of kind `task` (another chart's task, or a same-chart task not yet done) or `schedule` on the card (`readiness.allConnections`, `state: "open"`); 優先接続 (`priority`) is not a wait |
+| movable tree | a tree with at least one frontier card that has no open 接続, or whose lane is `approval-box` (the Owner can act on it whatever it is connected to) |
+| goal order | ascending `(goal age, plan_key, task_id)` over the goals of movable trees; goals of trees that are not movable are left out |
+| oldest goal | the first goal in goal order (none when no tree is movable, so nothing is orange) |
 | focus tree | the tree of the oldest goal |
 
-Every open card reaches at least one goal. A card that reaches several goals belongs to each of their trees.
+Every open card reaches at least one goal. A card that reaches several goals belongs to each of their trees. A startable card (in `next_ready`) is a frontier card with no open 接続, so every tree it belongs to is movable.
 
 ## 2. Order key (one rule, one place)
 
-Each open card's **own goal** is the first goal in goal order among the goals it reaches (itself when it is a goal). Startable tasks are ordered ascending by `(severity_rank, goal rank, plan_key, task_id)`, where goal rank is the position of the task's own goal in goal order. The focus tree's startable tasks therefore come first among equal severity.
+Each open card's **own goal** is the first goal in goal order (movable trees only) among the goals it reaches (itself when it is a goal); every startable card has one. Startable tasks are ordered ascending by `(severity_rank, goal rank, plan_key, task_id)`, where goal rank is the position of the task's own goal in goal order. The focus tree's startable tasks therefore come first among equal severity.
 
 | Field on each `next_ready` entry | Value |
 |---|---|
@@ -88,5 +91,6 @@ plan tasks, edges, connections    ──►    goals, goal order, own goal per o
 ## 6. Verification (diff-scoped)
 
 - Alice: plans created in the order F, G, U. F has one task f1 that feeds G's t1 -> t2 -> t3; U has one open task u1. The goals are G/t3 and U/u1 (the feeder F is never a goal while G/t1 is open, though F is the oldest plan): `focus_plan_key` = G, `focus_goal_card_ids` = [G/t3], `focus_tree_card_ids` = [F/f1, G/t1, G/t2, G/t3], and `next_ready` lists F/f1 before U/u1 with `goal_created_at` = G's age. A done middle card ends the walk. Revising a plan does not change any age. The K3 open read carries the same three fields.
+- Alice (movable trees, Owner 2026-12-19 16:22 JST): (1) the oldest tree whose only frontier card has an open `task` or `schedule` 接続 is skipped and the next oldest movable tree is the focus, and its tasks lead `next_ready`; (2) a frontier card in lane `approval-box` makes its tree movable even with an open 接続; (3) when every tree's frontier waits on an open 接続, `focus_plan_key` is `null` and both card-id lists are `[]`.
 - Tove: render test: tree cards carry the focus class and orange frame, only the goal card has "◆ 最古ゴール", the other tree cards have "最古ゴールの木", edges between tree cards carry the focus edge class, unrelated and done cards do not; no focus without the option lists.
 - Acceptance (Snow White): on the live bellteam chart data the goal is the right end of the tree and the tree spans plans; real dashboard screenshot after release.

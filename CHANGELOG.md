@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.135.0 — 2026-12-19
+
+Oldest-goal focus on movable trees only (Owner ruling 2026-12-19 16:22 JST via BellTeam coordinator: "a tree that cannot move because of a connection is useless as WIP1"; contract [dfd-oldest-goal-focus.md](docs/architecture/dfd-oldest-goal-focus.md)). Field shapes unchanged (status v12, K3 open read unchanged); zero Store schema bump.
+
+- **Plan/lifecycle (`src/todo-status.mjs`):** a goal counts only when its tree is movable: some frontier card (open, every predecessor finished) has no open `task`/`schedule` 接続 (優先接続 is not a wait), or sits in lane `approval-box`. Goal order, goal rank, `goal_created_at` and `focus_plan_key` / `focus_goal_card_ids` / `focus_tree_card_ids` use movable trees only; when no tree is movable the focus is `null` / `[]` / `[]` (nothing orange). 0.134.0 kept the orange on a tree whose only frontier task waited on a 接続 (bellteam, 2026-12-19).
+
 ## 0.134.0 — 2026-12-19
 
 Oldest goal is the right end of a tree (Owner correction 2026-12-19 13:1x JST via BellTeam coordinator, with a production screenshot; contract [dfd-oldest-goal-focus.md](docs/architecture/dfd-oldest-goal-focus.md)). Zero Store schema bump.
