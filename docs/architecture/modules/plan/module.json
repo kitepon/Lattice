@@ -101,6 +101,7 @@
     "test/todo-purpose-chain.test.mjs",
     "src/todo-wait-graph.mjs",
     "test/todo-wait-graph.test.mjs",
+    "test/chart-read-scope.test.mjs",
     "test/packaged-schemas.test.mjs",
     "src/todo-waiters.mjs",
     "src/witness-scaffold.mjs",

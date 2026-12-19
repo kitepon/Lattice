@@ -35,6 +35,7 @@ No upward `Store -> Plan` import or global callback registration is allowed. Fol
       updated_at: "<ISO-8601 UTC>",
       tasks: { "<plan>/<task>": { status, phase_id, lane, title, blocked_reason, ... } },
       phases: { "<plan>/<phase>": { status, schema_class: "v4"|"decoupled", predecessor_phase_ids } },
+      link_targets: [ "<project_id>" ],   // charts this chart has any 接続 edge to (incl. settled); names the charts linked to a chart without a root scan
       in_chart_edges: [ { from, to, kind, reason?, recorded_at?, actor? } ],
       cross_chart_waits: [ { task_ref, to_project, to_plan, to_task, reason, recorded_at, actor } ],
       schedule_waits: [ { task_ref, schedule_id, reason, recorded_at, actor } ]

@@ -8,6 +8,7 @@ import { chartIds } from './chart-cli.mjs';
 import { TODO_CHARTS_ROOT_ENV } from './todo-external.mjs';
 import { judgeTaskConnection } from './todo-store-view.mjs';
 import { readTodoOutgoingConnections } from './todo-store.mjs';
+import { linkNeighborhood } from './todo-wait-graph.mjs';
 
 const byText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
@@ -25,7 +26,10 @@ export async function listTodoConnectionWaiters(store, env) {
   const unread = [];
   const states = new Map(store.members.flatMap((member) => member.tasks.map((task) => [
     `${member.plan.plan_key}\0${task.task_id}`, task])));
-  for (const id of await chartIds(path.resolve(root))) {
+  const all = await chartIds(path.resolve(root));
+  // Only the charts the wait-graph index names as linked to this one (plus any it cannot vouch for) can hold a waiter.
+  const near = await linkNeighborhood({ env, projectIds: [store.project_id], chartIds: all, withTargets: false });
+  for (const id of near === null ? all : all.filter((chart) => near.has(chart))) {
     if (id === store.project_id) continue;
     let outgoing;
     try { outgoing = await readTodoOutgoingConnections({ repoRoot: path.join(path.resolve(root), id) }); } catch (error) {

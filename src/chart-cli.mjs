@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { parseFlagMap } from './todo-authoring-input.mjs';
 import { isTodoIdentifier } from './todo-contracts.mjs';
 import { TODO_CHARTS_ROOT_ENV } from './todo-external.mjs';
-import { hostWaitAlerts } from './todo-wait-graph.mjs';
+import { hostWaitAlerts, linkNeighborhood } from './todo-wait-graph.mjs';
 import {
   readTodoChartMeta, readTodoOutgoingConnections, readTodoStoreDisplaySource, TodoStoreError, writeTodoChartMeta,
 } from './todo-store.mjs';
@@ -222,20 +222,25 @@ export async function listCharts(env) {
 /** K2 `lattice.charts_source_result.v1`; no ids = every chart; an id with no chart (or unreadable) is null. */
 export async function chartSources(env, ids) {
   const root = chartsRoot(env);
-  const chosen = ids.length > 0 ? ids : root === null ? [] : await chartIds(root);
+  const all = root === null ? [] : await chartIds(root);
+  const chosen = ids.length > 0 ? ids : all;
   const charts = {};
-  // A chart's token also digests links from other charts, so every chart is observed once, then the chosen ones are answered.
-  const { observed, links } = root === null ? { observed: new Map(), links: new Map() } : await observeCharts(root, await chartIds(root));
+  // A chart's token also digests links from other charts. Asked about named charts, read those and the charts linked to them
+  // (the wait-graph index names them); asked about every chart, or without a usable index, read every chart once.
+  const present = chosen.filter((id) => all.includes(id));
+  const near = ids.length > 0 && root !== null ? await linkNeighborhood({ env, projectIds: present, chartIds: all }) : null;
+  const scope = near === null ? null : all.filter((id) => near.has(id));
+  const { observed, links } = root === null ? { observed: new Map(), links: new Map() } : await observeCharts(root, scope ?? all);
   for (const id of chosen) {
     const present = root !== null && isChartId(id) && await lstatOrNull(path.join(root, id, MANIFEST)) !== null;
     charts[id] = present && observed.has(id) ? chartToken(observed.get(id), links.get(id)) : null;
   }
-  return { schema: 'lattice.charts_source_result.v1', charts, ...await waitAlertsField(env) };
+  return { schema: 'lattice.charts_source_result.v1', charts, ...await waitAlertsField(env, scope === null ? null : new Set(scope)) };
 }
 
 /** Host pull port (dfd-wait-graph.md F7b): top-level wait_alerts only when a deadlock or broken wait exists. */
-async function waitAlertsField(env) {
-  const { wait_alerts: alerts, wait_alerts_unavailable: unavailable } = await hostWaitAlerts({ env });
+async function waitAlertsField(env, only = null) {
+  const { wait_alerts: alerts, wait_alerts_unavailable: unavailable } = await hostWaitAlerts({ env, only });
   if (alerts === null) return unavailable === undefined ? {} : { wait_alerts_unavailable: unavailable };
   return alerts.deadlocks.length + alerts.broken_waits.length === 0 ? {} : { wait_alerts: alerts };
 }
