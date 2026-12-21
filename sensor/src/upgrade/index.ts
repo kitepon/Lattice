@@ -7,6 +7,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { resolveCmdExecutable, resolveNpmExecutable } from '../git-process';
 
 export const NPM_PACKAGE = '@kitepon/Lattice';
 
@@ -70,11 +71,13 @@ export function detectInstallMethod(input: DetectInput): InstallMethod {
   return { kind: 'unknown', reason: `unrecognized install layout at ${input.filename}` };
 }
 
+/** Absolute npm only (SEC-272); throws ENOENT when none is on an absolute PATH entry. `npmPath` is a test seam. */
 export function npmInvocation(
   platform: NodeJS.Platform,
   npmArgs: string[],
+  npmPath: string = resolveNpmExecutable(),
 ): { cmd: string; args: string[] } {
   return platform === 'win32'
-    ? { cmd: 'cmd.exe', args: ['/d', '/s', '/c', ['npm', ...npmArgs].join(' ')] }
-    : { cmd: 'npm', args: npmArgs };
+    ? { cmd: resolveCmdExecutable(), args: ['/d', '/s', '/c', `"${[`"${npmPath}"`, ...npmArgs].join(' ')}"`] }
+    : { cmd: npmPath, args: npmArgs };
 }

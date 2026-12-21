@@ -19,6 +19,7 @@ import {
   type RemoveBinaryDeps,
 } from '../src/upgrade/remove-binary';
 import { NPM_PACKAGE, npmInvocation } from '../src/upgrade';
+import { resolveCmdExecutable, resolveNpmExecutable } from '../src/git-process';
 
 const HOME = '/home/u';
 const STATE = `${HOME}/.lattice/sensor`;
@@ -85,7 +86,7 @@ describe('planBinaryRemoval', () => {
     const plan = planBinaryRemoval(probes({
       present,
       capture: (cmd, args) =>
-        cmd === 'npm' && args.join(' ') === 'root -g' ? { code: 0, stdout: `${npmRoot}\n` } : null,
+        cmd === resolveNpmExecutable() && args.join(' ') === 'root -g' ? { code: 0, stdout: `${npmRoot}\n` } : null,
     }));
     expect(plan.npmGlobal).toBe(true);
     expect(plan.npmRoot).toBe(npmRoot);
@@ -217,12 +218,12 @@ describe('executeBinaryRemoval', () => {
 
 describe('npmInvocation', () => {
   it('unix: plain npm', () => {
-    expect(npmInvocation('linux', ['root', '-g'])).toEqual({ cmd: 'npm', args: ['root', '-g'] });
+    expect(npmInvocation('linux', ['root', '-g'])).toEqual({ cmd: resolveNpmExecutable(), args: ['root', '-g'] });
   });
   it('windows: routed through cmd.exe (npm is a .cmd — direct spawn EINVALs on modern Node)', () => {
-    const inv = npmInvocation('win32', ['uninstall', '-g', NPM_PACKAGE]);
-    expect(inv.cmd).toBe('cmd.exe');
+    const inv = npmInvocation('win32', ['uninstall', '-g', NPM_PACKAGE], 'C:\\nodejs\\npm.cmd');
+    expect(inv.cmd).toBe(resolveCmdExecutable());
     expect(inv.args.slice(0, 3)).toEqual(['/d', '/s', '/c']);
-    expect(inv.args[3]).toBe(`npm uninstall -g ${NPM_PACKAGE}`);
+    expect(inv.args[3]).toBe(`""C:\\nodejs\\npm.cmd" uninstall -g ${NPM_PACKAGE}"`);
   });
 });
