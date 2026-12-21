@@ -3,12 +3,12 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { digestTodoArtifact } from './todo-contracts.mjs';
-import { resolveProjectIdentity } from './project-identity.mjs';
+import { PROJECT_IDENTITY_REF, resolveProjectIdentity } from './project-identity.mjs';
 import { layoutTodoGantt } from './todo-gantt-layout.mjs';
 import { loadTodoGanttPresentation, projectTodoGanttPresentation } from './todo-gantt-presentation.mjs';
 import { loadTodoStructurePresentation } from './todo-structure-presentation.mjs';
 import { TodoStoreError, readTodoIndependenceArtifact, readTodoSeamProposalArtifact, readTodoStore, readTodoStoreStable } from './todo-store.mjs';
-import { computeReadyFrontier, TODO_STATUS_DISPATCH_ONLY, projectTodoStatus } from './todo-status.mjs';
+import { buildTodoGraph, computeReadyFrontier, TODO_STATUS_DISPATCH_ONLY, projectTodoStatus } from './todo-status.mjs';
 import { validateTodoIndependence } from './todo-independence-contracts.mjs';
 import { projectIndependenceFrontier } from './todo-independence.mjs';
 import { selectSeamProposalGuidance } from './todo-independence-guidance.mjs';
@@ -102,6 +102,8 @@ async function loadNarratives(store, repoRoot) {
 export async function ganttLiveHeadDigest({
   repoRoot, store, head = sharedHeadSha(repoRoot), noteSignatures = null, noteEntries = null,
 }) {
+  // LP4-04: external_pane / displayName live in .lattice/project.json; the live page cache keys on this digest.
+  const identityDigest = await readFile(path.join(repoRoot, PROJECT_IDENTITY_REF)).then((bytes) => createHash('sha256').update(bytes).digest('hex'), () => null);
   const [independence, seamProposals, noteHeads, structures] = await Promise.all([
     independenceForGantt({ repoRoot, store, head }),
     seamProposalsForGantt({ repoRoot, store, head }),
@@ -122,6 +124,7 @@ export async function ganttLiveHeadDigest({
       projection_digest: digestTodoArtifact(entry),
     })),
     note_heads: noteHeads,
+    project_identity_digest: identityDigest,
     structure_projection_digest: structures.projection_digest,
   });
 }
@@ -183,8 +186,9 @@ function sharedHeadSha(repoRoot) {
 }
 
 async function independenceForGantt({ repoRoot, store, head = sharedHeadSha(repoRoot) }) {
-  const frontier = computeReadyFrontier(store);
-  const status = projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY);
+  const graph = buildTodoGraph(store);
+  const frontier = computeReadyFrontier(store, graph);
+  const status = projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY, null, graph);
   let currentBaseSha = null;
   const projections = [];
   for (const member of store.members) {

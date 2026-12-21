@@ -7,7 +7,7 @@
   "provides": [
     "contract: lattice CLI only (K1-K8, a102): charts list/source, chart set/repo, todo",
     "Plan bindings and independence readiness",
-    "purpose chain derivation (derivePurposeChain, planForwardEdges)",
+    "purpose chain derivation (derivePurposeChain, derivePurposeChainsForPlan, planForwardEdges)",
     "status projection focus (projectTodoStatus)"
   ],
   "uses": [
@@ -99,6 +99,7 @@
     "src/todo-split.mjs",
     "src/todo-purpose-chain.mjs",
     "test/todo-purpose-chain.test.mjs",
+    "test/todo-perf-parity.test.mjs",
     "src/todo-wait-graph.mjs",
     "test/todo-wait-graph.test.mjs",
     "test/chart-read-scope.test.mjs",

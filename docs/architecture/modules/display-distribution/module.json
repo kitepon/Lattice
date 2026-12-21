@@ -16,7 +16,7 @@
     },
     {
       "module": "plan",
-      "port": "purpose chain derivation (derivePurposeChain, planForwardEdges)"
+      "port": "purpose chain derivation (derivePurposeChain, derivePurposeChainsForPlan, planForwardEdges)"
     },
     {
       "module": "plan",

@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { readProjectExternalPane, readRegisteredProjectId, resolveProjectIdentity } from './project-identity.mjs';
+import { PROJECT_IDENTITY_REF, readProjectExternalPane, readRegisteredProjectId, resolveProjectIdentity } from './project-identity.mjs';
 import { GANTT_DISPLAY_REVALIDATE_MS, createTodoGanttDisplayReader, degradedBannerHtml, displayHeadDigest, displayResultBinding, emptyStateHtml, projectUnverifiedStore, unregisteredProjectId } from './todo-gantt-display.mjs';
 import { TodoStoreError, todoStructureSourceRef } from './todo-store.mjs';
 import { DEFAULT_GANTT_SCOPE } from './todo-cli-core.mjs';
@@ -87,13 +87,13 @@ async function treeSignature(target) {
 }
 
 /**
- * Everything the overlay head reads besides the Store read model (enumerated from
- * independenceForGantt, seamProposalsForGantt, noteHeadsForGantt and loadTodoStructurePresentation):
- * per plan its note directory (task chain active + sealed segments), its structure source, and for every
- * plan version directory `independence.json`, `seam-proposal.json` and `structure/` (binding,
- * compile, finalization, realizations; a superseded source reads an older version's); plus HEAD
- * (symbolic or detached), the ref it names and `packed-refs`. Writers publish by rename or append, so
- * a change always moves ino, size or mtime.
+ * Everything the overlay head reads besides the Store read model, limited to the inputs that can still change
+ * (LP4-06): HEAD (symbolic or detached), the ref it names and `packed-refs`; `.lattice/project.json` (external_pane,
+ * displayName); per plan its structure source, the note chain's two active files and the shallow listing of its
+ * sealed directories (sealed segments are immutable, a new one moves the listing), the version listing of
+ * `plans/<plan_key>`, and only the ACTIVE version's `independence.json`, `seam-proposal.json` and `structure/`
+ * (a superseded structure source also reads its older version's binding and compile). Writers publish by rename
+ * or append, so a change always moves ino, size or mtime.
  */
 async function ganttOverlayFingerprint({ repoRoot, store, gitDirs }) {
   const parts = [];
@@ -105,20 +105,28 @@ async function ganttOverlayFingerprint({ repoRoot, store, gitDirs }) {
       ref === null ? 'ref:none' : await treeSignature(path.join(gitDirs.commonDir, ref)),
       await treeSignature(path.join(gitDirs.commonDir, 'packed-refs')));
   }
+  parts.push(await treeSignature(path.resolve(repoRoot, PROJECT_IDENTITY_REF)));
+  const listing = async (dir) => `${dir}:[${(await readdir(dir).catch((error) => [`!${error?.code}`])).sort().join(',')}]`;
   const notes = new Map();
   for (const member of store.members) {
     const planKey = member.plan.plan_key;
     const sourceRef = path.resolve(repoRoot, todoStructureSourceRef(planKey));
     const todoRoot = path.dirname(path.dirname(sourceRef)); // .lattice/todo
     // The note store keeps each plan's chains under notes/<plan_key> (todo-note-store.mjs NOTE_ROOT_REF).
-    const noteSignature = await treeSignature(path.join(todoRoot, 'notes', planKey));
+    const noteDir = path.join(todoRoot, 'notes', planKey);
+    const noteSignature = (await Promise.all([
+      treeSignature(path.join(noteDir, 'active.jsonl')), treeSignature(path.join(noteDir, 'plan-active.jsonl')),
+      listing(path.join(noteDir, 'sealed')), listing(path.join(noteDir, 'plan-sealed')),
+    ])).join('\n');
     notes.set(planKey, noteSignature);
     parts.push(`plan:${planKey}`, noteSignature, await treeSignature(sourceRef));
     const plansDir = path.join(todoRoot, 'plans', planKey);
-    for (const version of (await readdir(plansDir).catch(() => [])).sort()) {
-      for (const name of ['independence.json', 'seam-proposal.json', 'structure']) {
-        parts.push(await treeSignature(path.join(plansDir, version, name)));
-      }
+    const active = path.join(plansDir, member.plan.plan_version);
+    parts.push(await listing(plansDir));
+    for (const name of ['independence.json', 'seam-proposal.json', 'structure']) parts.push(await treeSignature(path.join(active, name)));
+    const sourced = await readFile(sourceRef, 'utf8').then((text) => JSON.parse(text)?.plan_version, () => undefined);
+    if (typeof sourced === 'string' && sourced !== member.plan.plan_version) {
+      for (const name of ['binding.json', 'compile.json']) parts.push(await treeSignature(path.join(plansDir, sourced, 'structure', name)));
     }
   }
   return { key: parts.join('\n'), notes };
