@@ -8,6 +8,7 @@ import path from 'node:path';
 import { Writable } from 'node:stream';
 import { promisify } from 'node:util';
 
+import { resolveGitExecutable } from './git-process.mjs';
 import { parseFlagMap } from './todo-authoring-input.mjs';
 import { isTodoIdentifier } from './todo-contracts.mjs';
 import { TODO_CHARTS_ROOT_ENV } from './todo-external.mjs';
@@ -21,7 +22,9 @@ const SEAT_ID_ENV = 'LATTICE_SEAT_ID';
 const MANIFEST = path.join('.lattice', 'todo', 'manifest.json');
 // Relative file arguments keep meaning the caller's cwd after K8 moves the process into the chart.
 const FILE_FLAGS = new Set(['--input', '--draft', '--plan-input', '--review']);
-const runGit = promisify(execFile);
+const execGit = promisify(execFile);
+// SEC-272: git is resolved from absolute PATH entries only (src/git-process.mjs); a bare 'git' would search the repo cwd on Windows.
+const runGit = async (args, options = {}) => execGit(resolveGitExecutable({ env: options.env }), args, { windowsHide: true, ...options });
 // A fetch killed by SIGKILL (the host's 120 s sync limit) leaves its partial `tmp_pack_*`, a full download wasted each time.
 // Our own fetch stops first, by SIGTERM, which git cleans up after; anything older than the grace is a dead fetch's.
 const FETCH_LIMIT_MS = 90_000;
@@ -104,7 +107,7 @@ export async function enterAddressedChart({ env, argv, cwd, draftInput = null })
     }
     stat = await lstat(dir);
     if (created !== null) {
-      try { await runGit('git', ['init', '--quiet'], { cwd: dir }); } catch (error) {
+      try { await runGit(['init', '--quiet'], { cwd: dir }); } catch (error) {
         await rm(dir, { recursive: true, force: true });
         throw error;
       }
@@ -253,7 +256,7 @@ function validChartName(value) {
 
 async function repoRoot(cwd) {
   try {
-    return path.resolve((await runGit('git', ['rev-parse', '--show-toplevel'], { cwd })).stdout.trim());
+    return path.resolve((await runGit(['rev-parse', '--show-toplevel'], { cwd })).stdout.trim());
   } catch {
     throw refusal('REPO_UNRESOLVED', 'git_toplevel_unresolved');
   }
@@ -313,7 +316,7 @@ async function chartRepoBind({ cwd, env, flags }) {
     throw refusal('CHART_REPO_INVALID', 'repo_url_invalid', { field: '--url',
       rule: 'https://, ssh://, file:// or git@ URL without spaces', next_action: 'lattice chart repo bind --url <url> --branch <branch>' });
   }
-  const branchOk = typeof branch === 'string' && await runGit('git', ['check-ref-format', '--branch', branch], { cwd })
+  const branchOk = typeof branch === 'string' && await runGit(['check-ref-format', '--branch', branch], { cwd })
     .then(() => true, () => false);
   if (!branchOk) {
     throw refusal('CHART_REPO_INVALID', 'repo_branch_invalid', { field: '--branch',
@@ -358,11 +361,11 @@ async function chartRepoSync({ cwd, env }) {
   }
   const { url, branch } = meta.repo;
   const git = async (step, args, options = {}) => {
-    try { return (await runGit('git', args, { cwd: dir, ...options })).stdout.trim(); } catch (error) {
+    try { return (await runGit(args, { cwd: dir, ...options })).stdout.trim(); } catch (error) {
       throw Object.assign(new Error(String(error?.stderr || error?.message).trim().split('\n')[0]), { step });
     }
   };
-  const optional = (args) => runGit('git', args, { cwd: dir }).then(({ stdout }) => stdout.trim() || null, () => null);
+  const optional = (args) => runGit(args, { cwd: dir }).then(({ stdout }) => stdout.trim() || null, () => null);
   try {
     const exclude = path.join(dir, '.git', 'info', 'exclude');
     const excluded = await readFile(exclude, 'utf8').catch(() => '');
@@ -374,7 +377,7 @@ async function chartRepoSync({ cwd, env }) {
     let accepted = meta.repo.accepted_tip ?? await optional(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]);
     if (await git('status', ['status', '--porcelain', '--untracked-files=no'])) {
       const interrupted = await optional(['rev-parse', '--verify', '--quiet', 'FETCH_HEAD^{commit}']);
-      const holds = (args) => runGit('git', args, { cwd: dir }).then(() => true, () => false);
+      const holds = (args) => runGit(args, { cwd: dir }).then(() => true, () => false);
       if (interrupted === null || accepted === null || accepted !== await optional(['rev-parse', '--verify', '--quiet', 'HEAD'])
         || !await holds(['merge-base', '--is-ancestor', 'HEAD', interrupted])
         || !await holds(['diff', '--cached', '--quiet', interrupted]) || !await holds(['diff', '--quiet'])) return result('dirty');
