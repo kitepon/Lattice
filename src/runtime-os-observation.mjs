@@ -1,8 +1,10 @@
 import { execFile } from 'node:child_process';
 import { readFile, readlink, realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
+import { resolveExecutableFromPath } from './git-process.mjs';
 
 const execFileAsync = promisify(execFile);
+const pwsh = () => resolveExecutableFromPath('pwsh.exe', { env: osObservationEnvironment() });
 const WINDOWS_UNIX_EPOCH_TICKS = 621_355_968_000_000_000n;
 const WINDOWS_TICKS_PER_MILLISECOND = 10_000n;
 
@@ -24,7 +26,7 @@ export async function observeProcessHostIdentityRaw() {
     ]);
     return `${boot.trim()}:${namespace}`;
   }
-  const executable = process.platform === 'win32' ? 'pwsh.exe' : '/usr/sbin/sysctl';
+  const executable = process.platform === 'win32' ? pwsh() : '/usr/sbin/sysctl';
   const args = process.platform === 'win32'
     ? ['-NoProfile', '-NonInteractive', '-Command',
       "[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography','MachineGuid',$null)"]
@@ -35,7 +37,7 @@ export async function observeProcessHostIdentityRaw() {
 
 /** processのstart identity（darwin/linuxはps lstart、win32はPowerShell StartTime Ticks）の生文字列を返す。 */
 export async function observeStartIdentityRaw(pid) {
-  const executable = process.platform === 'win32' ? 'pwsh.exe' : '/bin/ps';
+  const executable = process.platform === 'win32' ? pwsh() : '/bin/ps';
   const args = process.platform === 'win32'
     ? ['-NoProfile', '-NonInteractive', '-Command',
       `[System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToUniversalTime().Ticks`]
@@ -77,7 +79,7 @@ export async function observeStartIdentitySnapshotRaw(pid) {
   const script = `$ErrorActionPreference='Stop'; Add-Type -TypeDefinition '${WINDOWS_PROCESS_SNAPSHOT}'; `
     + `[DateTime]::FromFileTimeUtc([LatticeProcessSnapshot]::CreateTime(${Number(pid)})).Ticks`;
   // EncodedCommand keeps the C# quotes out of Windows command-line quoting.
-  const { stdout } = await execFileAsync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+  const { stdout } = await execFileAsync(pwsh(), ['-NoProfile', '-NonInteractive', '-EncodedCommand',
     Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8', env: osObservationEnvironment() });
   return stdout.trim();
 }

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { resolveGitExecutable } from './git-process.mjs';
 import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -116,7 +117,7 @@ function changeKind(code, exists) {
 async function assertBaseEntryRegular(worktreePath, baseSha, entryPath) {
   // 削除entryはbase側のmodeを検査する（symlink/submodule/specialの削除も
   // fail closed。isolation-runner規律の継承）。
-  const tree = await run('git', ['ls-tree', '-z', baseSha, '--', entryPath], worktreePath);
+  const tree = await run(resolveGitExecutable(), ['ls-tree', '-z', baseSha, '--', entryPath], worktreePath);
   if (tree.length === 0) return;
   const mode = tree.toString('utf8').slice(0, 6);
   if (mode === '120000') fail(`symlink changeは許可されない: ${entryPath}`);
@@ -164,9 +165,9 @@ export async function captureWorktreeDiff(options = {}) {
   if (typeof worktreePath !== 'string' || worktreePath.length === 0 || !GIT_SHA1.test(baseSha ?? '')) {
     fail('worktreePath／baseShaが不正');
   }
-  const head = (await run('git', ['rev-parse', 'HEAD'], worktreePath)).toString('utf8').trim();
+  const head = (await run(resolveGitExecutable(), ['rev-parse', 'HEAD'], worktreePath)).toString('utf8').trim();
   if (head !== baseSha) {
-    const descendant = await run('git', ['merge-base', '--is-ancestor', baseSha, head], worktreePath, {
+    const descendant = await run(resolveGitExecutable(), ['merge-base', '--is-ancestor', baseSha, head], worktreePath, {
       allowExitCodes: [0, 1],
     });
     if (descendant.code !== 0) {
@@ -175,14 +176,14 @@ export async function captureWorktreeDiff(options = {}) {
   }
   // gitignore済みfileは観測しない（オーナー裁定 2026-08-29: gitignore迂回という脅威は
   // 実在せず、ignored観測はツールキャッシュで正当なacceptをholdする実害だけを生んだ）。
-  const statusBytes = await run('git', [
+  const statusBytes = await run(resolveGitExecutable(), [
     'status', '--porcelain=v1', '-z', '--untracked-files=all',
   ], worktreePath);
   const entries = statusEntries(statusBytes);
   // commit済みの変更はstatusへ出ない。base..HEADの範囲も観測へ入れないと、
   // commitした瞬間に変更が観測から消える。
   if (head !== baseSha) {
-    const committed = await run('git', [
+    const committed = await run(resolveGitExecutable(), [
       'diff', '--name-status', '--no-renames', '-z', `${baseSha}..${head}`,
     ], worktreePath);
     const fields = committed.toString('utf8').split('\0').filter((field) => field.length > 0);
@@ -201,7 +202,7 @@ export async function captureWorktreeDiff(options = {}) {
   }
   records.sort((left, right) => (left.path < right.path ? -1 : 1));
   // 観測中のHEAD移動（TOCTOU）を閉じる: 収集後に再確認する。
-  const headAfter = (await run('git', ['rev-parse', 'HEAD'], worktreePath)).toString('utf8').trim();
+  const headAfter = (await run(resolveGitExecutable(), ['rev-parse', 'HEAD'], worktreePath)).toString('utf8').trim();
   if (headAfter !== head) {
     fail(`観測中にworktree HEADが動いた: ${headAfter}`);
   }

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { resolveGitExecutable } from './git-process.mjs';
 import { fsyncDirectory as syncDirectory } from './fs-dir-sync.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
@@ -374,7 +375,7 @@ function resolveStartBinding(store, meta, taskId, actor) {
 }
 
 async function headSha(repoRoot) {
-  const result = await run('git', ['rev-parse', 'HEAD'], repoRoot);
+  const result = await run(resolveGitExecutable(), ['rev-parse', 'HEAD'], repoRoot);
   const value = result.stdout.trim();
   if (!SHA1.test(value)) fail('REPO_UNRESOLVED', 'canonical HEADを解決できない');
   return value;
@@ -437,14 +438,14 @@ async function boundaryVerdict({ repoRoot, store, member, meta, taskId, intakeBa
       detail: { cause: 'compiled_base_missing' }, artifact, witnessSet };
   }
   const artifactBeforeIntake = await run(
-    'git', ['merge-base', '--is-ancestor', artifact.base_sha, intakeBase], repoRoot, [0, 1, 128],
+    resolveGitExecutable(), ['merge-base', '--is-ancestor', artifact.base_sha, intakeBase], repoRoot, [0, 1, 128],
   );
   let comparisonBase = artifact.base_sha;
   let comparisonHead = intakeBase;
   let baseRelation = 'compiled_at_or_before_intake';
   if (artifactBeforeIntake.code !== 0) {
     const intakeBeforeArtifact = await run(
-      'git', ['merge-base', '--is-ancestor', intakeBase, artifact.base_sha], repoRoot, [0, 1, 128],
+      resolveGitExecutable(), ['merge-base', '--is-ancestor', intakeBase, artifact.base_sha], repoRoot, [0, 1, 128],
     );
     if (intakeBeforeArtifact.code !== 0) {
       return { state: 'hold', reason: 'version_drift', next_action: 'recompile_independence',
@@ -461,7 +462,7 @@ async function boundaryVerdict({ repoRoot, store, member, meta, taskId, intakeBa
   let changedPaths = [];
   if (comparisonBase !== comparisonHead) {
     const changed = await run(
-      'git', ['diff', '--name-only', '-z', `${comparisonBase}..${comparisonHead}`], repoRoot,
+      resolveGitExecutable(), ['diff', '--name-only', '-z', `${comparisonBase}..${comparisonHead}`], repoRoot,
     );
     changedPaths = changed.stdout.split('\0').filter(Boolean).sort();
   }
@@ -1425,25 +1426,25 @@ export async function interventionPullTask(runDir, taskId) {
 }
 
 async function repositoryLanding(repoRoot, acceptedReceipts) {
-  const push = await run('git', ['rev-parse', '--symbolic-full-name', '@{push}'], repoRoot, [0, 128]);
+  const push = await run(resolveGitExecutable(), ['rev-parse', '--symbolic-full-name', '@{push}'], repoRoot, [0, 128]);
   let pushState = 'no_upstream'; let pushRef = null; let unpushedCommits = null;
   if (push.code === 0 && push.stdout.trim()) {
     pushRef = push.stdout.trim(); pushState = 'tracked';
-    const count = await run('git', ['rev-list', '--count', `${pushRef}..HEAD`], repoRoot);
+    const count = await run(resolveGitExecutable(), ['rev-list', '--count', `${pushRef}..HEAD`], repoRoot);
     unpushedCommits = Number(count.stdout.trim());
   }
-  const remote = await run('git', ['remote'], repoRoot);
+  const remote = await run(resolveGitExecutable(), ['remote'], repoRoot);
   const remoteNames = remote.stdout.split('\n').filter(Boolean);
   let defaultBranchRef = null;
   if (remoteNames.length === 1) {
-    const symbolic = await run('git', ['symbolic-ref', '--quiet', `refs/remotes/${remoteNames[0]}/HEAD`], repoRoot, [0, 1]);
+    const symbolic = await run(resolveGitExecutable(), ['symbolic-ref', '--quiet', `refs/remotes/${remoteNames[0]}/HEAD`], repoRoot, [0, 1]);
     if (symbolic.code === 0) defaultBranchRef = symbolic.stdout.trim();
   }
   const receipts = [];
   for (const receipt of acceptedReceipts) {
     let landingState = 'default_branch_unresolved'; let landed = false;
     if (defaultBranchRef !== null) {
-      const ancestry = await run('git', ['merge-base', '--is-ancestor', receipt.head_sha, defaultBranchRef], repoRoot, [0, 1]);
+      const ancestry = await run(resolveGitExecutable(), ['merge-base', '--is-ancestor', receipt.head_sha, defaultBranchRef], repoRoot, [0, 1]);
       landed = ancestry.code === 0; landingState = landed ? 'landed' : 'not_landed';
     }
     receipts.push({ ...receipt, landing_state: landingState, landed });
