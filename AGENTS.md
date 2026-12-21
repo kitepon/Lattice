@@ -109,10 +109,12 @@ seam-refactorを施し、再解析後に全planを新versionへコンパイル�
   public npm publish、global install、Lattice所有dashboard／bridgeの再起動、公開後smokeまでを一連の完遂として
   実施する。操作権限はその時点のオーナー依頼と実行環境が与える権限だけに従い、Lattice独自の承認区分や
   追加の許可条件を設けない。
-- npm公開は、`main`へのpushで`CI`が成功すると製品所有の`publish.yml`が`workflow_run`で自動起動し、
-  試験済みの同じ木を、検査を再実行せずにGitHub提供runnerでOIDC公開する（registryに未公開で`latest`より
-  新しい版だけ）。手動の再試行は`gh workflow run publish.yml --repo kitepon/Lattice --ref main`
-  （`main`先頭のCI成功が前提）。流れは[release publication flow](docs/architecture/dfd-release-publish.md)。
+- npm公開とGitHub Release作成は、製品所有の`publish.yml`を`main`上で明示的に
+  `gh workflow run publish.yml --repo kitepon/Lattice --ref main`（`workflow_dispatch`専用）で
+  起動して行う（`main`先頭のCI成功が前提。通常の`main` pushでは自動公開しない：監査途中の版上げで
+  未確定版が出ないよう明示起動へ統一した）。試験済みの同じ木を検査の再実行なしでOIDC公開し、
+  続けて同じcommitへタグ`v<version>`とGitHub Releaseを`CHANGELOG.md`から作成する。流れは
+  [release publication flow](docs/architecture/dfd-release-publish.md)。
   通常のreleaseで端末から`npm publish`を実行して本人認証を求めない。
   npmの信頼設定を変更する場合だけ、所有者による初回認証が必要になり得る。
 - 新しい工程群をLattice storeへ入れる時は`plan create`（既定 `lattice.plan_create_input.v7`／`todo_plan.v10`、`can_create_plan: true`で初期化済みprojectにも新planを追加できる）または`plan backchain`を使う。移行由来の抽出JSONやcross-plan依存の注入には`todo migrate`を使う。散文はdocs/のplan Markdownが持ち、状態と依存はstoreだけが持つ。

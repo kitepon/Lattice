@@ -160,9 +160,9 @@ canonical store ref、active plan、active run、`uninitialized | ready | active
 Markdownへ暗黙fallbackしない。
 
 未初期化projectと、既存Storeへ別の新planを登録するauthoring入口は
-`lattice plan create --input <lattice.plan_create_input.v4>`である。入力はrepo内のJSON
+`lattice plan create --input <lattice.plan_create_input.v7>`である。入力はrepo内のJSON
 （pretty-print・digest未計算・repo内絶対pathを含む）を機械がcanonicalizeして受理し、
-`lattice.todo_plan.v7`と同じPhase／task／topology制約を満たすfull desired stateを
+`lattice.todo_plan.v10`と同じPhase／task／topology制約を満たすfull desired stateを
 一回のtransactionでstoreへ登録する。空の設計メモは拒否する（`NO_PLAN`は明示申告だけ）。
 移行専用の`todo migrate`を新規authoringへ流用しない。
 既存Storeへの追加は同じproject_idの新しいplan_keyだけを受ける。既存planの上書きや
@@ -338,7 +338,7 @@ plan versionディレクトリへ並置し、再生成できるhost localの投�
 
 session開始時にhostが必要とする現在地は`lattice session-context --json`が
 **1プロセス・1回のstore読み**で返す（`lattice.session_context.v2`、ADR 0131）。
-`status`フィールドは`project_status.v1`、`todo`フィールドは`todo_status_result.v6`をそのまま埋め、
+`status`フィールドは`project_status.v1`、`todo`フィールドは`todo_status_result.v13`をそのまま埋め、
 `independence`はreadyのあるplanだけの並列可否要約を持つ。v2の`turn`は、この席の名乗り・取れる工程・自分の途中の工程を載せる（seat-contract「Turn-start read」）。既存2面は不変で、これはその合成である。
 この面はdashboard活動を登録しない読み取り専用面とする。消費者へexact key検証を要求せず、
 知っているkeyだけを読んでよい——Lattice側は既存keyの意味を変えるときだけschema版を上げる。

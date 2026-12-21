@@ -116,10 +116,23 @@ jobs:
           import { readFileSync, writeFileSync } from 'node:fs';
           import path from 'node:path';
           const version = process.env.TARGET_VERSION;
-          const changelog = readFileSync('CHANGELOG.md', 'utf8');
-          const escaped = version.replace(/\./g, '\\.');
-          const match = changelog.match(new RegExp(`^## ${escaped} —[^\\n]*\\n([\\s\\S]*?)(?=^## |\\Z)`, 'm'));
-          const notes = match ? match[1].trim() : `Release v${version} (${process.env.TARGET_SHA})`;
+          const lines = readFileSync('CHANGELOG.md', 'utf8').replace(/\r\n/g, '\n').split('\n');
+          const prefix = `## ${version} —`;
+          const start = lines.findIndex((line) => line.startsWith(prefix));
+          if (start < 0) {
+            throw new Error(`CHANGELOG.md section "${prefix}" not found`);
+          }
+          let end = lines.length;
+          for (let i = start + 1; i < lines.length; i += 1) {
+            if (lines[i].startsWith('## ')) {
+              end = i;
+              break;
+            }
+          }
+          const notes = lines.slice(start + 1, end).join('\n').trim();
+          if (notes.length === 0) {
+            throw new Error(`CHANGELOG.md section "${prefix}" is empty`);
+          }
           writeFileSync(path.join(process.env.RUNNER_TEMP, 'release-notes.md'), `${notes}\n`, 'utf8');
           JS
           gh release create "v${TARGET_VERSION}" \
