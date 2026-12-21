@@ -6,10 +6,10 @@
  * only the judged inode. Half-written files are reported, never repaired: close keeps the tree.
  */
 
-import { spawn } from 'node:child_process';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 
+import { gitSpawn } from './git-process.mjs';
 import { captureWorktreeDiff } from './runtime-diff-observer.mjs';
 import { removeJudgedEntry } from './runtime-lifecycle-lock.mjs';
 import { observeManagedProcessStartIdentity } from './runtime-managed-supervisor.mjs';
@@ -19,7 +19,7 @@ const DEAD_WAIT_MS = 2_000;
 
 function gitPath(worktreePath, name) {
   return new Promise((resolve, reject) => {
-    const child = spawn('git', ['rev-parse', '--git-path', name], {
+    const child = gitSpawn(['rev-parse', '--git-path', name], {
       cwd: worktreePath, shell: false, stdio: ['ignore', 'pipe', 'ignore'],
     });
     let stdout = '';
