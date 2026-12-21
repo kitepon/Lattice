@@ -16,4 +16,3 @@ Lattice の構造 sensor として吸収したものである（Lattice ADR 0047
 - 追従は `npm run upstream:sync`（衝突後は解決 → commit → `--mark-synced`）、
   検知は週次の `.github/workflows/upstream-check.yml` と `npm run upstream:check`。
 - 取り込み履歴は UPSTREAM.json の synced_at と git 履歴が持つ（本 NOTICE には重複記録しない）。
-  現在の同期点: 49c11fc（2026-08-03、54コミット消化・kernel 20言語化）。
