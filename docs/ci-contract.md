@@ -38,11 +38,12 @@ macOSで工場のスクリプトが失敗すると、そのjobだけが失敗す
 
 ## 公開（publish.yml）
 
-公開jobは検査を再実行しない。`main`へのpushで`CI`が成功すると`workflow_run`で起動し、
-そのcommitの木をそのまま公開する（公開物の木＝試験済みの木）。PR由来・失敗・他branchの`CI` runでは
-特権jobを起動しない。registryに未公開で`latest`より新しい版だけを公開し、それ以外は
-`skipped: <理由>`で緑のまま終える。`main`の先頭にCIが成功済みなら、手動の`workflow_dispatch`でも
-同じ規則で再試行できる。`main`のCIは「PRの試験済みmerge木と同一」（絞った試験でも全部の試験でも、3つのOSが緑ならよい）の省略（`scripts/ci-main-coverage.mjs`）で
+公開jobは検査を再実行しない。`publish.yml`は`main`上の明示的な`workflow_dispatch`専用であり、
+通常の`main` pushでは自動起動しない（多段監査中の版上げで未確定版がnpmへ出ないようにするため）。
+`main`先頭に成功した`CI`のpush runがあることをAPIで確認したうえで、そのcommitの木をそのままOIDCで
+npm公開し（registryに未公開で`latest`より新しい版だけ）、続けて`CHANGELOG.md`の該当節からタグ
+`v<version>`とGitHub Releaseを作成する（`npm_publish`と`github_release`を分けて判定するため、
+部分失敗後の再実行でも冪等に不足分だけ補える）。`main`のCIは「PRの試験済みmerge木と同一」（絞った試験でも全部の試験でも、3つのOSが緑ならよい）の省略（`scripts/ci-main-coverage.mjs`）で
 成功してよく、木の同一性は満たされる。流れと状態遷移は
 [release publication flow](architecture/dfd-release-publish.md)が正本である。
 
