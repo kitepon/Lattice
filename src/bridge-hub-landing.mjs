@@ -102,7 +102,7 @@ const LANDING_STYLE = `:root{color-scheme:light;--paper:#f8f5ef;--white:#fffef9;
 body{min-height:100vh;margin:0;color:var(--ink);background:var(--paper);font:16px/1.8 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
 .shell{max-width:960px;margin:0 auto;padding:28px 22px 48px}
 .brand{display:flex;flex-wrap:wrap;align-items:center;gap:9px;padding-bottom:22px;border-bottom:1px solid var(--line);font-size:.88rem}
-.brand a{color:var(--ink);font-weight:800;text-decoration:none}
+.brand a{display:inline-flex;align-items:center;min-height:36px;color:var(--ink);font-weight:800;text-decoration:none}
 .brand a:hover{color:var(--orange-strong)}
 .brand .sep{color:var(--ink-soft)}
 .brand .lang{margin-left:auto;font-weight:700;color:var(--ink-soft)}
@@ -137,7 +137,7 @@ h2{margin:0 0 18px;font-size:1.28rem;letter-spacing:-.01em}
 .cta .secondary:hover{border-color:var(--orange-strong);color:var(--orange-strong)}
 .cta a:focus-visible{outline:2px solid var(--cobalt);outline-offset:2px}
 .footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;padding-top:20px;border-top:1px solid var(--line);color:var(--ink-soft);font-size:.82rem}
-.footer a{color:var(--ink);font-weight:700;text-decoration:none}
+.footer a{display:inline-flex;align-items:center;min-height:36px;color:var(--ink);font-weight:700;text-decoration:none}
 .footer a:hover{color:var(--orange-strong)}
 .footer nav{display:flex;gap:18px}
 .notice{padding:64px 0 72px}
