@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import sensorPackage from '../sensor/package.json' with { type: 'json' };
 import { compareSensorIndexes, parseSensorDiffArgs, SensorDiffError } from './sensor-diff.mjs';
 import { parseAnchor, resolveAnchors, SensorResolveError } from './sensor-resolve.mjs';
+import { resolveGitExecutable } from './git-process.mjs';
 import { spawnSensorCli } from './sensor-runtime.mjs';
 import { touchedFunctions } from './sensor-touched.mjs';
 
@@ -145,7 +146,7 @@ async function runTouched({ from, to, root }, stdout, stderr) {
  */
 async function excludeSensorIndex(projectPath) {
   try {
-    const { stdout } = await promisify(execFile)('git', ['rev-parse', '--git-path', 'info/exclude'], { cwd: projectPath });
+    const { stdout } = await promisify(execFile)(resolveGitExecutable(), ['rev-parse', '--git-path', 'info/exclude'], { cwd: projectPath, windowsHide: true });
     const exclude = path.resolve(projectPath, stdout.trim());
     const text = await readFile(exclude, 'utf8').catch(() => '');
     if (text.split(/\r?\n/u).includes('.lattice/sensor/')) return;
