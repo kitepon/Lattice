@@ -69,7 +69,7 @@ test('win32: only absolute entries are probed (no empty, dot, relative or drive-
 });
 
 // SEC-272: no product path may start a child by a bare name (Windows searches cwd first). Resolved paths only.
-const BARE_START = /\b(?:execFileSync|execFileAsync|execFile|spawnSync|spawn|execSync|exec|fork|run|runGit|runCommand|runProcess)\(\s*(['"`])([^'"`\\/]+)\1/gu;
+const BARE_START = /\b(?:execFileSync|execFileAsync|execFile|spawnSync|spawn|execSync|exec|fork|run|runGit|runCommand|runProcess|execute)\(\s*(['"`])([^'"`\\/]+)\1/gu;
 const BARE_ARGV = /^\s*(['"])(?:git|pwsh|pwsh\.exe|powershell|powershell\.exe|node|npm|npx|ssh|tar|ps)\1,\s*\[/gmu;
 const SCAN_EXEMPT = new Set(['src/git-process.mjs', 'sensor/src/git-process.ts', 'src/windows-owner-only.mjs']);
 

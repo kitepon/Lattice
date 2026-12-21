@@ -182,9 +182,12 @@ export function supervisorDescriptor({ bridgePath, pidfile, instanceToken, env, 
     ...(nodePath === undefined ? {} : { nodePath }) });
 }
 
+// Windows searches the child's cwd before PATH for a bare name; both launchers live in System32.
+const systemTool = (name) => path.win32.join(process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows', 'System32', name);
+
 export async function defaultStartupRunner(args) {
   try {
-    const result = await execFileAsync(args[0], args.slice(1), { encoding: 'utf8', windowsHide: true });
+    const result = await execFileAsync(systemTool(args[0]), args.slice(1), { encoding: 'utf8', windowsHide: true });
     return { code: 0, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
   } catch (error) {
     if (Number.isInteger(error?.code)) {
