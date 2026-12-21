@@ -60,19 +60,12 @@ function renderNoteContext(context, hostDisplayNames) {
 }
 
 /** ADR 0208: 選択工程からゴールまでの目的の繋がり。設計メモ・終了条件より上に置く。legacy（purpose無し）は未登録と述べる。 */
-function renderPurposeChain(chain) {
+function renderPurposeChain(chain, ref) {
   const head = '<section class="purpose-chain"><h2>目的（ゴールまでの繋がり）</h2>';
   if (chain === null) return head + '<p class="note-warning">未登録（legacy ToDo）</p></section>';
   if (chain.omitted === true) return head + '<p class="note-warning">埋め込み文章が上限を超えたため省略しました。</p></section>';
-  const step = (node) => {
-    const recorded = typeof node.purpose === 'string' && node.purpose !== '';
-    // 固定句は単独のtext nodeに置く（英語表示は固定句の完全一致で訳す）。
-    return `<li><code>${escapeHtmlText(node.task_id)}</code> ${escapeHtmlText(recorded ? node.purpose : (node.title ?? node.task_id))}${recorded ? '' : ' <span>（purpose未記録）</span>'}${node.is_goal ? ' <span>（ゴール）</span>' : ''}</li>`;
-  };
-  const others = chain.additional_paths ?? [];
-  const more = others.length === 0 ? ''
-    : `<details class="purpose-chain-more"><summary>ほかの経路 <span>${others.length}</span>${chain.truncated ? ' <span>（上限まで）</span>' : ''}</summary>${others.map(({ line }) => `<p>${escapeHtmlText(line)}</p>`).join('')}</details>`;
-  return `${head}<ol class="purpose-chain-path">${chain.path.map(step).join('')}</ol>${more}</section>`;
+  // The routes are filled in by the page script from data-purpose-graph (todo-gantt-html.mjs), which reads these attributes.
+  return `<section class="purpose-chain" data-purpose-chain-for="${escapeHtmlAttribute(refKey(ref))}" data-plan-key="${escapeHtmlAttribute(ref.plan_key)}" data-task-id="${escapeHtmlAttribute(ref.task_id)}"><h2>目的（ゴールまでの繋がり）</h2></section>`;
 }
 
 function renderDesignMemo(task) {
@@ -271,7 +264,7 @@ export function renderRightPane(
         ? '<p class="fold-note">完走済みのため既定の図には描いていません。左上の「完走済み」バッジを押すと、このページ内で表示できます。</p>'
         : '<p class="fold-note">完走済みのため図には描いていません。図に出すには動的dashboardを <code>lattice todo gantt serve --port &lt;port&gt; --scope all</code> で起動してください。</p>';
     const workLog = notesEnabled ? renderNoteContext(section.noteContext, hostDisplayNames) : '';
-    const designMemo = renderPurposeChain(section.purposeChain ?? null) + renderDesignMemo(section.task) + renderDoneCondition(section.task);
+    const designMemo = renderPurposeChain(section.purposeChain ?? null, section.ref) + renderDesignMemo(section.task) + renderDoneCondition(section.task);
     return `<article class="task-detail" data-detail-key="${escapeHtmlAttribute(key)}" hidden><header><span class="detail-status status-${escapeHtmlAttribute(section.state.status)}">${escapeHtmlText(status.mark)} ${escapeHtmlText(status.label)}</span>${renderSplitLabel(section.splitLabel)}<span class="detail-reference">${escapeHtmlText(taskReference(section, lookup))}</span></header><h1>${escapeHtmlText(section.task.title)}</h1><p class="detail-category"><strong>カテゴリ:</strong> ${escapeHtmlText(category)}</p>${categoryDescription}<p><strong>正規ID:</strong> <code>${escapeHtmlText(`${section.ref.plan_key}/${section.task.task_id}`)}</code></p>${blockedReason}${renderConnectionArea(section.connections)}${readiness}${independenceNote}${foldedNote}${designMemo}<section><h2>前提工程</h2>${renderRelationList(incoming.get(key), sectionByKey, lookup, '登録済みの前提工程はありません。', folds)}</section><section><h2>後続工程</h2>${renderRelationList(outgoing.get(key), sectionByKey, lookup, '登録済みの後続工程はありません。', folds)}</section>${workLog}<p class="anchor-status">${escapeHtmlText(anchorText)}</p><details class="task-diagnostics"><summary>開発者向け診断</summary><dl><dt>canonical ref</dt><dd><code>${escapeHtmlText(`${section.ref.project_id}/${section.ref.plan_key}/${section.task.task_id}`)}</code></dd><dt>anchor</dt><dd>${escapeHtmlText(section.anchorOutcome.anchored ? 'verified' : section.anchorOutcome.reason)}</dd></dl></details></article>`;
   }).join('');
   const taskIndex = renderTaskIndex(sections, lookup, folds, planActivity(readModel));

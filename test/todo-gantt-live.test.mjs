@@ -176,7 +176,7 @@ test('F1: 同時の読み直しは1回の描画を共有し、gzipを受ける�
   assert.equal(renders, 1);
   assert.ok(pages.every((page) => page.includes('shared')));
   await fetch(live.url);
-  assert.equal(renders, 2, 'a later request renders again');
+  assert.equal(renders, 1, 'a later request at the same head is served from the head-keyed cache');
 
   const raw = (encoding) => new Promise((resolve, reject) => {
     httpGet(live.url, { headers: { 'accept-encoding': encoding } }, (response) => {
@@ -578,4 +578,61 @@ test('SEC-164: shutdownは起動時の鍵を示した時だけ受理される', 
   assert.equal((await post({ 'x-lattice-shutdown-secret': secret })).status, 202);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(stopped, 1);
+});
+
+test('live page cache: repeat requests reuse the render and gzip, a head change drops it, ja/en and local/public-hub never mix', async (context) => {
+  let head = 'head-1';
+  let renders = 0;
+  const registry = createTodoGanttProjectRegistry([{
+    projectId: 'cached', displayName: 'Cached',
+    render: async () => { renders += 1; return { html: `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head><body>page ${head} #${renders}</body></html>`, head_digest: head }; },
+    readHead: async () => head,
+  }]);
+  const dashboard = await startTodoGanttDashboardServer({ registry, port: 0 });
+  context.after(() => dashboard.close());
+  const get = async (query = '', headers = {}) => {
+    const response = await fetch(new URL(`/projects/cached/${query}`, dashboard.url), { headers });
+    return { response, text: await response.text() };
+  };
+
+  const first = await get();
+  const second = await get();
+  assert.equal(renders, 1, 'a repeat request at the same head does not render again');
+  assert.equal(second.text, first.text);
+  assert.equal(second.response.headers.get('content-encoding'), 'gzip');
+  const plain = await get('', { 'accept-encoding': 'identity' });
+  assert.equal(plain.response.headers.get('content-encoding'), null);
+  assert.equal(renders, 1, 'the identity and gzip bodies come from one cached render');
+
+  const english = await get('?lang=en');
+  assert.equal(renders, 2, 'the other language is its own entry');
+  const hub = await get('', { 'x-lattice-surface': 'public-hub' });
+  assert.equal(renders, 3, 'the public-hub surface is its own entry');
+  assert.notEqual(hub.text, first.text);
+  assert.notEqual(english.text, first.text);
+  await get(); await get('?lang=en'); await get('', { 'x-lattice-surface': 'public-hub' });
+  assert.equal(renders, 3, 'each of the three stays cached');
+
+  head = 'head-2';
+  const moved = await get();
+  assert.equal(renders, 4, 'a new head renders again');
+  assert.match(moved.text, /page head-2 #4/u);
+  assert.notEqual(moved.text, first.text);
+  assert.equal((await get('?lang=en')).text.includes('head-1'), false, 'no stale page of the old head is served in another language');
+});
+
+test('live page cache is dropped when the project is removed', async (context) => {
+  let renders = 0;
+  const entry = { projectId: 'gone', displayName: 'Gone',
+    render: async () => { renders += 1; return { html: "<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'\"></head><body>x</body></html>", head_digest: 'h' }; },
+    readHead: async () => 'h' };
+  const registry = createTodoGanttProjectRegistry([entry]);
+  const dashboard = await startTodoGanttDashboardServer({ registry, port: 0 });
+  context.after(() => dashboard.close());
+  assert.equal((await fetch(new URL('/projects/gone/', dashboard.url))).status, 200);
+  registry.unregister('gone');
+  assert.equal((await fetch(new URL('/projects/gone/', dashboard.url))).status, 404);
+  registry.register(entry);
+  assert.equal((await fetch(new URL('/projects/gone/', dashboard.url))).status, 200);
+  assert.equal(renders, 2, 're-registering does not resurrect the old cached page');
 });

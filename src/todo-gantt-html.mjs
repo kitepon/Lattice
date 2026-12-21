@@ -8,12 +8,61 @@ import { escapeHtmlAttribute, escapeHtmlText, noticesBannerHtml, phaseStatusLabe
 import { CSS, NESTED_CSS } from './todo-gantt-html-style.mjs';
 import { TODO_STRUCTURE_PRESENTATION_SCHEMA } from './todo-structure-presentation.mjs';
 import { splitLabelsOf } from './todo-split-labels.mjs';
-import { derivePurposeChain, planForwardEdges } from './todo-purpose-chain.mjs';
+import { PURPOSE_CHAIN_PATH_LIMIT, planForwardEdges } from './todo-purpose-chain.mjs';
 
-export const TODO_GANTT_RENDERER_VERSION = 'lattice.todo_gantt_renderer.v22';
+export const TODO_GANTT_RENDERER_VERSION = 'lattice.todo_gantt_renderer.v23';
 export const TODO_GANTT_PROSE_MAX_BYTES = 8 * 1024 * 1024;
 export const TODO_GANTT_HTML_MAX_BYTES = 24 * 1024 * 1024;
 const PROSE_OMITTED_TEXT = '（表示上限のため省略）';
+
+// ADR 0208 purpose chain, assembled in the browser (DOM API only, no innerHTML) from one compact per-page graph:
+// the server used to write every task's routes, which grew with tasks x routes (430k <li> on a 2000-task chain).
+export const PURPOSE_CHAIN_HYDRATOR = `
+const hydratePurposeChain=(section,graph,doc,en)=>{
+  if(section.dataset.hydrated==='1')return;
+  const own=(object,key)=>Object.prototype.hasOwnProperty.call(object,key);
+  const plan=graph&&graph.plans&&own(graph.plans,section.dataset.planKey)?graph.plans[section.dataset.planKey]:null;
+  const start=section.dataset.taskId;
+  if(!plan||!own(plan.nodes,start))return;
+  const T=en?{unrec:'(purpose not recorded)',goal:'(goal)',more:'Other routes',cap:'(capped)',lineUnrec:' (purpose not recorded)'}
+    :{unrec:'（purpose未記録）',goal:'（ゴール）',more:'ほかの経路',cap:'（上限まで）',lineUnrec:' (purpose未記録)'};
+  const LIMIT=${PURPOSE_CHAIN_PATH_LIMIT};
+  const succOf=(id)=>own(plan.forward,id)?plan.forward[id]:[];
+  const routes=[];let truncated=false;
+  const walk=(id,trail)=>{
+    if(routes.length>LIMIT){truncated=true;return;}
+    const next=succOf(id).filter((candidate)=>!trail.includes(candidate));
+    if(next.length===0){routes.push(trail.slice());return;}
+    for(const candidate of next)walk(candidate,trail.concat([candidate]));
+  };
+  walk(start,[start]);
+  const el=(tag,text)=>{const element=doc.createElement(tag);if(text!==undefined)element.textContent=text;return element;};
+  const recorded=(node)=>typeof node.purpose==='string'&&node.purpose!=='';
+  const shown=(id)=>{const node=plan.nodes[id];return recorded(node)?node.purpose:(node.title===null?id:node.title);};
+  const step=(id,last)=>{
+    const li=el('li');li.appendChild(el('code',id));li.appendChild(doc.createTextNode(' '+shown(id)));
+    if(!recorded(plan.nodes[id])){li.appendChild(doc.createTextNode(' '));li.appendChild(el('span',T.unrec));}
+    if(last&&succOf(id).length===0){li.appendChild(doc.createTextNode(' '));li.appendChild(el('span',T.goal));}
+    return li;
+  };
+  const line=(route)=>route.map((id)=>'['+id+'] '+(recorded(plan.nodes[id])?plan.nodes[id].purpose:shown(id)+T.lineUnrec)).join(' → ');
+  const shaped=routes.slice(0,LIMIT+1);
+  const primary=shaped[0];
+  const others=shaped.slice(1,LIMIT+1);
+  const list=el('ol');list.className='purpose-chain-path';
+  primary.forEach((id,index)=>list.appendChild(step(id,index===primary.length-1)));
+  section.appendChild(list);
+  if(others.length>0){
+    const details=el('details');details.className='purpose-chain-more';
+    const summary=el('summary');summary.appendChild(doc.createTextNode(T.more+' '));summary.appendChild(el('span',String(others.length)));
+    if(truncated){summary.appendChild(doc.createTextNode(' '));summary.appendChild(el('span',T.cap));}
+    details.appendChild(summary);
+    for(const route of others)details.appendChild(el('p',line(route)));
+    section.appendChild(details);
+  }
+  section.dataset.hydrated='1';
+};
+`;
 
 function projectDisplayName(readModel, metadata) {
   for (const candidate of [metadata?.project_display_name, metadata?.project_name]) {
@@ -80,6 +129,7 @@ function normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, 
     refKey({ project_id: entry.project_id, plan_key: entry.plan_key, task_id: entry.task_id }), entry,
   ]));
   const result = [];
+  const purposeGraphs = new Map();
   const counted = new Set();
   let proseBytes = 0;
   // u03 D-gantt: prose over the budget is left out of the page (and counted here), never refused.
@@ -93,6 +143,7 @@ function normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, 
     const states = new Map(member.tasks.map((state) => [state.task_id, state]));
     const splitLabelOf = new Map(splitLabelsOf(member).map(({ task_id: id, label }) => [id, label]));
     const forward = planForwardEdges(member.plan);
+    let graphFits;
     for (const task of member.plan.tasks) {
       // retired（恒久除去）は図にも詳細パネルにも出さない。履歴と理由はsnapshot/journalが持つ。
       if (states.get(task.task_id)?.status === 'retired') continue;
@@ -108,11 +159,16 @@ function normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, 
         shownTask = { ...shownTask, [field]: PROSE_OMITTED_TEXT };
       }
       // ADR 0208: 目的の繋がり。purposeを持たないlegacy v1-v9のToDoはnullのまま（詳細欄が未登録と述べる）。
+      // The routes are drawn in the browser from the plan's compact graph, which counts toward the prose budget once per plan.
       let purposeChain = null;
       if (typeof task.purpose === 'string') {
-        purposeChain = derivePurposeChain(member.plan, task.task_id, [], forward);
-        const lines = [purposeChain.line, ...(purposeChain.additional_paths ?? []).map(({ line }) => line)];
-        if (!fits(lines.reduce((bytes, line) => bytes + Buffer.byteLength(line, 'utf8'), 0))) {
+        if (graphFits === undefined) {
+          const graph = purposeGraphOf(member.plan, forward);
+          graphFits = fits(Buffer.byteLength(JSON.stringify(graph), 'utf8'));
+          if (graphFits) purposeGraphs.set(member.plan.plan_key, graph);
+        }
+        if (graphFits) purposeChain = { client: true };
+        else {
           omitted.purpose_chain += 1;
           purposeChain = { omitted: true };
         }
@@ -150,12 +206,24 @@ function normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, 
       : '埋め込み文章が上限を超えたため、超えた分の目的・設計メモ・終了条件・作業記録を省いて描いています',
     detail: { prose_bytes: proseBytes, prose_limit: TODO_GANTT_PROSE_MAX_BYTES, omitted },
   }];
-  return { sections: result, proseBytes, notices };
+  return { sections: result, proseBytes, notices, purposeGraphs };
+}
+
+/** One plan's compact purpose graph: every task's title and purpose, and the forward edges (a task with none is the goal). */
+function purposeGraphOf(plan, forward) {
+  return {
+    nodes: Object.fromEntries(plan.tasks.map((task) => [task.task_id, { title: task.title ?? null, purpose: task.purpose ?? null }])),
+    forward: Object.fromEntries([...forward].filter(([, successors]) => successors.length > 0)),
+  };
 }
 
 const CONTROLLER = `
 (()=>{
   const root=document.querySelector('[data-gantt-root]');if(!root)return;
+  ${PURPOSE_CHAIN_HYDRATOR}
+  let purposeGraph=null;
+  try{const purposeGraphElement=document.querySelector('script[data-purpose-graph]');if(purposeGraphElement)purposeGraph=JSON.parse(purposeGraphElement.textContent);}catch{}
+  const hydrateDetail=(detail)=>{if(!purposeGraph)return;for(const section of detail.querySelectorAll('[data-purpose-chain-for]'))hydratePurposeChain(section,purposeGraph,document,document.documentElement.lang==='en');};
   const shell=root.querySelector('.shell');
   const divider=root.querySelector('[data-pane-divider]');
   const overviewPanel=root.querySelector('[data-right-panel="overview"]');
@@ -192,7 +260,7 @@ const CONTROLLER = `
   const showOverview=()=>{selectedKey=null;syncSelection();showPanel('overview');remember(null);};
   const showTaskIndex=()=>showPanel('task-index');
   const showSelected=()=>{if(selectedKey===null){showOverview();return;}const target=detailPanels.find(detail=>detail.dataset.detailKey===selectedKey);showPanel('details');target?.scrollIntoView({block:'start'});};
-  const select=(key)=>{const target=detailPanels.find(detail=>detail.dataset.detailKey===key);if(!target)return;selectedKey=key;syncSelection();showPanel('details');target.scrollIntoView({block:'start'});remember(key);};
+  const select=(key)=>{const target=detailPanels.find(detail=>detail.dataset.detailKey===key);if(!target)return;hydrateDetail(target);selectedKey=key;syncSelection();showPanel('details');target.scrollIntoView({block:'start'});remember(key);};
   root.addEventListener('click',event=>{
     const overviewButton=event.target.closest('[data-show-overview]');if(overviewButton&&root.contains(overviewButton)){showOverview();return;}
     const selectedButton=event.target.closest('[data-show-selected]');if(selectedButton&&root.contains(selectedButton)){showSelected();return;}
@@ -260,13 +328,14 @@ export function renderTodoGanttHtml({
       || structurePresentation.project_id !== readModel.project_id)) {
     throw new TypeError('structurePresentation must be lattice.todo_structure_presentation.v1');
   }
-  const build = (normalized, pageNotices) => {
+  // Drawn once: the over-limit rebuilds below reuse both diagrams (rendering them is the page's dominant cost).
+  const svg = renderTodoGanttSvg(layout, { presentation });
+  // The expanded diagram travels with the page so the badge can bring the
+  // history back without a round trip. A file:// artifact has nowhere to ask.
+  const fullExpandedSvg = expandedLayout === null ? '' : renderTodoGanttSvg(expandedLayout, { presentation });
+  const build = (normalized, pageNotices, expandedSvg) => {
     const displayName = projectDisplayName(readModel, metadata);
     const hasHierarchy = layout?.hierarchy?.schema === 'lattice.todo_gantt_hierarchy.v1';
-    const svg = renderTodoGanttSvg(layout, { presentation });
-    // The expanded diagram travels with the page so the badge can bring the
-    // history back without a round trip. A file:// artifact has nowhere to ask.
-    const expandedSvg = expandedLayout === null ? '' : renderTodoGanttSvg(expandedLayout, { presentation });
     const diagrams = expandedSvg === ''
       ? `<div data-diagram="live">${svg}</div>`
       : `<div data-diagram="live">${svg}</div><div data-diagram="expanded" hidden>${expandedSvg}</div>`;
@@ -280,21 +349,35 @@ export function renderTodoGanttHtml({
       presentation,
       structure_presentation: structurePresentation,
     });
-    const html = `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lattice — ${escapeHtmlText(displayName)} 依存工程図</title><style>${CSS}${hasHierarchy ? NESTED_CSS : ''}</style></head><body data-gantt-root data-view-state="overview"><main class="shell"><section class="gantt-pane" aria-label="${escapeHtmlAttribute(displayName)} 依存工程図"><div class="diagram-toolbar" role="group" aria-label="図のズーム"><strong class="project-heading">${escapeHtmlText(displayName)} 依存工程図</strong>${renderAuditPendingChip(readModel)}<button type="button" data-zoom-action="out" aria-label="縮小">−</button><button type="button" data-zoom-action="reset">等倍</button><button type="button" data-zoom-action="in" aria-label="拡大">＋</button><button type="button" data-zoom-action="fit">全体表示</button><output class="zoom-readout" data-zoom-output aria-live="polite">100%</output><span class="diagram-note">縦=依存段階（時間ではない）</span></div>${renderDiagramLegend(presentation, layout, expandedSvg !== '', noticesBannerHtml(pageNotices))}<div class="diagram-scroll" data-diagram-scroll tabindex="0" aria-label="縦方向を主にスクロール可能な依存工程図">${diagrams}</div></section><div class="pane-divider" data-pane-divider aria-hidden="true"></div><aside class="narrative-pane" aria-label="選択工程の詳細と全工程一覧">${rightPane}</aside></main><script type="application/json" id="todo-gantt-data">${staticData}</script><script>${CONTROLLER}${hasHierarchy ? NESTED_CONTROLLER : ''}</script></body></html>`;
+    const purposeGraphScript = normalized.purposeGraphs.size === 0 ? ''
+      : `<script type="application/json" data-purpose-graph>${serializeJsonForScript({ plans: Object.fromEntries(normalized.purposeGraphs) })}</script>`;
+    const html = `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lattice — ${escapeHtmlText(displayName)} 依存工程図</title><style>${CSS}${hasHierarchy ? NESTED_CSS : ''}</style></head><body data-gantt-root data-view-state="overview"><main class="shell"><section class="gantt-pane" aria-label="${escapeHtmlAttribute(displayName)} 依存工程図"><div class="diagram-toolbar" role="group" aria-label="図のズーム"><strong class="project-heading">${escapeHtmlText(displayName)} 依存工程図</strong>${renderAuditPendingChip(readModel)}<button type="button" data-zoom-action="out" aria-label="縮小">−</button><button type="button" data-zoom-action="reset">等倍</button><button type="button" data-zoom-action="in" aria-label="拡大">＋</button><button type="button" data-zoom-action="fit">全体表示</button><output class="zoom-readout" data-zoom-output aria-live="polite">100%</output><span class="diagram-note">縦=依存段階（時間ではない）</span></div>${renderDiagramLegend(presentation, layout, expandedSvg !== '', noticesBannerHtml(pageNotices))}<div class="diagram-scroll" data-diagram-scroll tabindex="0" aria-label="縦方向を主にスクロール可能な依存工程図">${diagrams}</div></section><div class="pane-divider" data-pane-divider aria-hidden="true"></div><aside class="narrative-pane" aria-label="選択工程の詳細と全工程一覧">${rightPane}</aside></main><script type="application/json" id="todo-gantt-data">${staticData}</script>${purposeGraphScript}<script>${CONTROLLER}${hasHierarchy ? NESTED_CONTROLLER : ''}</script></body></html>`;
     return html;
   };
   const layoutNotices = [...(layout?.notices ?? []), ...notices];
   let normalized = normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, false, connections);
   let pageNotices = [...layoutNotices, ...normalized.notices];
-  let html = build(normalized, pageNotices);
+  let expandedSvg = fullExpandedSvg;
+  let expandedNotice = null;
+  let html = build(normalized, pageNotices, expandedSvg);
   let htmlBytes = Buffer.byteLength(html, 'utf8');
+  if (htmlBytes > TODO_GANTT_HTML_MAX_BYTES && expandedSvg !== '') {
+    // First the hidden expanded diagram goes (the badge then points at --scope all), before any prose is cut.
+    expandedSvg = '';
+    expandedNotice = { code: 'TODO_SCALE_EXCEEDED',
+      message: 'ページ全体の大きさが上限を超えたため、履歴を含む展開図を省いています。全体は --scope all で見てください',
+      detail: { html_bytes: htmlBytes, html_limit: TODO_GANTT_HTML_MAX_BYTES, omitted: 'expanded_diagram' } };
+    pageNotices = [...pageNotices, expandedNotice];
+    html = build(normalized, pageNotices, expandedSvg);
+    htmlBytes = Buffer.byteLength(html, 'utf8');
+  }
   if (htmlBytes > TODO_GANTT_HTML_MAX_BYTES) {
     // u03 D-gantt: draw the page without the embedded prose; if it is still over, serve it with the notice.
     normalized = normalizeSections(readModel, narratives, anchorOutcomes, noteContexts, true, connections);
-    pageNotices = [...layoutNotices, { code: 'TODO_SCALE_EXCEEDED',
+    pageNotices = [...layoutNotices, ...(expandedNotice === null ? [] : [expandedNotice]), { code: 'TODO_SCALE_EXCEEDED',
       message: 'ページ全体の大きさが上限を超えたため、目的・設計メモ・終了条件・作業記録を省いて描いています',
       detail: { html_bytes: htmlBytes, html_limit: TODO_GANTT_HTML_MAX_BYTES } }];
-    html = build(normalized, pageNotices);
+    html = build(normalized, pageNotices, expandedSvg);
     htmlBytes = Buffer.byteLength(html, 'utf8');
   }
   return {

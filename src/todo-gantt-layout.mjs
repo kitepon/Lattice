@@ -374,8 +374,8 @@ function orderLayers(nodes, wave, incoming, outgoing) {
   const baseCompare = (leftKey, rightKey) => {
     const left = nodeByKey.get(leftKey);
     const right = nodeByKey.get(rightKey);
-    return compareText(left.lane, right.lane)
-      || compareText(left.ref.plan_key, right.ref.plan_key)
+    return compareText(left.ref.plan_key, right.ref.plan_key)
+      || compareText(left.lane, right.lane)
       || compareRefs(left.ref, right.ref);
   };
   for (const layer of layers) layer.sort(baseCompare);
@@ -393,8 +393,9 @@ function orderLayers(nodes, wave, incoming, outgoing) {
     layer.sort((leftKey, rightKey) => {
       const left = nodeByKey.get(leftKey);
       const right = nodeByKey.get(rightKey);
-      const groupOrder = compareText(left.lane, right.lane)
-        || compareText(left.ref.plan_key, right.ref.plan_key);
+      // plan before lane, as renderTodoSummary groups: lane-first interleaved hundreds of plans across the canvas
+      const groupOrder = compareText(left.ref.plan_key, right.ref.plan_key)
+        || compareText(left.lane, right.lane);
       if (groupOrder !== 0) return groupOrder;
       const leftScore = score.get(leftKey);
       const rightScore = score.get(rightKey);
