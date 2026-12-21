@@ -10,6 +10,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
 import { execFileSync } from 'child_process';
+import { resolveGitExecutable } from '../git-process';
 import {
   Language,
   FileRecord,
@@ -395,7 +396,7 @@ function readGitExcludeExtraPatterns(rootDir: string): string {
   }
   try {
     const configured = execFileSync(
-      'git',
+      resolveGitExecutable(),
       ['-C', rootDir, 'config', '--get', 'core.excludesFile'],
       { encoding: 'utf8', timeout: 5_000, stdio: ['ignore', 'pipe', 'ignore'] },
     ).trim();
@@ -421,7 +422,7 @@ function readGitExcludeExtraPatterns(rootDir: string): string {
 function listGitIgnoredDirectories(rootDir: string): string[] {
   try {
     const out = execFileSync(
-      'git',
+      resolveGitExecutable(),
       ['-C', rootDir, 'ls-files', '-z', '-o', '-i', '--exclude-standard', '--directory'],
       {
         encoding: 'utf8',
@@ -674,7 +675,7 @@ function isWholeCwdEntry(entry: string): boolean {
 function listIgnoredDirs(repoDir: string): string[] {
   try {
     const out = execFileSync(
-      'git',
+      resolveGitExecutable(),
       ['ls-files', '-z', '-o', '-i', '--exclude-standard', '--directory'],
       { cwd: repoDir, encoding: 'utf-8' as const, timeout: 30000, maxBuffer: 50 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe'], windowsHide: true }
     );
@@ -943,7 +944,7 @@ function gitlinkEmbeddedRepoSkipped(
  */
 export function discoverEmbeddedRepoRoots(rootDir: string): string[] {
   try {
-    execFileSync('git', ['rev-parse', '--git-dir'], { cwd: rootDir, encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    execFileSync(resolveGitExecutable(), ['rev-parse', '--git-dir'], { cwd: rootDir, encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   } catch {
     return [];
   }
@@ -954,7 +955,7 @@ export function discoverEmbeddedRepoRoots(rootDir: string): string[] {
     const candidates: string[] = [];
     try {
       const o = execFileSync(
-        'git',
+        resolveGitExecutable(),
         ['ls-files', '-z', '-o', '--exclude-standard', '--directory'],
         { cwd: repoAbs, encoding: 'utf-8', timeout: 30000, maxBuffer: 50 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
       );
@@ -1021,7 +1022,7 @@ const UNINDEXED_IGNORED_REPO_HINT_CAP = 100;
  */
 export function findUnindexedIgnoredRepos(rootDir: string): string[] {
   try {
-    execFileSync('git', ['rev-parse', '--git-dir'], { cwd: rootDir, encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    execFileSync(resolveGitExecutable(), ['rev-parse', '--git-dir'], { cwd: rootDir, encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   } catch {
     return [];
   }
@@ -1101,9 +1102,9 @@ function findIgnoredEmbeddedRepos(repoDir: string, includeIgnored: Ignore | null
  */
 function lsFilesStaged(gitOpts: Parameters<typeof execFileSync>[2]): string {
   try {
-    return execFileSync('git', ['ls-files', '-z', '-s', '--recurse-submodules'], gitOpts) as unknown as string;
+    return execFileSync(resolveGitExecutable(), ['ls-files', '-z', '-s', '--recurse-submodules'], gitOpts) as unknown as string;
   } catch {
-    return execFileSync('git', ['ls-files', '-z', '-s'], gitOpts) as unknown as string;
+    return execFileSync(resolveGitExecutable(), ['ls-files', '-z', '-s'], gitOpts) as unknown as string;
   }
 }
 
@@ -1174,7 +1175,7 @@ function collectGitFiles(repoDir: string, prefix: string, files: Set<string>, em
   // Untracked files (submodules manage their own untracked state). Embedded git
   // repos surface here as a single "subdir/" entry that git refuses to descend
   // into — recurse into those as their own repos so their source gets indexed.
-  const untracked = execFileSync('git', ['ls-files', '-z', '-o', '--exclude-standard'], gitOpts);
+  const untracked = execFileSync(resolveGitExecutable(), ['ls-files', '-z', '-o', '--exclude-standard'], gitOpts);
   for (const rel of untracked.split('\0')) {
     if (!rel) continue;
     if (inLatticeState(rel)) continue;
@@ -1244,7 +1245,7 @@ function getGitVisibleFiles(rootDir: string): Set<string> | null {
     // When rootDir lives inside a parent git repo that ignores it,
     // `git ls-files` returns nothing — fall back to filesystem walk.
     const gitRoot = execFileSync(
-      'git',
+      resolveGitExecutable(),
       ['rev-parse', '--show-toplevel'],
       { cwd: rootDir, encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
     ).trim();
@@ -1253,7 +1254,7 @@ function getGitVisibleFiles(rootDir: string): Set<string> | null {
       try {
         // git check-ignore exits 0 if the path IS ignored, 1 if not
         execFileSync(
-          'git',
+          resolveGitExecutable(),
           ['check-ignore', '-q', path.resolve(rootDir)],
           { cwd: rootDir, encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
         );
@@ -1361,7 +1362,7 @@ export const INDEXED_AT_COMMIT_KEY = 'indexed_at_commit';
 /** HEAD's commit sha, or null in a non-git repo or one with no commits yet. */
 export function getGitHeadSha(rootDir: string): string | null {
   try {
-    return execFileSync('git', ['rev-parse', 'HEAD'], {
+    return execFileSync(resolveGitExecutable(), ['rev-parse', 'HEAD'], {
       cwd: rootDir, encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     }).trim() || null;
   } catch {
@@ -1377,7 +1378,7 @@ export function getGitHeadSha(rootDir: string): string | null {
 function gitCommittedChangesSince(repoDir: string, sinceCommit: string): string[] {
   // NUL framing preserves Unicode, quotes, tabs and newlines in Git paths.
   // Let command failures reach getGitChangedFiles: [] would falsely mean clean.
-  const out = execFileSync('git', ['diff', '--relative', '--name-status', '--no-renames', '-z', sinceCommit, 'HEAD', '--', '.'], {
+  const out = execFileSync(resolveGitExecutable(), ['diff', '--relative', '--name-status', '--no-renames', '-z', sinceCommit, 'HEAD', '--', '.'], {
     cwd: repoDir, encoding: 'utf-8', timeout: 10000, maxBuffer: 50 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   });
   return out.split('\0');
@@ -1406,7 +1407,7 @@ export function canTrustGitFastPath(rootDir: string, sinceCommit?: string | null
   if (!sinceCommit) return false;
   if (sinceCommit === head) return true;
   try {
-    execFileSync('git', ['cat-file', '-e', `${sinceCommit}^{commit}`], {
+    execFileSync(resolveGitExecutable(), ['cat-file', '-e', `${sinceCommit}^{commit}`], {
       cwd: rootDir, encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
     return true;
@@ -1417,7 +1418,7 @@ export function canTrustGitFastPath(rootDir: string, sinceCommit?: string | null
 
 function collectGitStatus(repoDir: string, prefix: string, out: GitChanges, overrides?: Record<string, Language>, includeIgnored: Ignore | null = null, exclude: Ignore | null = null, sinceCommit?: string): void {
   const output = execFileSync(
-    'git',
+    resolveGitExecutable(),
     // `-uall` lists individual untracked files instead of collapsing an
     // entirely-untracked directory into one `?? dir/` entry, which would
     // otherwise be dropped here (only embedded git repos are recursed into

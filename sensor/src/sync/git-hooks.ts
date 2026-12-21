@@ -16,6 +16,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
+import { resolveGitExecutable } from '../git-process';
 
 const MARKER_BEGIN = '# >>> lattice sensor sync hook >>>';
 const MARKER_END = '# <<< lattice sensor sync hook <<<';
@@ -40,7 +41,7 @@ export interface GitHookResult {
  */
 export function isGitRepo(projectRoot: string): boolean {
   try {
-    const out = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
+    const out = execFileSync(resolveGitExecutable(), ['rev-parse', '--is-inside-work-tree'], {
       cwd: projectRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -59,7 +60,7 @@ export function isGitRepo(projectRoot: string): boolean {
  */
 function gitHooksDir(projectRoot: string): string | null {
   try {
-    const out = execFileSync('git', ['rev-parse', '--git-path', 'hooks'], {
+    const out = execFileSync(resolveGitExecutable(), ['rev-parse', '--git-path', 'hooks'], {
       cwd: projectRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
