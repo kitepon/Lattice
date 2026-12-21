@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { resolveGitExecutable } from '../src/git-process';
+import { resolveCmdExecutable, resolveGitExecutable, resolveNpmExecutable } from '../src/git-process';
 
 const win = process.platform === 'win32';
 const gitName = win ? 'git.exe' : 'git';
@@ -46,6 +46,20 @@ describe('resolveGitExecutable (SEC-272)', () => {
     expect(() => resolveGitExecutable({ PATH: path.join(base, 'nope'), Path: path.join(base, 'nope') })).toThrow(
       expect.objectContaining({ code: 'ENOENT' }),
     );
+  });
+
+  it.runIf(!win)('resolves npm from absolute PATH entries only and throws ENOENT otherwise', () => {
+    fs.writeFileSync(path.join(bin, 'npm'), '#!/bin/sh\n');
+    fs.chmodSync(path.join(bin, 'npm'), 0o755);
+    expect(resolveNpmExecutable({ PATH: ['', '.', bin].join(path.delimiter) })).toBe(path.join(bin, 'npm'));
+    expect(() => resolveNpmExecutable({ PATH: ['', '.'].join(path.delimiter) })).toThrow(expect.objectContaining({ code: 'ENOENT' }));
+  });
+
+  it('resolveCmdExecutable is absolute (ComSpec, else SystemRoot, else C:\\Windows) and never bare "cmd"', () => {
+    expect(resolveCmdExecutable({ ComSpec: 'C:\\Windows\\System32\\cmd.exe' })).toBe('C:\\Windows\\System32\\cmd.exe');
+    expect(resolveCmdExecutable({ ComSpec: 'cmd' })).toBe('C:\\Windows\\System32\\cmd.exe');
+    expect(resolveCmdExecutable({ SystemRoot: 'D:\\Win' })).toBe('D:\\Win\\System32\\cmd.exe');
+    expect(resolveCmdExecutable({})).toBe('C:\\Windows\\System32\\cmd.exe');
   });
 
   it.runIf(!win)('ignores a non-executable git file', () => {

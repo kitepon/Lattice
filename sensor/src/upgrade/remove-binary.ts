@@ -193,8 +193,13 @@ export function planBinaryRemoval(p: RemoveBinaryProbes): BinaryRemovalPlan {
   // --- npm global package -----------------------------------------------------
   // Asking npm (not guessing prefixes) keeps this correct under nvm/fnm/volta.
   // A LOCAL npm install (project dependency) is deliberately not offered.
-  const rootInv = npmInvocation(p.platform, ['root', '-g']);
-  const rootRes = p.capture(rootInv.cmd, rootInv.args);
+  let rootRes: { code: number; stdout: string } | null = null;
+  try {
+    const rootInv = npmInvocation(p.platform, ['root', '-g']);
+    rootRes = p.capture(rootInv.cmd, rootInv.args);
+  } catch {
+    // no npm on an absolute PATH entry: same as a failed spawn, so no npm global package is offered
+  }
   if (rootRes && rootRes.code === 0) {
     const pkgDir = P.join(rootRes.stdout.trim(), NPM_PACKAGE);
     if (rootRes.stdout.trim() && p.exists(pkgDir)) {
@@ -295,8 +300,11 @@ export function executeBinaryRemoval(
     // hit the same lock — move the exe aside first.
     let moved: string | null = null;
     if (plan.npmRoot) moved = moveLockedExeAside(plan.npmRoot, deps);
-    const inv = npmInvocation(deps.platform, ['uninstall', '-g', NPM_PACKAGE]);
-    const code = deps.run(inv.cmd, inv.args);
+    let code = -1; // no npm on an absolute PATH entry == spawn failed
+    try {
+      const inv = npmInvocation(deps.platform, ['uninstall', '-g', NPM_PACKAGE]);
+      code = deps.run(inv.cmd, inv.args);
+    } catch { /* ENOENT from resolution */ }
     result.npm = code === 0 ? 'removed' : 'failed';
     if (moved) result.leftovers.push(moved);
   }

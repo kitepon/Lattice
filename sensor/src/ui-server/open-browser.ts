@@ -7,6 +7,7 @@
  */
 
 import { spawn } from 'child_process';
+import { resolveCmdExecutable } from '../git-process';
 import { BROWSER_ENV } from './constants';
 
 export { BROWSER_ENV };
@@ -39,7 +40,7 @@ export function browserOpenCommand(
     // appends `.exe`. Routing through cmd makes .exe, .cmd and .bat all work,
     // and node quotes each argument, so a path with spaces survives. Caught on
     // the Windows VM, where the direct spawn silently launched nothing.
-    if (platform === 'win32') return { command: 'cmd', args: ['/c', trimmed, url] };
+    if (platform === 'win32') return { command: resolveCmdExecutable(), args: ['/c', trimmed, url] };
     return { command: trimmed, args: [url] };
   }
   if (platform === 'darwin') return { command: 'open', args: [url] };
@@ -47,7 +48,7 @@ export function browserOpenCommand(
     // `start` is a cmd builtin, not an executable. The empty string is the
     // window title — without it `start` treats a quoted URL as the title and
     // opens a blank console instead.
-    return { command: 'cmd', args: ['/c', 'start', '', url] };
+    return { command: resolveCmdExecutable(), args: ['/c', 'start', '', url] };
   }
   return { command: 'xdg-open', args: [url] };
 }

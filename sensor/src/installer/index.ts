@@ -13,7 +13,8 @@
  * `--print-config` CLI flags.
  */
 
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
+import { npmInvocation } from '../upgrade';
 import * as path from 'path';
 import * as fs from 'fs';
 import {
@@ -118,7 +119,8 @@ export async function runInstallerWithOptions(opts: RunInstallerOptions): Promis
       try {
         // Generous bound (slow networks / cold npm cache) — but bounded, so a
         // wedged npm can't hang the interactive installer forever (#1139).
-        execSync('npm install -g @kitepon/Lattice', { stdio: 'pipe', windowsHide: true, timeout: 120_000 });
+        const inv = npmInvocation(process.platform, ['install', '-g', '@kitepon/Lattice']);
+        execFileSync(inv.cmd, inv.args, { stdio: 'pipe', windowsHide: true, timeout: 120_000 });
         s.stop('Installed latticeSensor CLI on PATH');
       } catch {
         s.stop('Could not install (permission denied)');
