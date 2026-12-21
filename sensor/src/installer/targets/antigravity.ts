@@ -56,7 +56,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { execSync } from 'child_process';
+import { resolveExecutableFromPath } from '../../git-process';
 import {
   AgentTarget,
   DetectionResult,
@@ -112,21 +112,15 @@ function preferredMcpConfigPath(): string {
  *  - the lookup fails for any reason (preserving install in restricted
  *    environments where `which`/`command -v` aren't available).
  *
- * Resolution prefers `command -v` (built-in, no PATH manipulation),
- * with `which` as a fallback. Both are read via the user's interactive
- * shell PATH at install time — that's the right PATH for finding
- * nvm-managed tools like ours.
+ * Resolution scans the absolute entries of the install-time PATH in pure JS
+ * (no shell, SEC-272) — that's the right PATH for finding nvm-managed tools
+ * like ours.
  */
 function resolveLattice sensorCommand(): string {
   if (process.platform !== 'darwin') return 'latticeSensor';
   try {
-    const resolved = execSync('command -v latticeSensor || which latticeSensor', {
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      shell: '/bin/bash',
-      windowsHide: true,
-    }).trim();
-    if (resolved && fs.existsSync(resolved)) {
+    const resolved = resolveExecutableFromPath('latticeSensor');
+    if (fs.existsSync(resolved)) {
       // fnm resolves `lattice-sensor` inside an ephemeral per-shell symlink dir
       // (~/.local/state/fnm_multishells/<pid>/bin) that fnm removes when the
       // installing shell exits, leaving a dangling command in the GUI app's

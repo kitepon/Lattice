@@ -34,6 +34,11 @@ function resolveOnPath(name: string, winExts: string[], env: NodeJS.ProcessEnv):
   throw Object.assign(new Error(`${name} executable not found in absolute PATH entries`), { code: 'ENOENT' });
 }
 
+/** Absolute path of any executable from absolute PATH entries only (throws ENOENT); win32 exts .exe/.com. */
+export function resolveExecutableFromPath(name: string, env: NodeJS.ProcessEnv = process.env): string {
+  return resolveOnPath(name, ['.exe', '.com'], env);
+}
+
 // Only .exe/.com: execFile/spawn cannot start .cmd/.bat without a shell (EINVAL since the CVE-2024-27980 fix).
 export function resolveGitExecutable(env: NodeJS.ProcessEnv = process.env): string {
   return resolveOnPath('git', ['.exe', '.com'], env);
