@@ -12,6 +12,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { execFileSync } from 'child_process';
 import { scanDirectory } from '../src/extraction';
+import { resolveGitExecutable } from '../src/git-process';
 
 // Fail only the unsupported invocation; repository discovery and fallback Git
 // commands still execute against real repositories on every platform.
@@ -82,7 +83,7 @@ describe('Old git without `ls-files -s --recurse-submodules` support (#1549)', (
     let rejected = 0;
     let retried = 0;
     vi.mocked(execFileSync).mockImplementation(((file, args, options) => {
-      if (file === 'git' && Array.isArray(args) && args[0] === 'ls-files' && args.includes('-s')) {
+      if (file === resolveGitExecutable() && Array.isArray(args) && args[0] === 'ls-files' && args.includes('-s')) {
         if (args.includes('--recurse-submodules')) {
           rejected++;
           throw new Error('fatal: ls-files --recurse-submodules unsupported mode');

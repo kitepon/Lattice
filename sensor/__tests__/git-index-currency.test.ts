@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { LatticeSensor } from '../src';
+import { resolveGitExecutable } from '../src/git-process';
 
 // Wrap only I/O entry points for deterministic failure injection; all other
 // calls, files, parser work and SQLite remain real.
@@ -68,7 +69,7 @@ describe('git index currency across commits and restores (#1829)', () => {
     const real = cp.execFileSync;
     let injected = 0;
     vi.spyOn(cp, 'execFileSync').mockImplementation(((file: string, args: string[], options: any) => {
-      if (file === 'git' && args[0] === 'diff') { injected++; throw new Error('Injected git diff timeout'); }
+      if (file === resolveGitExecutable() && args[0] === 'diff') { injected++; throw new Error('Injected git diff timeout'); }
       return real(file, args, options);
     }) as typeof cp.execFileSync);
     expect(cg.getChangedFiles().added).toEqual(['new.ts']);
