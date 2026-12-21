@@ -291,6 +291,7 @@ export async function startTodoGanttDashboardServer({
   if (registry === null || typeof registry !== 'object' || typeof registry.get !== 'function'
     || typeof registry.list !== 'function') throw new TypeError('registry required');
   if (onShutdown !== null && typeof onShutdown !== 'function') throw new TypeError('onShutdown must be a function');
+  if (onShutdown !== null && shutdownSecret === null) throw new TypeError('shutdownSecret required when onShutdown is set');
   const clientsByProject = new Map();
   const lastHeads = new Map();
   const lastHeartbeats = new Map();
@@ -327,7 +328,7 @@ export async function startTodoGanttDashboardServer({
         return;
       }
       if (url.pathname === '/__lattice/shutdown' && request.method === 'POST' && onShutdown !== null) {
-        if (shutdownSecret !== null && !constantTimeEqual(request.headers['x-lattice-shutdown-secret'], shutdownSecret)) {
+        if (!constantTimeEqual(request.headers['x-lattice-shutdown-secret'], shutdownSecret)) {
           sendHttpError(response, 403, 'DASHBOARD_SHUTDOWN_FORBIDDEN', requestPath);
           return;
         }

@@ -682,8 +682,13 @@ export async function ensureTodoDashboardDaemon({ env = process.env, spawnDaemon
       }
     }
     const portText = env.LATTICE_DASHBOARD_PORT;
-    const configuredPort = typeof portText === 'string' && /^(?:0|[1-9][0-9]{0,4})$/u.test(portText)
-      && Number(portText) <= 65_535 ? Number(portText) : DEFAULT_PORT;
+    const portValid = typeof portText === 'string' && /^(?:0|[1-9][0-9]{0,4})$/u.test(portText)
+      && Number(portText) <= 65_535;
+    const configuredPort = portValid ? Number(portText) : DEFAULT_PORT;
+    if (portText !== undefined && portText !== '' && !portValid) {
+      process.emitWarning(`LATTICE_DASHBOARD_PORT=${JSON.stringify(portText)} is not an integer 0..65535; using port ${DEFAULT_PORT}`,
+        { code: 'LATTICE_DASHBOARD_PORT_INVALID' });
+    }
     const port = legacy === null ? configuredPort : 0;
     if (legacy === null) await rm(refs.descriptor, { force: true });
     const startupDecision = legacy !== null ? 'replace_legacy'

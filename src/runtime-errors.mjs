@@ -150,9 +150,12 @@ export function readRuntimeErrorReportingConfig(options = {}) {
     const config = JSON.parse(readFileSync(path, 'utf8'));
     if (!plain(config) || !Object.keys(config).every((key) => ['schema', 'enabled', 'signer', 'url'].includes(key))
       || config.schema !== REPORTING_CONFIG_SCHEMA || typeof config.enabled !== 'boolean') return null;
+    const urlAbsent = config.url === undefined || config.url === null || config.url === '';
+    const urlValid = !urlAbsent && validReportingUrl(config.url);
     return { enabled: config.enabled,
       signer: validReportingSigner(config.signer) ? config.signer : null,
-      url: validReportingUrl(config.url) ? config.url : null };
+      url: urlValid ? config.url : null,
+      url_invalid: !urlAbsent && !urlValid };
   } catch {
     return null;
   }

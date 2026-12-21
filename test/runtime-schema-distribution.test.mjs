@@ -7,6 +7,7 @@ import {
   MANUAL_WITNESS_FIELDS,
   MANUAL_WITNESS_OPTIONAL_FIELDS,
   RUN_REQUEST_SCHEMA,
+  RUN_REQUEST_SCHEMAS,
   RUN_REQUEST_CLAIM_MODE,
   RUN_REQUEST_FIELDS,
   SENSOR_EXPECT_KINDS,
@@ -79,7 +80,7 @@ test('run request has no todo-count cap (was 256)', () => {
 test('runtime schemaは配布物のfilesへ含まれる', async () => {
   const manifest = JSON.parse(await readFile(PACKAGE, 'utf8'));
   for (const title of [
-    'lattice.run_request.v1',
+    ...RUN_REQUEST_SCHEMAS,
     'lattice.executor_packet.v1',
     'lattice.executor_receipt.v1',
   ]) {
@@ -112,7 +113,7 @@ test('最新witness set契約の公開schemaが線宣言shapeと一致する', a
 });
 
 test('run_request schemaのtop-level keyはvalidatorのexact key集合と一致する', async () => {
-  const schema = await loadSchema('lattice.run_request.v1');
+  const schema = await loadSchema(RUN_REQUEST_SCHEMA);
   assert.deepEqual([...schema.required].sort(), [...RUN_REQUEST_FIELDS].sort());
   assert.deepEqual(Object.keys(schema.properties).sort(), [...RUN_REQUEST_FIELDS].sort());
   assert.equal(schema.additionalProperties, false);
@@ -120,7 +121,7 @@ test('run_request schemaのtop-level keyはvalidatorのexact key集合と一致�
 });
 
 test('run_request schemaの閉集合はruntime定数と一致する', async () => {
-  const schema = await loadSchema('lattice.run_request.v1');
+  const schema = await loadSchema(RUN_REQUEST_SCHEMA);
   assert.deepEqual(
     schema.$defs.sensorQuery.properties.operation.enum,
     [...SENSOR_QUERY_OPERATIONS],

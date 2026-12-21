@@ -32,8 +32,13 @@ if (args.length > 0) {
 
 const env = process.env;
 const configured = env.LATTICE_DASHBOARD_PORT;
-const port = typeof configured === 'string' && /^(?:0|[1-9][0-9]{0,4})$/u.test(configured)
-  && Number(configured) <= 65_535 ? Number(configured) : 0;
+const portValid = typeof configured === 'string' && /^(?:0|[1-9][0-9]{0,4})$/u.test(configured)
+  && Number(configured) <= 65_535;
+const port = portValid ? Number(configured) : 0;
+if (configured !== undefined && configured !== '' && !portValid) {
+  process.emitWarning(`LATTICE_DASHBOARD_PORT=${JSON.stringify(configured)} is not an integer 0..65535; using port ${0}`,
+    { code: 'LATTICE_DASHBOARD_PORT_INVALID' });
+}
 const registry = createTodoGanttProjectRegistry();
 const roots = new Map();
 const reportedStoreReadFailures = new Map();

@@ -33,12 +33,10 @@ const ACTOR = Object.freeze({ host: 'host-1', session: 'session-1', agent: 'agen
 const ref = (task_id, plan_key = 'main') => ({ project_id: 'project-1', plan_key, task_id });
 
 async function stopGanttChild(child, url) {
-  if (process.platform === 'win32') {
-    const response = await fetch(new URL('/__lattice/shutdown', url), { method: 'POST' });
-    assert.equal(response.status, 202);
-  } else {
-    child.kill('SIGTERM');
-  }
+  // `todo gantt serve` exposes no HTTP shutdown (SEC-164); it stops by signal on every platform.
+  const response = await fetch(new URL('/__lattice/shutdown', url), { method: 'POST' });
+  assert.equal(response.status, 405);
+  child.kill('SIGTERM');
   return once(child, 'close');
 }
 
@@ -453,7 +451,7 @@ test('manual gantt serveもproject identity fileのdisplay nameを使う', async
   assert.equal(response.status, 200);
   assert.match(await response.text(), /<title>Lattice — Manual Fixture 依存工程図<\/title>/u);
   const [code] = await stopGanttChild(child, live.url);
-  assert.equal(code, 0);
+  if (process.platform !== 'win32') assert.equal(code, 0); // Windows kill() has no graceful exit code
 });
 
 test('manual gantt serveもexternal_paneのタブとiframeを配信する', async (context) => {
@@ -478,7 +476,8 @@ test('manual gantt serveもexternal_paneのタブとiframeを配信する', asyn
   assert.match(html, /connect-src 'self' https:\/\/probe\.example; frame-src https:\/\/pane\.example;/u);
   assert.match(html, /<iframe data-src="https:\/\/pane\.example\/room-a" title="円卓">/u);
   assert.ok(html.indexOf('data-show-external-pane') < html.indexOf('data-show-overview'));
-  assert.equal((await stopGanttChild(child, live.url))[0], 0);
+  const [code] = await stopGanttChild(child, live.url);
+  if (process.platform !== 'win32') assert.equal(code, 0);
 });
 
 test('静的gantt生成とstatusは廃止済みとしてtyped拒否しartifactを作らない', async (context) => {

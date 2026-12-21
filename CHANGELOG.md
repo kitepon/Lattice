@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.136.1 — 2026-12-21
+
+Comprehensive audit hardening across display usability (Stage-1 PR #409), showcase documentation (Stage-2 PR #410), and code/architecture integrity (Stage-3 F1–F11 + F12–F17). Zero Store schema bump.
+
+- **Display & usability (PR #409):** darkened dashboard status palette (`--accent: #1d62b8`, `--good: #0a7a0a`, `--critical: #b92b2b`, `--orange: #b54012`) to meet WCAG AA (`>= 4.5:1`), improved JA/EN empty-store onboarding copy on `/projects/` (HTTP 200), and raised desktop `.brand a` / `.footer a` tap targets to `min-height: 36px`.
+- **Showcase & repository docs (PR #410):** added bilingual 1-line Quick Links Bar linking `https://lattice.kitepon.dev/`, Mermaid `flowchart LR` architecture/workflow diagrams, `SECURITY.md`, and `CONTRIBUTING.md`.
+- **Hub, dashboard, runtime error reporting & CLI schemas (Stage-3 F1–F5, F12):**
+  - `src/bridge-hub-server.mjs` & `bin/lattice-hub.mjs`: `readBridgeHubTerminalSecrets` treats only `ENOENT` as `{}` (quarantines corrupt/invalid files with `LATTICE_BRIDGE_HUB_SECRETS_QUARANTINED`, fails closed with HTTP 500 `BRIDGE_HUB_TERMINAL_SECRETS_UNREADABLE` on unreadable/I/O errors); relative `LATTICE_HUB_RUNTIME_DIR` fails startup with `LATTICE_HUB_RUNTIME_DIR_INVALID`; startup JSON logs `runtime_dir`.
+  - `src/runtime-error-reporting.mjs` & `src/runtime-errors.mjs`: removed hardcoded LAN `DEFAULT_INTAKE_URL`; Stage-1 URL gate returns `not_configured` / `invalid_url` before spawning signer or writing delivery cooldown state.
+  - `bin/lattice-dashboard.mjs` & `src/todo-dashboard-registry.mjs`: invalid non-empty `LATTICE_DASHBOARD_PORT` emits `LATTICE_DASHBOARD_PORT_INVALID` warning with fallback port without breaking autostart (`0..65535` remains valid).
+  - `src/todo-cli-gantt-serve.mjs` & `src/todo-gantt-live.mjs`: removed unauthenticated Windows `onShutdown` from interactive `todo gantt serve` (`SEC-164` now enforced unconditionally on any server with `onShutdown`).
+  - `src/runtime-cli-plan.mjs` & `package.json`: `run --schema` serves `RUN_REQUEST_SCHEMA` (`lattice.run_request.v5`), `package.json` `files[]` includes `run_request` `v3`–`v5` (dropping duplicate `bin/lattice-scripted-adapter.mjs`), and `test/packaged-schemas.test.mjs` scans all `src/*.mjs` schema loaders.
+- **Release workflow & docs alignment (Stage-3 F6–F11):** gated `.github/workflows/publish.yml` to explicit `workflow_dispatch` on `main` (preventing premature mid-audit publishes) with idempotent `v<version>` tag & GitHub Release creation; synced `docs/06_design-spec.md`, `AGENTS.md`, `docs/00_product-contract.md`, `docs/01_integration-package.md`, `docs/todo-extraction-v1.md`, `docs/architecture/function-map.md`, `docs/README.md`, `README*.md`, `CONTRIBUTING.md`, `SECURITY.md`, and `sensor/{BUNDLING.md,NOTICE}` with current code and CI diff-scoping (`LATTICE_CI_FULL=1`).
+
 ## 0.136.0 — 2026-12-19
 
 One tree order for the orange tree and the idle nudge (Owner ruling 2026-12-19 JST via BellTeam coordinator; BellTeam design tree-order-severity-20261219, audit TO-01/TO-03; contract [dfd-oldest-goal-focus.md](docs/architecture/dfd-oldest-goal-focus.md)). Zero Store schema bump.

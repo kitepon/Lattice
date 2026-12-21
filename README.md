@@ -48,9 +48,11 @@ stopped being shared.
 flowchart LR
   A["Boundary declarations"] --> B["lattice-code-graph AST check"]
   B -->|"conflict_count = 0"| C["Parallel group"]
+  B -->|"missing / non-severable"| S["Keep serial (report unknown)"]
   B -->|"code_seam conflict"| D["Isolated worktree seam cut"]
   D --> E["5-condition verify"]
-  E --> F["Land and recompile"]
+  E -->|"all 5 pass"| F["Land and recompile"]
+  E -->|"any fail (reject)"| S
   F --> C
 ```
 
@@ -198,7 +200,7 @@ lattice plan backchain --input .lattice/backchain.json --dry-run --json
 lattice plan backchain --input .lattice/backchain.json --json
 ```
 
-The input refers to an AI-authored `lattice.plan_create_input.v4` file in the same
+The input refers to an AI-authored `lattice.plan_create_input.v7` file (default; `v4`–`v7` require `design_memo`, while `v1`–`v3` remain accepted for legacy compatibility) in the same
 repository. Lattice validates the declared feature relationships and records them;
 the operating agent judges their meaning. Existing plans without a feature chain keep
 their previous behavior.
@@ -345,17 +347,17 @@ The standalone product-hook commands remain available.
 ## Release
 
 Maintainers release Lattice from this repository. Update `package.json` and `CHANGELOG.md`, pass the
-product gate, land and push the release commit on the default branch. When `CI` succeeds on that
-push, `publish.yml` publishes the same tree without re-running the suite (only a version that is not on
-the registry and newer than `latest`); then verify that version from the registry. `prepublishOnly`
-rejects a dirty tree or a commit not landed on the remote default branch. `gh workflow run publish.yml`
-remains the manual retry once `CI` is green on the `main` tip
+product gate, and land the release commit on `main`. Once `CI` succeeds on that push (and audit
+acceptance locks the release commit), explicitly dispatch `publish.yml` on `main`: it publishes the
+tested tree to npm via OIDC without re-running the suite (only when the version is not on the registry
+and newer than `latest`) and creates the matching `v<version>` Git tag and GitHub Release from
+`CHANGELOG.md`. Ordinary `main` pushes never auto-publish. `prepublishOnly` rejects a dirty tree or a
+commit not landed on `origin/main`
 ([flow](https://github.com/kitepon/Lattice/blob/main/docs/architecture/dfd-release-publish.md)).
 
 ```bash
-npm run ci
+LATTICE_CI_FULL=1 npm run ci
 npm run verify:release-commit
-# publication starts by itself after CI; this is the manual retry
 gh workflow run publish.yml --repo kitepon/Lattice --ref main
 npm install -g @quolu/lattice@<version>
 lattice setup --json
@@ -364,16 +366,18 @@ lattice status --json
 lattice bridge status --json
 ```
 
-The product CI contract is [docs/ci-contract.md](https://github.com/kitepon/Lattice/blob/main/docs/ci-contract.md). The deployment-specific
-dashboard and bridge checks are in
-[docs/operations/lattice-kitepon-deployment.md](https://github.com/kitepon/Lattice/blob/main/docs/operations/lattice-kitepon-deployment.md).
+The product CI contract is [docs/ci-contract.md](https://github.com/kitepon/Lattice/blob/main/docs/ci-contract.md). The
+dashboard, bridge, and public hub deployment architecture is in
+[docs/architecture/dfd-bridge-persistence.md](https://github.com/kitepon/Lattice/blob/main/docs/architecture/dfd-bridge-persistence.md).
 
 ## Development
 
 ```bash
-npm test        # product test gate
-npm run check   # syntax + control-character gate
-npm run ci      # full gate
+npm test                  # diff-scoped product test gate (scripts/ci-scope.mjs)
+npm run check             # syntax + control-character gate
+npm run check:docs        # documentation links + npm-pack Markdown closure
+npm run ci                # diff-scoped local CI gate
+LATTICE_CI_FULL=1 npm run ci  # full product gate across all suites
 ```
 
 The test entry builds the bundled sensor before running product fixtures. Install

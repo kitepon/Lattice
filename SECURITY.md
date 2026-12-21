@@ -6,7 +6,7 @@ Security fixes are applied to the latest published `@quolu/lattice` release on t
 
 | Version | Supported |
 | --- | --- |
-| Latest (`0.136.x` / `main`) | Yes |
+| Latest published release (`main`) | Yes |
 | Older releases | No |
 
 ## Reporting a Vulnerability
@@ -25,7 +25,7 @@ Include:
 
 In scope for this repository:
 
-- Lattice CLI (`bin/lattice.mjs`) and store/plan/runtime modules (`src/`)
+- Lattice CLI (`bin/lattice.mjs`), runtime adapters (`bin/lattice-scripted-adapter.mjs`, `bin/lattice-work-order-adapter.mjs`), and store/plan/runtime modules (`src/`)
 - Bundled `lattice-code-graph` sensor (`sensor/`)
 - `stdio` MCP server (`bin/lattice-mcp.mjs`)
 - Loopback dashboard (`127.0.0.1`) and optional bridge/hub surfaces

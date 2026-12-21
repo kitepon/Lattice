@@ -81,7 +81,7 @@ seam-refactorを施し、再解析後に全planを新versionへコンパイル�
 
 - Node.js ESM。対応runtimeは `package.json` の `engines` を正本とし、Node 25.xとRealm寿命欠陥の影響版24.2〜24.21・26.0〜26.9を除く。runtime dependencyは必要性を説明して追加する。
 - 外部挙動不変のrefactorと挙動修正を分ける。安全網を先に置き、失敗をfallbackで隠さない。
-- `npm test`を局所／標準test、`npm run check`をsyntax／静的検査、`npm run ci`を完全gateの正規入口にする。
+- `npm test`と`npm run ci`は既定で merge-base からの差分に絞って実行する（`scripts/ci-scope.mjs`）。`npm run check`はsyntax／静的検査。全件を流す時は`LATTICE_CI_FULL=1`を明示する。
 - 実Lattice sensor、実repo、隔離worktreeを使うintegration testはunit testと分け、未実行をgreenへ丸めない。
 - **常駐processの生死を1枚のfileで持たない（ADR 0157）。** そのfileから漏れたprocessは二度と観測されず、
   生きたまま不死になる。2026-08-03に2度踏んだ——sensorのdaemon登録簿が掃除されず978件（うち死亡967件）、
@@ -115,10 +115,7 @@ seam-refactorを施し、再解析後に全planを新versionへコンパイル�
   （`main`先頭のCI成功が前提）。流れは[release publication flow](docs/architecture/dfd-release-publish.md)。
   通常のreleaseで端末から`npm publish`を実行して本人認証を求めない。
   npmの信頼設定を変更する場合だけ、所有者による初回認証が必要になり得る。
-- 新しい工程群をLattice storeへ入れる時は`todo migrate`で新planを起こす。初期化済みprojectでは
-  `can_create_plan`がfalseになり`plan create`は使えず、既存planへのtask追加はphase revision v3の
-  full desired-state全置換（runtime task migration・source inventory・cutover batchの全整合）を要求するため、
-  別campaignの追加には見合わない。散文はdocs/のplan Markdownが持ち、状態と依存はstoreだけが持つ。
+- 新しい工程群をLattice storeへ入れる時は`plan create`（既定 `lattice.plan_create_input.v7`／`todo_plan.v10`、`can_create_plan: true`で初期化済みprojectにも新planを追加できる）または`plan backchain`を使う。移行由来の抽出JSONやcross-plan依存の注入には`todo migrate`を使う。散文はdocs/のplan Markdownが持ち、状態と依存はstoreだけが持つ。
 
 ## 所有境界
 
@@ -138,8 +135,8 @@ seam-refactorを施し、再解析後に全planを新versionへコンパイル�
 - **抽出版のhealは片方向である。** 再抽出するのは自分より**古い**版で書かれた行だけで、
   新しい版で書かれた行には触らない。「版が違えば再抽出」にすると、upgrade前のコードを抱えた
   常駐processが揃えたindexを書き戻し続け、indexが永久に収束しない（2026-08-03に実際に起きた）。
-  indexが収束しない時は`lattice sensor status`の`index.engineBehindIndexFiles`を見る——
-  非ゼロなら、そのprocessがindexより古い。止めて現行buildで上げ直すのが直し方である。
+  indexが収束しない時は`lattice sensor sync . --json`（またはMCPの`lattice_sensor_status`）で
+  indexとengineの状態を確認する——古い常駐processが書いているなら止めて現行buildで上げ直す。
 - **抽出器は二重実装であり、native kernelはwasm側へ追従する（ADR 0154）。** 配布に載るのはwasm経路で、
   Rustのnative kernelは同じ結果を速く出すためだけに在る。node／edge／refのフィールド、新しいnode種別、
   新しい辺をTypeScript側へ足したら、同じ作業のうちにRust側へも足す。`kernel-tsjs-parity`が赤いまま

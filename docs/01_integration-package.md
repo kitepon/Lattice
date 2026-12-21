@@ -1,6 +1,6 @@
 # Lattice integration package（現行公開面）
 
-- Updated: 2026-11-11
+- Updated: 2026-12-21
 - 位置づけ: hostや工場へ組み込む公開面の索引。**各契約の正典は参照先ADR**であり、
   本書は所在と編入条件だけを固定する（複製しない）。
 - 根拠裁定: [ADR 0051](adr/0051-rc4-phase-gate-support.md)（RC4条件付きsupport・Decision 6のcarry-over）
@@ -27,15 +27,17 @@
 - RC2公開済み継承: `lattice.boundary_verdict.v2`・`lattice.plan_graph.v2`・RC2 artifact manifest系（同名変更禁止）
 - 共通規律: exact key・bounded collection・canonical serialization・SHA-256 digest・fail closed。
   field追加・意味変更はversionを上げ新ADRで裁定（in-place拡張禁止）
-- 配布されるJSON Schema: `plan_create_input` v1〜v4に加え、`todo_revision.v2`、
-  `todo_revision_set.v3`、`phase_todo_revision.v3`、`todo_extraction` v2〜v3、`run_request.v1`・`executor_packet.v1`・
-  `executor_receipt.v1`・`runtime_adapter_registration_input.v1`を`docs/schemas/`で同梱する。
-  この4 schemaの正本は配布ファイルであり、ADR 0044 Decision 2の表ではない（ADR 0123・0125）。
+- 配布されるJSON Schema: `plan_create_input` v1〜v7に加え、`plan_revise_input.v1`、`plan_scope_review.v1`、
+  `plan_backchain.v1`、`todo_revision.v2`、`todo_revision_set.v3`、`phase_todo_revision.v3`、
+  `todo_extraction` v2〜v4、`todo_structure_*`、`todo_witness_*`、`run_request` v1・v3〜v5（既定 v5）、
+  `executor_packet.v1`、`executor_receipt.v1`、`runtime_adapter_registration_input` v1〜v2、
+  `runtime_adapter_capabilities.v2`を`docs/schemas/`で同梱する。
+  これらのschemaの正本は配布ファイル（`package.json` `files[]`）であり、ADR 0044 Decision 2の表ではない（ADR 0123・0125）。
 - TODO工程とruntime実行の相関: `todo bindings [--plan <key>] --json`が
   `lattice.todo_binding_projection.v1`を返す（[ADR 0124](adr/0124-todo-binding-projection.md)）。
   `todo_status_result`とは独立した加算の別面なので、statusの版に関わらず既存hostはそのまま動く。
-- TODO工程（0.103.0時点、コードの定数から確認）: 現行authoringは`lattice.plan_create_input.v5`
-  （`plan create`／`plan revise --input`共通）、新規planは`lattice.todo_plan.v8`、`plan revise`の
+- TODO工程（現行、コードの定数から確認）: 現行authoringは`lattice.plan_create_input.v7`
+  （`plan create`／`plan revise --input`共通、v1〜v3は後方互換維持）、新規planは`lattice.todo_plan.v10`、`plan revise`の
   Phase revisionは`lattice.phase_todo_revision.v5`、statusは`lattice.todo_status_result.v13`を使う。
   event・snapshotの版はstore内部の記録形式で、hostは直接読まない（表示はCLIのJSONかdashboardを使う）。
   版の正本はこの索引ではなく、CLIの`--schema --json`出力と各出力の`schema`欄である。
@@ -106,7 +108,7 @@ subagent executor・packet `isolation_contract`・fingerprint境界検証・diff
 
 正典: [ADR 0059](adr/0059-lattice-sensor-identity-and-tool-name-cutover.md)。
 
-- MIT license notice・attribution維持（`sensor/LICENSE`・`sensor/NOTICE`・fork時点upstream `841beea`）
+- MIT license notice・attribution維持（`sensor/LICENSE`・`sensor/NOTICE`・上流同期点の正本は`sensor/UPSTREAM.json`）
 - runtimeは配布物内の`./sensor/dist`だけを直接起動し、外部CLI・外部SDKへfallbackしない
 - index管理の公開入口は`lattice sensor init|sync [path] --json`、MCP入口は`lattice-mcp`
 - project stateは`.lattice/sensor/`だけに作り、別製品のcache/dataを入力・移行元・fallbackとして読まない
@@ -270,7 +272,7 @@ native Windowsでは`HOST_PLATFORM_UNSUPPORTED`を返し、設定やstateへ書�
     `reporting enable --key-id <key_id> [--signer-cwd <dir>] [--url <url>] -- <署名者のargv...>`
     （設定は`${XDG_CONFIG_HOME:-~/.config}/lattice/runtime-error-reporting.json`）。署名者が無ければ`signer_missing`で、
     networkへ触れない。`--key-id`と署名者のargvは対で、無ければ今の署名者を引き継ぐ。dotagentsの設定は読まない。
-    宛先は既定でBugHubのLAN内の受け口（`http://192.168.1.2:39310/api/products/v1/runtime-errors`）。`--url`で差し替える。
+    宛先に既定は無い。`--url`で受け口を指定する。無ければ`not_configured`、不正なら`invalid_url`で、署名者もnetworkも動かさない。
   - Windowsの置き場は、設定が`%LOCALAPPDATA%\Lattice\runtime-error-reporting.json`。Windowsで収集を有効にするのは
     この送信設定で、dotagentsがWindowsで使う設定の置き場は読まない。
   - 端末に秘密は無い（合鍵のfileは読まない）。署名の鍵は認証仲介の中だけにあり、署名者commandを介して使う。

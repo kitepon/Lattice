@@ -336,8 +336,12 @@ function readRequestBody(incoming, maxBytes) {
 
 function hubRuntimeDir(env) {
   const configured = env.LATTICE_HUB_RUNTIME_DIR;
-  return typeof configured === 'string' && path.isAbsolute(configured)
-    ? configured : path.join(homedir(), '.lattice', 'hub');
+  if (configured === undefined || configured === '') return path.join(homedir(), '.lattice', 'hub');
+  // A relative path would read the wrong directory and miss public-visibility.json (hidden projects exposed).
+  if (typeof configured !== 'string' || !path.isAbsolute(configured)) {
+    throw new BridgeHubServerError('LATTICE_HUB_RUNTIME_DIR_INVALID', 'LATTICE_HUB_RUNTIME_DIR must be an absolute path');
+  }
+  return configured;
 }
 
 function hubRuntimePaths(env) {
@@ -486,12 +490,15 @@ const QUARANTINE_KEEP = 3;
  * kept) and read as empty, so the hub keeps serving and terminals register again. A failed
  * move leaves the file; the next read retries.
  */
-async function quarantineRegistry(ref) {
+async function quarantineRegistry(ref, { warningCode = 'LATTICE_BRIDGE_HUB_REGISTRY_QUARANTINED', label = 'registry', strict = false } = {}) {
   // The random tail keeps two moves in the same millisecond from overwriting each other.
   const stamp = `${new Date().toISOString().replace(/[:.]/gu, '-')}-${randomBytes(4).toString('hex')}`;
-  try { await rename(ref, `${ref}.invalid-${stamp}`); } catch { return; }
-  process.emitWarning(`hub registry was invalid and moved aside: ${ref}.invalid-${stamp}`,
-    { code: 'LATTICE_BRIDGE_HUB_REGISTRY_QUARANTINED' });
+  try { await rename(ref, `${ref}.invalid-${stamp}`); } catch (error) {
+    if (!strict || error?.code === 'ENOENT') return;
+    throw new BridgeHubServerError('BRIDGE_HUB_TERMINAL_SECRETS_UNREADABLE', `hub ${label} could not be moved aside: ${ref}`, undefined, error);
+  }
+  process.emitWarning(`hub ${label} was invalid and moved aside: ${ref}.invalid-${stamp}`,
+    { code: warningCode });
   const prefix = `${path.basename(ref)}.invalid-`;
   const names = (await readdir(path.dirname(ref)).catch(() => []))
     .filter((name) => name.startsWith(prefix)).sort().reverse();
@@ -520,15 +527,30 @@ export async function readBridgeHubRegistry({ env = process.env } = {}) {
 const secretDigest = (secret) => createHash('sha256').update(String(secret)).digest('hex');
 const DIGEST = /^[0-9a-f]{64}$/u;
 
-/** Per-terminal secret digests (never the secrets). A missing file is none; an invalid one is read as none and replaced. */
+const validSecretsDocument = (document) => document?.schema === HUB_SECRETS_DOCUMENT_SCHEMA
+  && document.terminals !== null && typeof document.terminals === 'object' && !Array.isArray(document.terminals)
+  && Object.entries(document.terminals).every(([id, value]) => IDENTIFIER_RE.test(id)
+    && value !== null && typeof value === 'object' && !Array.isArray(value) && DIGEST.test(value.secret_digest));
+
+/**
+ * Per-terminal secret digests (never the secrets). Only a missing file is none. A corrupt or invalid
+ * file is quarantined (newest 3 kept) and read as none; any other I/O error throws
+ * BRIDGE_HUB_TERMINAL_SECRETS_UNREADABLE (HTTP 500, not 401/403, so bridges do not reset their identity).
+ */
 export async function readBridgeHubTerminalSecrets({ env = process.env } = {}) {
   const refs = hubRuntimePaths(env);
   let document;
-  try { document = await readJsonDocument(refs.secrets, { schema: HUB_SECRETS_DOCUMENT_SCHEMA, terminals: {} }); } catch { return {}; }
-  const terminals = document?.schema === HUB_SECRETS_DOCUMENT_SCHEMA && document.terminals !== null
-    && typeof document.terminals === 'object' && !Array.isArray(document.terminals) ? document.terminals : {};
-  return Object.fromEntries(Object.entries(terminals)
-    .filter(([id, value]) => IDENTIFIER_RE.test(id) && DIGEST.test(value?.secret_digest)));
+  try { document = await readJsonDocument(refs.secrets, { schema: HUB_SECRETS_DOCUMENT_SCHEMA, terminals: {} }); } catch (error) {
+    if (error?.code !== 'BRIDGE_HUB_REGISTRY_FILE_INVALID') {
+      throw new BridgeHubServerError('BRIDGE_HUB_TERMINAL_SECRETS_UNREADABLE', `hub terminal secrets are unreadable: ${refs.secrets}`, undefined, error);
+    }
+    document = null;
+  }
+  if (document === null || !validSecretsDocument(document)) {
+    await quarantineRegistry(refs.secrets, { warningCode: 'LATTICE_BRIDGE_HUB_SECRETS_QUARANTINED', label: 'terminal secrets', strict: true });
+    return {};
+  }
+  return document.terminals;
 }
 
 export async function writeBridgeHubTerminalSecrets({ env = process.env, terminals }) {
@@ -562,6 +584,7 @@ export async function startBridgeHubServer({
   secretStore: injectedSecretStore = null,
 } = {}) {
   const options = { secretStore: injectedSecretStore };
+  const runtimeDir = hubRuntimePaths(env).root; // throws LATTICE_HUB_RUNTIME_DIR_INVALID before listen
   // fetchImpl is accepted for DI parity with the rest of this codebase's bridge
   // modules (see bridge-server.mjs's resolveUpstream) but this server's proxy
   // path streams via node:http (see handleProjectProxy) so SSE is never
@@ -619,9 +642,10 @@ export async function startBridgeHubServer({
       const cutoff = now().getTime() - ttlMs - BRIDGE_HUB_HEARTBEAT_INTERVAL_MS;
       const retained = entries.filter((entry) => !(Date.parse(entry.last_seen_at) <= cutoff));
       if (retained.length < entries.length) {
+        // Read first: an unreadable secrets file must stop the sweep before the registry is rewritten.
+        const secrets = await secretStore.read();
         await store.write(retained);
         const live = new Set(retained.map((entry) => entry.terminal_id));
-        const secrets = await secretStore.read();
         await secretStore.write(Object.fromEntries(Object.entries(secrets).filter(([id]) => live.has(id))));
       }
     }).catch(() => {
@@ -917,6 +941,7 @@ export async function startBridgeHubServer({
   return Object.freeze({
     host: listenAddress,
     port: actualPort,
+    runtimeDir,
     close: async () => {
       if (closed) return;
       closed = true;

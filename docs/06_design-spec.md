@@ -45,9 +45,9 @@
 | 状態 | 色 | 形（色だけに頼らない） |
 |---|---|---|
 | 未着手 | 面 `--surface-2`＋枠 `--border`（無彩色） | ☐ 空チェックボックス |
-| 作業中 | accent `#2a78d6`（枠2px＋左端バー） | ▶ |
-| 完了 | good `#0ca30c`（マークのみ。面は無彩のまま沈める） | ✅ |
-| blocked | critical `#d03b3b`（枠2px） | ⛔＋reason必須表示 |
+| 作業中 | accent `#1d62b8`（枠2px＋左端バー） | ▶ |
+| 完了 | good `#0a7a0a`（マークのみ。面は無彩のまま沈める） | ✅ |
+| blocked | critical `#b92b2b`（枠2px） | ⛔＋reason必須表示 |
 
 - 完了taskは面を着色しない（済んだものは主張しない）。マークだけgood色。
 - 作業中が視覚上最も強い要素になること（critical pathの装飾より強い）。
@@ -112,8 +112,8 @@
 
 ## 7. 検証
 
-- 上記hexは dataviz reference palette の検証済み値。独自色を足す場合のみ
-  `node scripts/validate_palette.js` を実行して通す（勝手に色を発明しない）。
+- 上記hexは WCAG AA（4.5:1 以上）検証済み値。配色を変える場合は
+  `node --test test/todo-gantt-render.test.mjs` を実行してコントラスト検査を通す（勝手に色を発明しない）。
 - 実装後、実生成HTMLのスクリーンショットで「label衝突・overflow・視覚階層」を目視確認（validatorはlayoutを見ない）。
 
 ## 8. 動的viewer

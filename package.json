@@ -1,6 +1,6 @@
 {
   "name": "@quolu/lattice",
-  "version": "0.136.0",
+  "version": "0.136.1",
   "description": "Schedulability compiler for multi-agent development: observe real code boundaries, refactor the conflicting seam, recompile the plan for parallel execution",
   "author": {
     "name": "Quo / クオ at kitepon.dev",
@@ -48,6 +48,9 @@
     "docs/schemas/lattice.todo_structure_realization.v1.schema.json",
     "docs/schemas/lattice.todo_structure_binding.v1.schema.json",
     "docs/schemas/lattice.run_request.v1.schema.json",
+    "docs/schemas/lattice.run_request.v3.schema.json",
+    "docs/schemas/lattice.run_request.v4.schema.json",
+    "docs/schemas/lattice.run_request.v5.schema.json",
     "docs/schemas/lattice.executor_packet.v1.schema.json",
     "docs/schemas/lattice.executor_receipt.v1.schema.json",
     "docs/schemas/lattice.runtime_adapter_registration_input.v1.schema.json",
