@@ -32,7 +32,7 @@
  *   ④ Node version guard (wave2レビューでのスコープ外発見の修理): this bin
  *      imports `../sensor/dist/mcp/index.js` directly (the launcher: it loads the
  *      engine only for the mode that needs it), bypassing the sensor
- *      CLI's own Node-version guard (sensor/src/bin/sensor.ts, guarding
+ *      CLI's own Node-version guard (sensor/src/bin/node-version-check.ts, guarding
  *      against a Node 25.x V8 turboshaft WASM JIT Zone allocator OOM during
  *      tree-sitter grammar compilation, and a MIN_NODE_MAJOR floor). This
  *      file re-applies the SAME check — reusing thresholds/banners from
