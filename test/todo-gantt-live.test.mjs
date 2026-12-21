@@ -361,10 +361,13 @@ test('明示されたlocalhost shutdown handlerだけをPOSTで起動する', as
   let shutdowns = 0;
   const dashboard = await startTodoGanttDashboardServer({
     registry: createTodoGanttProjectRegistry([]), port: 0,
-    onShutdown: () => { shutdowns += 1; },
+    shutdownSecret: 's'.repeat(32), onShutdown: () => { shutdowns += 1; },
   });
   context.after(() => dashboard.close());
-  const response = await fetch(new URL('/__lattice/shutdown', dashboard.url), { method: 'POST' });
+  await assert.rejects(startTodoGanttDashboardServer({ registry: createTodoGanttProjectRegistry([]), port: 0, onShutdown: () => {} }),
+    /shutdownSecret required/u);
+  const response = await fetch(new URL('/__lattice/shutdown', dashboard.url),
+    { method: 'POST', headers: { 'x-lattice-shutdown-secret': 's'.repeat(32) } });
   assert.equal(response.status, 202);
   assert.deepEqual(await response.json(), {
     schema: 'lattice.todo_dashboard_shutdown.v1', accepted: true,

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import {
+  readRuntimeErrorReportingConfig,
   recordRuntimeError,
   runtimeErrorSafeContext,
   runtimeErrorsDiagnostics,
@@ -704,5 +705,34 @@ nodeTest('CLI: 署名者を設定して有効にした端末では、故障を�
   } finally {
     await intake.close();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+nodeTest('宛先が無い・不正な端末は、署名者もnetworkも走らせず配送状態も書かない（既定の宛先は持たない）', async () => {
+  const workspace = await makeWorkspace(undefined);
+  try {
+    fail(workspace.options, 'run.list', 'ENOENT');
+    const stateDir = path.dirname(workspace.options.storePath);
+    const noDelivery = async () => assert.ok(!(await readdir(stateDir)).some((name) => name.startsWith('runtime-errors-delivery')));
+    for (const call of [reportRuntimeErrors, verifyRuntimeErrorReporting]) {
+      assert.equal((await call(workspace.options)).outcome, 'not_configured');
+      assert.equal((await call({ ...workspace.options, auto: true })).outcome, 'not_configured');
+    }
+    assert.equal(runtimeErrorAutoReportDue(workspace.options), false);
+    assert.deepEqual(await workspace.signerLog(), []);
+    await noDelivery();
+
+    const config = JSON.parse(await readFile(workspace.options.reportingConfigPath, 'utf8'));
+    await writeFile(workspace.options.reportingConfigPath, JSON.stringify({ ...config, url: 'ftp://bad.example/x' }));
+    assert.equal(readRuntimeErrorReportingConfig(workspace.options).url_invalid, true);
+    for (const call of [reportRuntimeErrors, verifyRuntimeErrorReporting]) {
+      assert.equal((await call(workspace.options)).outcome, 'invalid_url');
+    }
+    assert.equal((await reportRuntimeErrors({ ...workspace.options, url: 'not a url' })).outcome, 'invalid_url');
+    assert.equal(runtimeErrorAutoReportDue(workspace.options), false);
+    assert.deepEqual(await workspace.signerLog(), []);
+    await noDelivery();
+  } finally {
+    await rm(workspace.root, { recursive: true, force: true });
   }
 });

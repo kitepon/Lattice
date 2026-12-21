@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { registerRuntimeAdapter, AdapterRegistryError, listRuntimeAdapters } from './runtime-adapter-registry.mjs';
 import path from 'node:path';
 import { isGitSha, explainTodoWitnessSet, synthesizeWitnessRunRequest } from './todo-independence-contracts.mjs';
-import { explainRunRequest, validateRuntimePlan, validateRuntimeBoundaryManifest } from './runtime-contracts.mjs';
+import { explainRunRequest, validateRuntimePlan, validateRuntimeBoundaryManifest, RUN_REQUEST_SCHEMA } from './runtime-contracts.mjs';
 import { collectSensorEvidence } from './sensor-adapter.mjs';
 import { evidenceFromCollectedOutcomes, compileRuntimePlanV1 } from './runtime-front-end.mjs';
 import { digestArtifact } from './artifact-contracts.mjs';
@@ -11,13 +11,13 @@ import { verifySchedulabilityPlanV2 } from './schedulability-verifier-v2.mjs';
 import { COMPILE_RESULT_SCHEMA, CliContractError, VERIFY_RESULT_SCHEMA, readBoundedJson, resolveRepoBinding, resolveRepoRoot } from './runtime-cli-common.mjs';
 
 /**
- * 同梱の`lattice.run_request.v1` JSON Schemaをstdoutへ出す（ADR 0123）。
+ * 同梱の最新run request JSON Schema（`RUN_REQUEST_SCHEMA`）をstdoutへ出す（ADR 0123）。
  * hostがrequestを推測で組まずに済むよう、契約を配布物から直接取れるようにする。
  */
 export async function runRequestSchema({ stdout }) {
-  const schemaUrl = new URL('../docs/schemas/lattice.run_request.v1.schema.json', import.meta.url);
+  const schemaUrl = new URL(`../docs/schemas/${RUN_REQUEST_SCHEMA}.schema.json`, import.meta.url);
   const schema = JSON.parse(await readFile(schemaUrl, 'utf8'));
-  if (schema?.title !== 'lattice.run_request.v1') {
+  if (schema?.title !== RUN_REQUEST_SCHEMA) {
     throw new CliContractError('CONTRACT_VIOLATION', '同梱run_request schemaが不正');
   }
   stdout.write(`${JSON.stringify(schema)}\n`);

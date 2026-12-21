@@ -270,7 +270,7 @@ native Windowsでは`HOST_PLATFORM_UNSUPPORTED`を返し、設定やstateへ書�
     `reporting enable --key-id <key_id> [--signer-cwd <dir>] [--url <url>] -- <署名者のargv...>`
     （設定は`${XDG_CONFIG_HOME:-~/.config}/lattice/runtime-error-reporting.json`）。署名者が無ければ`signer_missing`で、
     networkへ触れない。`--key-id`と署名者のargvは対で、無ければ今の署名者を引き継ぐ。dotagentsの設定は読まない。
-    宛先は既定でBugHubのLAN内の受け口（`http://192.168.1.2:39310/api/products/v1/runtime-errors`）。`--url`で差し替える。
+    宛先に既定は無い。`--url`で受け口を指定する。無ければ`not_configured`、不正なら`invalid_url`で、署名者もnetworkも動かさない。
   - Windowsの置き場は、設定が`%LOCALAPPDATA%\Lattice\runtime-error-reporting.json`。Windowsで収集を有効にするのは
     この送信設定で、dotagentsがWindowsで使う設定の置き場は読まない。
   - 端末に秘密は無い（合鍵のfileは読まない）。署名の鍵は認証仲介の中だけにあり、署名者commandを介して使う。

@@ -18,8 +18,7 @@ holds only public keys. BugHub signs its own 200 replies with ES256 too.
 ## Decision
 
 1. **No secret on the host.** Lattice reads no key file. `runtime-error-reporting.json` carries a signer instead:
-   `signer: { key_id, command: [argv...], cwd: string|null }` and an optional `url` (default: the BugHub LAN intake,
-   `http://192.168.1.2:39310/api/products/v1/runtime-errors`). Set by
+   `signer: { key_id, command: [argv...], cwd: string|null }` and a `url` (no default intake URL: unset is `not_configured`, malformed is `invalid_url`; neither runs the signer or the network). Set by
    `lattice runtime-errors reporting enable --key-id <key_id> [--signer-cwd <dir>] [--url <url>] -- <signer argv...>`.
    `enable` without those flags and `disable` keep the signer already set. Nothing in the file is secret.
 2. **Signing.** Lattice writes `<ts>\n<sha256 hex of the body>` (no trailing newline) to a file in the store's own

@@ -474,3 +474,29 @@ test('a recorded pid now owned by another user (kill-zero EPERM) is not ours: re
   assert.equal(observed.state, 'supervisor_lost');
   assert.equal(observed.child_at_reconciliation, 'absent');
 });
+test('LATTICE_DASHBOARD_PORT invalid warns with the value and fallback port; unset or empty stays silent', async (context) => {
+  const { spawn } = await import('node:child_process');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const daemon = new URL('../bin/lattice-dashboard.mjs', import.meta.url).pathname;
+  const stderrOf = async (port) => {
+    const dir = await mkdtemp(`${tmpdir()}/lattice-dash-port-`);
+    const env = { ...process.env, LATTICE_DASHBOARD_RUNTIME_DIR: dir };
+    if (port === undefined) delete env.LATTICE_DASHBOARD_PORT; else env.LATTICE_DASHBOARD_PORT = port;
+    const child = spawn(process.execPath, [daemon], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    let text = '';
+    child.stderr.on('data', (chunk) => { text += chunk; });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (child.exitCode === null && child.signalCode === null) { // it may already have exited on its own
+      child.kill('SIGKILL');
+      await new Promise((resolve) => child.once('exit', resolve));
+    }
+    await rm(dir, { recursive: true, force: true });
+    return text;
+  };
+  const invalid = await stderrOf('70000');
+  assert.match(invalid, /LATTICE_DASHBOARD_PORT_INVALID/u);
+  assert.match(invalid, /"70000".*using port 0/u);
+  assert.doesNotMatch(await stderrOf(''), /LATTICE_DASHBOARD_PORT_INVALID/u);
+  assert.doesNotMatch(await stderrOf(undefined), /LATTICE_DASHBOARD_PORT_INVALID/u);
+});

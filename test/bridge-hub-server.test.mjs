@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer, request as httpRequest } from 'node:http';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { networkInterfaces, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,7 @@ import test from 'node:test';
 import { applyBridgeHubRegistration } from '../src/bridge-hub-protocol.mjs';
 import { terminalPublicLabel } from '../src/terminal-identity.mjs';
 import {
-  readBridgeHubRegistry, registerSourceAllowed, startBridgeHubServer, writeBridgeHubRegistry,
+  readBridgeHubRegistry, readBridgeHubTerminalSecrets, registerSourceAllowed, startBridgeHubServer, writeBridgeHubRegistry,
 } from '../src/bridge-hub-server.mjs';
 
 function terminalServer(handler) {
@@ -806,4 +806,62 @@ test('an Object.prototype member name as terminal_id is an ordinary new terminal
   context.after(() => hub.close());
   assert.equal((await registerTerminal(hub, { terminal_id: 'constructor' })).status, 200);
   assert.equal((await registerTerminal(hub, { terminal_id: '__proto__' })).status, 400);
+});
+
+async function secretsDir(context) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'lattice-hub-secrets-'));
+  context.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+const GOOD_DIGEST = 'a'.repeat(64);
+
+test('terminal secrets: only a missing file is empty; a valid file is returned as written', async (context) => {
+  const dir = await secretsDir(context);
+  const env = { LATTICE_HUB_RUNTIME_DIR: dir };
+  assert.deepEqual(await readBridgeHubTerminalSecrets({ env }), {});
+  const terminals = { 'terminal-a': { secret_digest: GOOD_DIGEST } };
+  await writeFile(path.join(dir, 'terminal-secrets.json'),
+    JSON.stringify({ schema: 'lattice.bridge_hub_terminal_secrets.v1', terminals }));
+  assert.deepEqual(await readBridgeHubTerminalSecrets({ env }), terminals);
+});
+
+test('terminal secrets: corrupt JSON or one bad entry quarantines the file (newest 3) instead of dropping entries', async (context) => {
+  const dir = await secretsDir(context);
+  const env = { LATTICE_HUB_RUNTIME_DIR: dir };
+  const file = path.join(dir, 'terminal-secrets.json');
+  const warnings = [];
+  const listener = (warning) => warnings.push(warning.code);
+  process.on('warning', listener);
+  context.after(() => process.off('warning', listener));
+  const bodies = ['{not json',
+    JSON.stringify({ schema: 'lattice.bridge_hub_terminal_secrets.v1',
+      terminals: { good: { secret_digest: GOOD_DIGEST }, bad: { secret_digest: 'short' } } }),
+    JSON.stringify({ schema: 'wrong', terminals: {} }), '{not json again'];
+  for (const body of bodies) {
+    await writeFile(file, body);
+    assert.deepEqual(await readBridgeHubTerminalSecrets({ env }), {});
+    await assert.rejects(stat(file), { code: 'ENOENT' });
+  }
+  assert.equal((await readdir(dir)).filter((name) => name.startsWith('terminal-secrets.json.invalid-')).length, 3);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(warnings.includes('LATTICE_BRIDGE_HUB_SECRETS_QUARANTINED'));
+});
+
+test('terminal secrets: an unreadable file is a typed error and is never replaced by an empty store', async (context) => {
+  const dir = await secretsDir(context);
+  await mkdir(path.join(dir, 'terminal-secrets.json')); // reading a directory fails with EISDIR, not ENOENT
+  await assert.rejects(readBridgeHubTerminalSecrets({ env: { LATTICE_HUB_RUNTIME_DIR: dir } }),
+    { code: 'BRIDGE_HUB_TERMINAL_SECRETS_UNREADABLE' });
+  assert.ok((await stat(path.join(dir, 'terminal-secrets.json'))).isDirectory());
+});
+
+test('LATTICE_HUB_RUNTIME_DIR: relative paths fail before listen; an absolute path is reported as runtimeDir', async (context) => {
+  await assert.rejects(startBridgeHubServer({ allowedHosts: new Set(['127.0.0.1']), registryStore: memoryRegistryStore(),
+    env: { LATTICE_HUB_RUNTIME_DIR: 'relative/hub' } }), { code: 'LATTICE_HUB_RUNTIME_DIR_INVALID' });
+  const dir = await secretsDir(context);
+  const hub = await startBridgeHubServer({ allowedHosts: new Set(['127.0.0.1']), registryStore: memoryRegistryStore(),
+    env: { LATTICE_HUB_RUNTIME_DIR: dir } });
+  context.after(() => hub.close());
+  assert.equal(hub.runtimeDir, dir);
 });

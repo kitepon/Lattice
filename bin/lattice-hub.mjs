@@ -63,7 +63,7 @@ try {
 }
 
 process.stdout.write(`${JSON.stringify({
-  schema: 'lattice.hub_daemon_started.v1', host: hub.host, port: hub.port,
+  schema: 'lattice.hub_daemon_started.v1', host: hub.host, port: hub.port, runtime_dir: hub.runtimeDir,
   allowed_hosts: [...allowedHosts].sort((left, right) => left.localeCompare(right, 'en')),
 })}\n`);
 

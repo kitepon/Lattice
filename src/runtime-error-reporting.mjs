@@ -46,8 +46,6 @@ const RESULT_SCHEMA = 'lattice.runtime_error_report_result.v1';
 const STATUS_SCHEMA = 'lattice.runtime_error_reporting_status.v1';
 const DELIVERY_SCHEMA = 'lattice.runtime_error_delivery.v1';
 const PRODUCT_ID = 'lattice';
-// BugHubの製品報告の受け口（LAN内。製品共通の1本）。設定の`url`で差し替えられる。
-const DEFAULT_INTAKE_URL = 'http://192.168.1.2:39310/api/products/v1/runtime-errors';
 // BugHubの応答用公開鍵（ES256）。BugHubの応答署名はこの鍵でだけ確かめる。鍵が替わる時は新版を出す。
 const BUGHUB_RESPONSE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEX+kilvDhn190l4Z+iR5J4KusmOSJ
@@ -66,7 +64,7 @@ const MIN_ATTEMPT_INTERVAL_MS = 60_000;
 const RETRY_INTERVAL_MS = 60 * 60_000;
 const REJECTION_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const OUTCOMES = Object.freeze(['delivered', 'nothing_pending', 'disabled', 'unsupported', 'signer_missing',
-  'signer_refused', 'signer_failed', 'throttled', 'rejected', 'unconfirmed', 'store_unavailable']);
+  'not_configured', 'invalid_url', 'signer_refused', 'signer_failed', 'throttled', 'rejected', 'unconfirmed', 'store_unavailable']);
 
 const plain = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const exact = (value, keys) => Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
@@ -312,7 +310,7 @@ async function sendReport(config, snapshot, options, beforePost) {
   const signed = await signWithSigner(config.signer, reportSigningText(ts, bodyBytes), options);
   if (signed.sig === undefined) return { outcome: signed.outcome, reason: signed.reason, http_status: null };
 
-  const url = new URL(options.url ?? config.url ?? DEFAULT_INTAKE_URL);
+  const url = new URL(options.url ?? config.url); // urlGate already proved one valid URL exists
   beforePost?.();
   const response = await post(url, {
     'Content-Type': 'application/json',
@@ -334,6 +332,13 @@ async function sendReport(config, snapshot, options, beforePost) {
   return { outcome: response.status >= 500 ? 'unconfirmed' : 'rejected', reason: code, http_status: response.status };
 }
 
+/** 宛先が無い・不正なら、署名者を走らせる前に返す結果。既定の宛先は持たない。無ければnull。 */
+function urlGate(config, options) {
+  if (options.url !== undefined) return validReportingUrl(options.url) ? null : 'invalid_url';
+  if (config.url_invalid === true) return 'invalid_url';
+  return config.url == null ? 'not_configured' : null;
+}
+
 /**
  * 未受領の記録を1回送る。`options.auto`の時だけ送る時機の制限を見る（手で打った`report`は見ない
  * ——多すぎればBugHubが429で断る）。戻り値に秘密・key_id・宛先は入れない。
@@ -343,6 +348,8 @@ export async function reportRuntimeErrors(options = {}) {
   if (!runtimeErrorReportingEnabled(options)) return result('disabled');
   const config = readRuntimeErrorReportingConfig(options);
   if (!config?.signer) return result('signer_missing');
+  const gate = urlGate(config, options);
+  if (gate !== null) return result(gate);
 
   let pending;
   let delivery;
@@ -418,6 +425,8 @@ export async function verifyRuntimeErrorReporting(options = {}) {
   if (!runtimeErrorReportingEnabled(options)) return result('disabled');
   const config = readRuntimeErrorReportingConfig(options);
   if (!config?.signer) return result('signer_missing');
+  const gate = urlGate(config, options);
+  if (gate !== null) return result(gate);
   const answer = await sendReport(config, { runtime_errors: [], resolutions: [] }, options);
   if (answer.outcome === 'accepted') return result('verified', { http_status: 200 });
   return result(answer.outcome, { reason: answer.reason, http_status: answer.http_status });
@@ -433,7 +442,8 @@ export function runtimeErrorAutoReportDue(options = {}) {
     const diagnostics = runtimeErrorsDiagnostics(options);
     if (diagnostics.status !== 'ready' || diagnostics.pending_count === 0) return false;
     if (throttleReason(options, readDelivery(options), diagnostics.high_watermark) !== null) return false;
-    return readRuntimeErrorReportingConfig(options)?.signer != null;
+    const config = readRuntimeErrorReportingConfig(options);
+    return config?.signer != null && urlGate(config, options) === null;
   } catch {
     return false;
   }

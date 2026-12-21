@@ -189,7 +189,7 @@ export async function serveGantt({ repoRoot, port, stdout, env, scope = DEFAULT_
   let stop;
   const stopped = new Promise((resolve) => { stop = resolve; });
   const { live, planKeys } = await startTodoGanttDisplayLive({
-    repoRoot, port, env, scope, onShutdown: process.platform === 'win32' ? stop : null,
+    repoRoot, port, env, scope, onShutdown: null, // no HTTP shutdown: stop is SIGINT/SIGTERM only (SEC-164)
   });
   const result = { schema: 'lattice.todo_gantt_live_result.v3', project_id: live.projectId,
     resource_scope: 'project', selection_scope: scope,

@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import test from 'node:test';
+
+import { RUN_REQUEST_SCHEMAS } from '../src/runtime-contracts.mjs';
 
 // 配布物の`files`はschemaを個別列挙する。CLIが`docs/schemas/`から読むschemaを1つでも
 // 列挙し忘れると、repo内では通るのにglobal installでは読み込みに失敗する——0.36.0で
 // 実際に踏んだ（`todo revise-phase --schema --json`がINTERNAL_FAILUREになった）。
 // 参照側の表と配布リストの一致を機械で強制し、publish前に気づけるようにする。
 test('CLIが読むschemaはすべて配布物のfilesへ列挙されている', async () => {
-  const [pkg, todoCli, projectCli, runtimeCli] = await Promise.all([
+  const srcDir = new URL('../src/', import.meta.url);
+  const sources = await Promise.all((await readdir(srcDir)).filter((name) => name.endsWith('.mjs'))
+    .map((name) => readFile(new URL(name, srcDir), 'utf8')));
+  const [pkg, todoCli] = await Promise.all([
     readFile(new URL('../package.json', import.meta.url), 'utf8').then(JSON.parse),
     readFile(new URL('../src/todo-cli-core.mjs', import.meta.url), 'utf8'),
-    readFile(new URL('../src/project-cli.mjs', import.meta.url), 'utf8'),
-    readFile(new URL('../src/runtime-cli.mjs', import.meta.url), 'utf8'),
   ]);
   const listed = new Set(pkg.files.filter((entry) => entry.startsWith('docs/schemas/')));
 
@@ -21,10 +25,11 @@ test('CLIが読むschemaはすべて配布物のfilesへ列挙されている', 
     referenced.add(`docs/schemas/${file}`);
   }
   // 版番号をURLへ埋める入口は、受理する全版を明示的に数え上げる。
-  for (const version of [1, 2, 3]) {
+  for (const version of [1, 2, 3, 4, 5, 6, 7]) {
     referenced.add(`docs/schemas/lattice.plan_create_input.v${version}.schema.json`);
   }
-  for (const source of [projectCli, runtimeCli]) {
+  for (const schema of RUN_REQUEST_SCHEMAS) referenced.add(`docs/schemas/${schema}.schema.json`);
+  for (const source of sources) {
     for (const [, ref] of source.matchAll(/docs\/schemas\/([a-z0-9._]+\.schema\.json)/gu)) {
       referenced.add(`docs/schemas/${ref}`);
     }
