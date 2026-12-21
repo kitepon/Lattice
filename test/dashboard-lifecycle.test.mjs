@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { createLifecycleRun, LIFECYCLE_MAX_RUNS, readLifecycleRuns, recordLifecyclePhase,
@@ -478,9 +478,9 @@ test('LATTICE_DASHBOARD_PORT invalid warns with the value and fallback port; uns
   const { spawn } = await import('node:child_process');
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
-  const daemon = new URL('../bin/lattice-dashboard.mjs', import.meta.url).pathname;
+  const daemon = fileURLToPath(new URL('../bin/lattice-dashboard.mjs', import.meta.url));
   const stderrOf = async (port) => {
-    const dir = await mkdtemp(`${tmpdir()}/lattice-dash-port-`);
+    const dir = await mkdtemp(path.join(tmpdir(), 'lattice-dash-port-'));
     const env = { ...process.env, LATTICE_DASHBOARD_RUNTIME_DIR: dir };
     if (port === undefined) delete env.LATTICE_DASHBOARD_PORT; else env.LATTICE_DASHBOARD_PORT = port;
     const child = spawn(process.execPath, [daemon], { env, stdio: ['ignore', 'ignore', 'pipe'] });
