@@ -13,6 +13,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { resolveGitExecutable } from './git-process.mjs';
 import { mkdir, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -73,7 +74,7 @@ export async function ensureScriptedWorktree({ repoRoot, runDir, packet } = {}) 
     if (error?.code !== 'ENOENT') throw error;
   }
   await mkdir(path.dirname(worktreePath), { recursive: true, mode: 0o700 });
-  await run('git', ['worktree', 'add', '--detach', worktreePath, packet.base_sha], repoRoot);
+  await run(resolveGitExecutable(), ['worktree', 'add', '--detach', worktreePath, packet.base_sha], repoRoot);
   return realpath(worktreePath);
 }
 
@@ -87,14 +88,14 @@ export async function removeScriptedWorktrees({ repoRoot, runDir } = {}) {
   if (typeof repoRoot !== 'string' || repoRoot.length === 0) fail('repoRootが不正');
   if (typeof runDir !== 'string' || runDir.length === 0) fail('runDirが不正');
   const root = path.join(runDir, 'worktrees');
-  const listed = await run('git', ['worktree', 'list', '--porcelain'], repoRoot);
+  const listed = await run(resolveGitExecutable(), ['worktree', 'list', '--porcelain'], repoRoot);
   const residual = [];
   for (const line of listed.toString('utf8').split('\n')) {
     if (!line.startsWith('worktree ')) continue;
     const target = line.slice('worktree '.length);
     if (target !== root && !target.startsWith(`${root}${path.sep}`)) continue;
     try {
-      await run('git', ['worktree', 'remove', '--force', target], repoRoot);
+      await run(resolveGitExecutable(), ['worktree', 'remove', '--force', target], repoRoot);
     } catch {
       residual.push(target);
     }

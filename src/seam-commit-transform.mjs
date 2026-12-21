@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { GIT_SHA1, execFileAsync, git, safeRelative } from './seam-commit-shared.mjs';
 import { seamRefFor } from './seam-ref.mjs';
+import { resolveGitExecutable } from './git-process.mjs';
 
 /**
  * 採用された変換をcommitへ確定し、そのshaを返す。
@@ -68,7 +69,7 @@ export async function commitSeamTransform({
     .then((stdout) => stdout.trim())
     .catch(() => '');
   if (GIT_SHA1.test(existing) && existing !== commitSha) {
-    const chained = await execFileAsync('git', ['merge-base', '--is-ancestor', existing, baseSha], {
+    const chained = await execFileAsync(resolveGitExecutable(), ['merge-base', '--is-ancestor', existing, baseSha], {
       cwd: repoRoot, encoding: 'utf8',
     }).then(() => true).catch(() => false);
     if (!chained) {

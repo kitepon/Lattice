@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { resolveExecutableFromPath } from './git-process.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -37,7 +38,7 @@ export async function observeWindowsWorkerProcess(pid) {
   }
   const filter = JSON.stringify(`ProcessId=${pid}`);
   const script = `Get-CimInstance Win32_Process -Filter ${filter} | Select-Object ProcessId,CommandLine,CreationDate | ConvertTo-Json -Compress`;
-  const { stdout } = await execFileAsync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+  const { stdout } = await execFileAsync(resolveExecutableFromPath('pwsh.exe'), ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8',
   });
   const row = JSON.parse(stdout.trim() || 'null');

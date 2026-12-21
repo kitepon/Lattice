@@ -22,6 +22,7 @@
 import { execFile } from 'node:child_process';
 
 import { normalizeBridgeHubUrl } from './bridge-config.mjs';
+import { resolveExecutableFromPath } from './git-process.mjs';
 
 export const REGISTRAR_RESULT_SCHEMA = 'lattice.bridge_registrar_result.v1';
 
@@ -58,6 +59,15 @@ export function bridgeRegistrarSettings(env = process.env) {
   return Object.freeze({ host, script });
 }
 
+// Bare `ssh` would be searched in the cwd first on Windows; resolve it from absolute PATH entries.
+function resolvedExecFile(env) {
+  return (name, args, options, callback) => {
+    let file;
+    try { file = resolveExecutableFromPath(name, { env }); } catch (error) { callback(error, '', ''); return undefined; }
+    return execFile(file, args, options, callback);
+  };
+}
+
 function runSsh({ host, script, port, timeoutMs, runner }) {
   const args = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, script, String(port)];
   return new Promise((resolve) => {
@@ -77,7 +87,7 @@ function runSsh({ host, script, port, timeoutMs, runner }) {
  * is returned typed so callers surface it instead of swallowing it.
  */
 export async function registerBridgeUpstream({
-  port, env = process.env, timeoutMs = DEFAULT_TIMEOUT_MS, runner = execFile,
+  port, env = process.env, timeoutMs = DEFAULT_TIMEOUT_MS, runner = resolvedExecFile(env),
 } = {}) {
   if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
     throw new BridgeRegistrarError('BRIDGE_REGISTRAR_INVALID', 'registration port is invalid', { port });

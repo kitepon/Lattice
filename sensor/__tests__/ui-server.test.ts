@@ -30,6 +30,7 @@ import {
   startUiServer,
   type UiServerHandle,
 } from '../src/ui-server';
+import { resolveCmdExecutable } from '../src/git-process';
 
 interface Response {
   status: number;
@@ -543,7 +544,7 @@ describe('browserOpenCommand', () => {
     expect(browserOpenCommand('http://x', 'darwin')).toEqual({ command: 'open', args: ['http://x'] });
     expect(browserOpenCommand('http://x', 'linux')).toEqual({ command: 'xdg-open', args: ['http://x'] });
     expect(browserOpenCommand('http://x', 'win32')).toEqual({
-      command: 'cmd',
+      command: resolveCmdExecutable(),
       args: ['/c', 'start', '', 'http://x'],
     });
   });
@@ -556,7 +557,7 @@ describe('browserOpenCommand', () => {
     // Windows routes the override through cmd so a `.cmd`/`.bat` shim — which
     // CreateProcess cannot launch directly — still works.
     expect(browserOpenCommand('http://x', 'win32', 'C:\\tools\\open.cmd')).toEqual({
-      command: 'cmd',
+      command: resolveCmdExecutable(),
       args: ['/c', 'C:\\tools\\open.cmd', 'http://x'],
     });
     for (const off of ['none', 'NONE', '0', 'false', 'off', '', '  ']) {

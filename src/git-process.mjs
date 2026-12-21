@@ -17,17 +17,17 @@ import path from 'node:path';
 const resolved = new Map();
 
 /**
- * Absolute path of git, from the absolute entries of PATH only (empty, '.', relative and drive-relative 'C:foo'
- * entries are skipped, so cwd is never searched). Throws ENOENT; never falls back to the bare name.
+ * Absolute path of the executable `name`, from the absolute entries of PATH only (empty, '.', relative and
+ * drive-relative 'C:foo' entries are skipped, so cwd is never searched). Throws ENOENT; never falls back to the
+ * bare name. On win32 only .exe and .com are tried (a .cmd/.bat cannot be started without a shell).
  * `platform` and `isFile` are seams for tests.
  */
-export function resolveGitExecutable({ env = process.env, platform = process.platform, isFile } = {}) {
+export function resolveExecutableFromPath(name, { env = process.env, platform = process.platform, isFile } = {}) {
   const win = platform === 'win32';
   const api = win ? path.win32 : path.posix;
   const read = (name) => (win ? env[Object.keys(env).find((key) => key.toLowerCase() === name.toLowerCase())] : env[name]) ?? '';
   const pathValue = read('PATH');
-  const pathExt = win ? read('PATHEXT') : '';
-  const key = `${platform}\0${pathValue}\0${pathExt}`;
+  const key = `${platform}\0${name}\0${pathValue}`;
   if (isFile === undefined && resolved.has(key)) return resolved.get(key);
   const exists = isFile ?? ((file) => {
     try {
@@ -36,9 +36,7 @@ export function resolveGitExecutable({ env = process.env, platform = process.pla
       return true;
     } catch { return false; }
   });
-  const names = win
-    ? [...new Set(['.exe', '.com', ...pathExt.toLowerCase().split(';').filter(Boolean), '.cmd', '.bat'])].map((ext) => `git${ext}`)
-    : ['git'];
+  const names = win && !/\.(?:exe|com)$/iu.test(name) ? [`${name}.exe`, `${name}.com`] : [name];
   for (const raw of pathValue.split(api.delimiter)) {
     const dir = win ? raw.trim().replace(/^"(.*)"$/u, '$1') : raw;
     if (dir === '' || dir === '.' || !api.isAbsolute(dir)) continue;
@@ -49,7 +47,12 @@ export function resolveGitExecutable({ env = process.env, platform = process.pla
       return candidate;
     }
   }
-  throw Object.assign(new Error('spawn git ENOENT: no git executable in the absolute PATH entries'), { code: 'ENOENT' });
+  throw Object.assign(new Error(`spawn ${name} ENOENT: no ${name} executable in the absolute PATH entries`), { code: 'ENOENT' });
+}
+
+/** Absolute path of git (see resolveExecutableFromPath). */
+export function resolveGitExecutable(options) {
+  return resolveExecutableFromPath('git', options);
 }
 
 /** execFileSync('git', ...) の置き換え。windowsHide を常に付ける。 */

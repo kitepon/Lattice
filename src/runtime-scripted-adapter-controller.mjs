@@ -35,6 +35,7 @@ import { captureWorktreeDiff } from './runtime-diff-observer.mjs';
 import { validateSupervisorWriteGate } from './runtime-gate-store.mjs';
 import { observeManagedProcessStartIdentity } from './runtime-managed-supervisor.mjs';
 import { scriptedWorktreeId, scriptedWorktreePath } from './runtime-scripted-worktree.mjs';
+import { resolveGitExecutable } from './git-process.mjs';
 
 // Protects memory from an oversized external adapter document.
 const MAX_DOCUMENT_BYTES = 8_388_608;
@@ -226,7 +227,7 @@ async function requireSafeTarget(repoRoot, relativePath) {
 
 async function basePathExists(repoRoot, baseSha, relativePath) {
   try {
-    await execFileAsync('git', ['cat-file', '-e', `${baseSha}:${relativePath}`], {
+    await execFileAsync(resolveGitExecutable(), ['cat-file', '-e', `${baseSha}:${relativePath}`], {
       cwd: repoRoot,
       encoding: 'utf8',
     });

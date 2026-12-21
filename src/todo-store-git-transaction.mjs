@@ -7,6 +7,7 @@ import {
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { resolveGitExecutable } from './git-process.mjs';
 import { settleTodoOperation } from './todo-store.mjs';
 import { selfDigest } from './runtime-contracts.mjs';
 import { LOCK_WAIT_MS, StoreLockError, holdStoreLocks } from './store-lock.mjs';
@@ -40,9 +41,10 @@ function fail(code, message, detail = {}) {
 
 async function git(repoRoot, args, { env = process.env, allowExitCodes = [0], maxBuffer = Infinity } = {}) {
   try {
-    const result = await execFileAsync('git', args, {
+    const result = await execFileAsync(resolveGitExecutable({ env }), args, {
       cwd: repoRoot,
       env,
+      windowsHide: true,
       encoding: 'buffer',
       maxBuffer,
     });

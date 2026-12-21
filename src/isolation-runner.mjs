@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { resolveGitExecutable } from './git-process.mjs';
 
 function run(command, args, { cwd, allowExitCodes = [0], env } = {}) {
   return new Promise((resolve, reject) => {
@@ -103,7 +104,7 @@ async function rejectUnsafeEntry(worktreePath, baseSha, changedPath) {
       if (error?.code !== 'ENOENT') throw error;
     }
   }
-  const tree = await run('git', ['ls-tree', '-z', baseSha, '--', changedPath], { cwd: worktreePath });
+  const tree = await run(resolveGitExecutable(), ['ls-tree', '-z', baseSha, '--', changedPath], { cwd: worktreePath });
   if (tree.stdout.length > 0) {
     const mode = tree.stdout.toString('utf8').slice(0, 6);
     if (mode === '120000') throw new Error(`symlink change is not allowed: ${changedPath}`);
@@ -113,15 +114,15 @@ async function rejectUnsafeEntry(worktreePath, baseSha, changedPath) {
 }
 
 async function buildPatch(worktreePath, changedPaths) {
-  const tracked = await run('git', ['diff', '--binary', 'HEAD'], { cwd: worktreePath });
+  const tracked = await run(resolveGitExecutable(), ['diff', '--binary', 'HEAD'], { cwd: worktreePath });
   const parts = [tracked.stdout];
   for (const changedPath of changedPaths) {
-    const trackedPath = await run('git', ['ls-files', '--error-unmatch', '--', changedPath], {
+    const trackedPath = await run(resolveGitExecutable(), ['ls-files', '--error-unmatch', '--', changedPath], {
       cwd: worktreePath,
       allowExitCodes: [0, 1],
     });
     if (trackedPath.code === 0) continue;
-    const added = await run('git', ['diff', '--binary', '--no-index', '--', '/dev/null', changedPath], {
+    const added = await run(resolveGitExecutable(), ['diff', '--binary', '--no-index', '--', '/dev/null', changedPath], {
       cwd: worktreePath,
       allowExitCodes: [0, 1],
     });
@@ -155,7 +156,7 @@ async function expandMountAncestors(worktreePath, paths, mountedEntries) {
 
 async function captureSnapshot(worktreePath, baseSha, allowedPaths, mountedEntries = []) {
   const mounted = new Set(mountedEntries);
-  const reported = statusPaths((await run('git', [
+  const reported = statusPaths((await run(resolveGitExecutable(), [
     'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching',
   ], { cwd: worktreePath })).stdout);
   const changedPaths = (await expandMountAncestors(worktreePath, reported, [...mounted]))
@@ -236,9 +237,9 @@ async function protectedFingerprint(repoRoot) {
 
 async function captureSourceState(repoRoot) {
   const [head, visibleStatus, ignoredStatus, protectedContent] = await Promise.all([
-    run('git', ['rev-parse', 'HEAD'], { cwd: repoRoot }),
-    run('git', ['status', '--porcelain=v1', '-z'], { cwd: repoRoot }),
-    run('git', [
+    run(resolveGitExecutable(), ['rev-parse', 'HEAD'], { cwd: repoRoot }),
+    run(resolveGitExecutable(), ['status', '--porcelain=v1', '-z'], { cwd: repoRoot }),
+    run(resolveGitExecutable(), [
       'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching',
     ], { cwd: repoRoot }),
     protectedFingerprint(repoRoot),
@@ -320,7 +321,7 @@ export async function runIsolatedTransform({ repoRoot, baseRef, allowedPaths, tr
       + `${entries.join(' | ')} :: 変換は既知のbaseに対して測る。commitするか、`
       + 'gitが無視するpathへ退避してから再実行する');
   }
-  const baseSha = (await run('git', ['rev-parse', '--verify', `${baseRef}^{commit}`], { cwd: repoRoot })).stdout.toString('utf8').trim();
+  const baseSha = (await run(resolveGitExecutable(), ['rev-parse', '--verify', `${baseRef}^{commit}`], { cwd: repoRoot })).stdout.toString('utf8').trim();
   const worktreePath = await mkdtemp(path.join(os.tmpdir(), 'lattice-isolated-transform-'));
   let added = false;
   let primaryError;
@@ -329,7 +330,7 @@ export async function runIsolatedTransform({ repoRoot, baseRef, allowedPaths, tr
   let sourceInvariant;
   const verifications = [];
   try {
-    await run('git', ['worktree', 'add', '--detach', worktreePath, baseSha], { cwd: repoRoot });
+    await run(resolveGitExecutable(), ['worktree', 'add', '--detach', worktreePath, baseSha], { cwd: repoRoot });
     added = true;
     for (const { entry, target } of mounts) {
       // 保護pathへはmountさせない。そこを許すと、変更をsnapshotから隠す口になる。
@@ -382,7 +383,7 @@ export async function runIsolatedTransform({ repoRoot, baseRef, allowedPaths, tr
   }
   let cleanupError;
   try {
-    if (added) await run('git', ['worktree', 'remove', '--force', worktreePath], { cwd: repoRoot });
+    if (added) await run(resolveGitExecutable(), ['worktree', 'remove', '--force', worktreePath], { cwd: repoRoot });
     await rm(worktreePath, { recursive: true, force: true });
   } catch (error) {
     cleanupError = new Error(`cleanup failed: ${error.message}`);

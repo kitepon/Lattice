@@ -34,6 +34,7 @@ import {
   validateStagedWriteLease,
   verifyCentralWriteGate,
 } from './runtime-controller-protocol.mjs';
+import { resolveGitExecutable } from './git-process.mjs';
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const ID = /^[0-9A-Za-z](?:[0-9A-Za-z._-]{0,127})$/;
@@ -127,7 +128,7 @@ export async function canonicalRepositoryFingerprint(repoRoot) {
     ['status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching'],
     ['for-each-ref', '--format=%(refname) %(objectname)'],
   ]) {
-    const { stdout } = await execFileAsync('git', args, {
+    const { stdout } = await execFileAsync(resolveGitExecutable(), args, {
       cwd: repoRoot, encoding: 'utf8', maxBuffer: Infinity,
     });
     parts.push(stdout);

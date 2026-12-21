@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
+import { resolveExecutableFromPath } from './git-process.mjs';
+
 const execute = promisify(execFile);
 
 /**
@@ -24,7 +26,7 @@ export async function observeDashboardProcess(pid) {
       return { pid, birth: `linux:${boot.trim()}:${fields[19]}` };
     }
     const { stdout } = process.platform === 'win32'
-      ? await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      ? await execute(resolveExecutableFromPath('pwsh.exe'), ['-NoProfile', '-NonInteractive', '-Command',
         `[System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToUniversalTime().ToFileTimeUtc()`],
       { encoding: 'utf8', timeout: 5_000, windowsHide: true })
       : await execute('/bin/ps', ['-o', 'lstart=', '-p', String(pid)],
@@ -59,7 +61,7 @@ export async function terminateOwnedWindowsDashboard(identity, exitCode = 1) {
       { code: 'DASHBOARD_CHILD_IDENTITY_UNAVAILABLE' });
   }
   const script = fileURLToPath(new URL('./dashboard-windows-process-control.ps1', import.meta.url));
-  const { stdout } = await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', script,
+  const { stdout } = await execute(resolveExecutableFromPath('pwsh.exe'), ['-NoProfile', '-NonInteractive', '-File', script,
     '-ChildPid', String(identity.pid), '-BirthFileTime', identity.birth, '-RequestedExitCode', String(exitCode)],
   { encoding: 'utf8', timeout: 12_000, windowsHide: true, maxBuffer: 16_384 });
   const result = JSON.parse(stdout.trim());

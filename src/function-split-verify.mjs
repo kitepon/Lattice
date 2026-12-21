@@ -14,6 +14,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { runIsolatedTransform } from './isolation-runner.mjs';
+import { resolveGitExecutable } from './git-process.mjs';
 import { computeSeamCostProfile } from './seam-cost.mjs';
 import { buildOutputMounts, detectSeveredReferences } from './seam-apply.mjs';
 import { compareExportSurface } from './seam-verification.mjs';
@@ -39,7 +40,7 @@ class InputError extends Error {
   }
 }
 
-const git = async (repoRoot, args, options = {}) => (await execFileAsync('git', args, {
+const git = async (repoRoot, args, options = {}) => (await execFileAsync(resolveGitExecutable({ env: options.env }), args, {
   cwd: repoRoot, encoding: 'utf8', maxBuffer: Infinity, ...options,
 })).stdout;
 
