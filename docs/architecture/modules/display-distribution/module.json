@@ -42,6 +42,7 @@
     "test/dashboard-lifecycle.test.mjs",
     "test/todo-dashboard-stale-prune.test.mjs",
     "test/bridge-hub-server.test.mjs",
+    "test/todo-gantt-display.test.mjs",
     "test/todo-gantt-focus-plan.test.mjs",
     "test/todo-gantt-live.test.mjs",
     "test/todo-gantt-nested.test.mjs",

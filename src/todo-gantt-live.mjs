@@ -300,12 +300,26 @@ export async function startTodoGanttDashboardServer({
   const sharedRender = shareInFlight();
   const sharedHead = shareInFlight();
   let closed = false;
+  // Live page cache (Security flag: cache). One entry per (project, language, surface), valid only for the head it was
+  // rendered at: a page for the public hub or another language is never served to a different asker, and a head change,
+  // a removed project or close() drops every entry of the project at once.
+  const pageCache = new Map();
+  const pageKey = (projectId, surface) => JSON.stringify([projectId, surface.english ? 'en' : 'ja', surface.hub ? 'public-hub' : 'local']);
+  const evictPages = (projectId) => {
+    for (const [key, entry] of pageCache) if (entry.projectId === projectId) pageCache.delete(key);
+  };
+  const noteHead = (projectId, head) => {
+    if (lastHeads.get(projectId) !== head) evictPages(projectId);
+    lastHeads.set(projectId, head);
+  };
   const reconcileClients = () => {
     const active = new Set(registry.list().map(({ projectId }) => projectId));
+    for (const { projectId } of [...pageCache.values()]) if (!active.has(projectId)) evictPages(projectId);
     for (const [projectId, clients] of clientsByProject) {
       if (active.has(projectId)) continue;
       for (const client of clients) client.end();
       clientsByProject.delete(projectId);
+      evictPages(projectId);
       lastHeads.delete(projectId);
       lastHeartbeats.delete(projectId);
     }
@@ -389,7 +403,7 @@ export async function startTodoGanttDashboardServer({
         request.on('close', () => clientsByProject.get(project.projectId)?.delete(response));
         try {
           const head = await sharedHead(project.projectId, project.readHead);
-          lastHeads.set(project.projectId, head);
+          noteHead(project.projectId, head);
           if (!lastHeartbeats.has(project.projectId)) lastHeartbeats.set(project.projectId, Date.now());
           sendEvent(response, 'state', ++eventId, { head_digest: head });
         } catch (error) {
@@ -399,18 +413,35 @@ export async function startTodoGanttDashboardServer({
         }
         return;
       }
-      const rendered = await sharedRender(project.projectId, () => project.render({
-        projectId: project.projectId,
-        displayName: project.displayName,
-      }));
-      lastHeads.set(project.projectId, rendered.head_digest);
-      // 外部ペイン設定は描画のたびにrender側が読み直す。差した／外した側は再起動を要さない。
-      const html = liveHtml(rendered.html, rendered.head_digest,
-        `${projectPath(project.projectId)}events`, rendered.external_pane ?? null,
-        rendered.banner_html ?? null, surface);
+      const key = pageKey(project.projectId, surface);
+      let entry = null;
+      try {
+        // The cached page is served only while the project's head is still the one it was drawn at (and the name is unchanged).
+        const head = await sharedHead(project.projectId, project.readHead);
+        const cached = pageCache.get(key);
+        if (cached !== undefined && cached.head === head && cached.displayName === project.displayName) entry = cached;
+      } catch { /* no current head to compare: draw the page below, which reports its own failure */ }
+      if (entry === null) {
+        const rendered = await sharedRender(project.projectId, () => project.render({
+          projectId: project.projectId,
+          displayName: project.displayName,
+        }));
+        noteHead(project.projectId, rendered.head_digest);
+        // 外部ペイン設定は描画のたびにrender側が読み直す。差した／外した側は再起動を要さない。
+        const html = liveHtml(rendered.html, rendered.head_digest,
+          `${projectPath(project.projectId)}events`, rendered.external_pane ?? null,
+          rendered.banner_html ?? null, surface);
+        entry = { projectId: project.projectId, head: rendered.head_digest, displayName: project.displayName,
+          externalPaneKey: JSON.stringify(rendered.external_pane ?? null), html, gzip: null };
+      }
       // F1: the page is several MB on a large chart and about 1/20 gzipped; the hub hop is a real network.
       const compressed = acceptsGzip(request.headers['accept-encoding']);
-      const body = compressed ? await gzipAsync(html) : html;
+      if (compressed) entry.gzip ??= await gzipAsync(entry.html);
+      const body = compressed ? entry.gzip : entry.html;
+      // Keep it only if nothing moved while it was compressed.
+      if (!closed && registry.get(project.projectId) !== null && lastHeads.get(project.projectId) === entry.head) {
+        pageCache.set(key, entry);
+      }
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store', 'x-content-type-options': 'nosniff', vary: 'accept-encoding',
         ...(compressed ? { 'content-encoding': 'gzip' } : {}) });
@@ -439,7 +470,7 @@ export async function startTodoGanttDashboardServer({
         try {
           const head = await sharedHead(project.projectId, project.readHead);
           if (lastHeads.get(project.projectId) !== head) {
-            lastHeads.set(project.projectId, head);
+            noteHead(project.projectId, head);
             for (const client of clients) sendEvent(client, 'state', ++eventId, { head_digest: head });
           }
           const now = Date.now();
@@ -464,6 +495,7 @@ export async function startTodoGanttDashboardServer({
     unsubscribe();
     for (const clients of clientsByProject.values()) for (const client of clients) client.end();
     clientsByProject.clear();
+    pageCache.clear();
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   };
   return Object.freeze({

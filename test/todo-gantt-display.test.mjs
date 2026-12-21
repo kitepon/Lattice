@@ -486,7 +486,9 @@ test('verified Store whose task narrative line is gone: 200 with a banner naming
   });
   const served = createTodoGanttDisplayServing({ repoRoot: root, projectId: 'project-1' });
   const live = await serve(context, served);
-  assert.equal((await fetch(live.url)).status, 200);
+  // The first look is the English page: the Japanese page is cached per head, and this edit does not move the head
+  // until the display read revalidates, so the page asked for after the edit must not already be cached.
+  assert.equal((await fetch(new URL('?lang=en', live.url))).status, 200);
   await writeFile(path.join(root, 'docs', 'n.md'), '# n\n'); // the line the task points at is gone
   const response = await fetch(live.url);
   assert.equal(response.status, 200);
