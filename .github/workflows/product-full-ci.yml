@@ -155,7 +155,7 @@ jobs:
         if: needs.classify.outputs.covered != 'true' && (matrix.environment == 'macos-native')
         id: macos_runtime
         shell: bash
-        run: /usr/local/libexec/dotagents/factory-node-runtime.sh 24.24.0 a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14
+        run: /usr/local/libexec/dotagents/factory-node-runtime.sh 24.22.0 6a9724d9b50a5f22b4816cded441b5a8d9ddae546191a5e5b7efa5a5e2ee26d5
       - name: logical CPU parallelism
         if: needs.classify.outputs.covered != 'true' && (matrix.environment != 'windows-native')
         shell: bash

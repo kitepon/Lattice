@@ -1,11 +1,10 @@
-# DFD: Safe `git` Executable Resolution & Pinned CI/Release Node Runtime
+# DFD: Safe `git` Executable Resolution (`SEC-272`)
 
-Status: Target & Active Contract (Stage-5 Security `SEC-272`, `SEC-271`; `2026-12-21`)
+Status: Target & Active Contract (Stage-5 Security `SEC-272`; `2026-12-21`)
 
 ## 1. Purpose & Named Protection
 
 - **`SEC-272` (High — Privilege/Code-Execution Protection on Windows):** On Windows, launching bare `'git'` via `child_process` (`execFileSync`/`spawnSync`/`spawn`/`execFile`) searches the child's working directory (`cwd`) before `PATH`, so a `git.exe` planted in an untrusted repository runs with the user's rights. Every Lattice and Sensor product path MUST resolve `git` to an absolute executable path from **absolute `PATH` entries only**, skipping empty, relative, and `.` entries, and NEVER falling back to bare `'git'`.
-- **`SEC-271` (Low — Release/CI Runtime Security):** `.github/workflows/publish.yml`, `.github/workflows/product-full-ci.yml`, `scripts/ci-linux-node-runtime.sh`, and `scripts/ci-windows-node-runtime.ps1` pin Node `24.24.0` (2026-12-07, latest Node 24 security release, addressing CVE-2026-143943 / CVE-2026-144276) with official `nodejs.org/dist/v24.24.0/SHASUMS256.txt` SHA-256 digests.
 
 ## 2. Data-Flow Diagram (`SEC-272`)
 
