@@ -21,7 +21,7 @@ import {
 } from './todo-contracts.mjs';
 import { openDisplayResult } from './todo-store-view.mjs';
 import { projectTodoTrees } from './todo-trees.mjs';
-import { projectTodoStatus, todoStatusBlockedReason, todoStatusTaskDisplay } from './todo-status.mjs';
+import { buildTodoGraph, projectTodoStatus, todoStatusBlockedReason, todoStatusTaskDisplay } from './todo-status.mjs';
 import { readTodoPlanNotesForStatus } from './todo-note-store.mjs';
 import { projectIndependenceFrontier } from './todo-independence.mjs';
 import { readTodoParallelCandidatesForStatus } from './todo-parallel-candidates.mjs';
@@ -340,11 +340,12 @@ async function resolveProjectState({ cwd, cliVersion, diagnoseStructureArtifacts
     const openPlans = new Map(openKeys.map(key => [key, {
       plan_key: key, open_count: 0, startable_ids: [], in_progress_ids: [],
     }]));
+    const graph = buildTodoGraph(store);
     const todo = projectTodoStatus(store, {
       planNotes: await readTodoPlanNotesForStatus({ repoRoot, store }),
-      parallelCandidates: await readTodoParallelCandidatesForStatus({ repoRoot, store, gitHead }),
+      parallelCandidates: await readTodoParallelCandidatesForStatus({ repoRoot, store, gitHead, graph }),
       structureFinalizations: await readTodoStructureFinalizationsForStatus({ repoRoot, store }),
-    }, openPlans);
+    }, openPlans, graph);
     const versions = new Map(store.members.map(({ plan }) => [plan.plan_key, plan.plan_version]));
     const activeRuns = todo.active_set.map((entry) => ({
       plan_key: entry.plan_key, task_id: entry.task_id, label: entry.label,

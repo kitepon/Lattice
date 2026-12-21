@@ -100,13 +100,19 @@ const node = (byId, id, goal) => {
 };
 const lineOf = (path) => path.map((step) => '[' + step.task_id + '] ' + (typeof step.purpose === 'string' && step.purpose !== '' ? step.purpose : (step.title ?? step.task_id) + ' (purpose未記録)')).join(' → ');
 
-/**
- * purpose_chain of one task: { path, line, additional_paths?, truncated? }. path = the lexicographically first route along
- * existing forward edges to a sink (goal) task. additional_paths = the other routes (same shape), capped, in lexicographic order.
- */
-export function derivePurposeChain(plan, taskId, extraEdges = [], forward = planForwardEdges(plan, extraEdges)) {
-  const byId = new Map(plan.tasks.map((task) => [task.task_id, task]));
-  if (!byId.has(taskId)) return null;
+const shapeChain = (routes, truncated, nodeFor) => {
+  const shaped = routes.slice(0, PURPOSE_CHAIN_PATH_LIMIT + 1).map((ids) => {
+    const path = ids.map((id, index) => nodeFor(id, index === ids.length - 1));
+    return { path, line: lineOf(path) };
+  });
+  const [primary, ...others] = shaped;
+  const extra = others.slice(0, PURPOSE_CHAIN_PATH_LIMIT);
+  return { path: primary.path, line: primary.line,
+    ...(extra.length === 0 ? {} : { additional_paths: extra, ...(truncated || others.length > PURPOSE_CHAIN_PATH_LIMIT ? { truncated: true } : {}) }) };
+};
+
+// Trail-aware DFS: the reference enumeration (and the only one that is right for nodes that can reach a cycle).
+const walkRoutes = (forward, taskId) => {
   const routes = [];
   let truncated = false;
   const walk = (id, trail) => {
@@ -116,22 +122,72 @@ export function derivePurposeChain(plan, taskId, extraEdges = [], forward = plan
     for (const next of successors) walk(next, [...trail, next]);
   };
   walk(taskId, [taskId]);
-  const shaped = routes.slice(0, PURPOSE_CHAIN_PATH_LIMIT + 1).map((ids) => {
-    const path = ids.map((id, index) => node(byId, id, index === ids.length - 1 && (forward.get(id) ?? []).length === 0));
-    return { path, line: lineOf(path) };
-  });
-  const [primary, ...others] = shaped;
-  const extra = others.slice(0, PURPOSE_CHAIN_PATH_LIMIT);
-  return { path: primary.path, line: primary.line,
-    ...(extra.length === 0 ? {} : { additional_paths: extra, ...(truncated || others.length > PURPOSE_CHAIN_PATH_LIMIT ? { truncated: true } : {}) }) };
+  return { routes, truncated };
+};
+
+/**
+ * purpose_chain of one task: { path, line, additional_paths?, truncated? }. path = the lexicographically first route along
+ * existing forward edges to a sink (goal) task. additional_paths = the other routes (same shape), capped, in lexicographic order.
+ */
+export function derivePurposeChain(plan, taskId, extraEdges = [], forward = planForwardEdges(plan, extraEdges)) {
+  const byId = new Map(plan.tasks.map((task) => [task.task_id, task]));
+  if (!byId.has(taskId)) return null;
+  const { routes, truncated } = walkRoutes(forward, taskId);
+  return shapeChain(routes, truncated, (id, last) => node(byId, id, last && (forward.get(id) ?? []).length === 0));
+}
+
+/**
+ * purpose_chain of every task of a plan in O(V+E): Kahn reverse-peeling gives each acyclic-downstream node its capped suffix routes
+ * from its successors' (same order and truncation as the DFS above); nodes that can reach a cycle fall back to the trail-aware walk.
+ * Returns Map<task_id, purpose_chain> with the exact derivePurposeChain shape.
+ */
+export function derivePurposeChainsForPlan(plan, extraEdges = [], forward = planForwardEdges(plan, extraEdges)) {
+  const byId = new Map(plan.tasks.map((task) => [task.task_id, task]));
+  const plain = new Map();
+  const goal = new Map();
+  for (const id of byId.keys()) { plain.set(id, node(byId, id, false)); goal.set(id, { ...plain.get(id), is_goal: true }); }
+  const nodeFor = (id, last) => (last && (forward.get(id) ?? []).length === 0 ? goal : plain).get(id);
+  const preds = new Map([...byId.keys()].map((id) => [id, []]));
+  const outdegree = new Map();
+  for (const [id, successors] of forward) { outdegree.set(id, successors.length); for (const next of successors) preds.get(next)?.push(id); }
+  const queue = [...byId.keys()].filter((id) => (outdegree.get(id) ?? 0) === 0);
+  const memo = new Map();
+  for (let head = 0; head < queue.length; head++) {
+    const id = queue[head];
+    const successors = forward.get(id) ?? [];
+    if (successors.length === 0) memo.set(id, { routes: [[id]], truncated: false });
+    else {
+      const routes = [];
+      let truncated = false;
+      for (const next of successors) {
+        const below = memo.get(next);
+        if (below.truncated) truncated = true;
+        for (const route of below.routes) {
+          if (routes.length > PURPOSE_CHAIN_PATH_LIMIT) { truncated = true; break; }
+          routes.push([id, ...route]);
+        }
+      }
+      memo.set(id, { routes, truncated });
+    }
+    for (const before of preds.get(id)) {
+      outdegree.set(before, outdegree.get(before) - 1);
+      if (outdegree.get(before) === 0) queue.push(before);
+    }
+  }
+  const chains = new Map();
+  for (const id of byId.keys()) {
+    const { routes, truncated } = memo.get(id) ?? walkRoutes(forward, id);
+    chains.set(id, shapeChain(routes, truncated, nodeFor));
+  }
+  return chains;
 }
 
 /** purpose_chain for each named task: [{ task_id, purpose, purpose_chain }]. */
 export function derivePurposeChains(plan, taskIds, extraEdges = []) {
-  const forward = planForwardEdges(plan, extraEdges);
   const byId = new Map(plan.tasks.map((task) => [task.task_id, task]));
+  const chains = derivePurposeChainsForPlan(plan, extraEdges);
   return taskIds.filter((id) => byId.has(id)).map((id) => ({ task_id: id, purpose: byId.get(id).purpose ?? null,
-    purpose_chain: derivePurposeChain(plan, id, extraEdges, forward) }));
+    purpose_chain: chains.get(id) }));
 }
 
 /** Live in-plan predecessor edges of a Store view (cross_plan_dependency ledger) as {from, to} refs of one plan. */

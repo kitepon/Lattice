@@ -398,7 +398,7 @@ test('small real store E2E renders the dynamic self-contained gantt with exact b
     schema: 'lattice.project_identity.v1', project_id: 'project-1', display_name: 'Fixture Project',
   })}\n`);
   const result = await renderTodoGanttForProject({ repoRoot: root });
-  assert.equal(result.metadata.renderer_version, 'lattice.todo_gantt_renderer.v22');
+  assert.equal(result.metadata.renderer_version, 'lattice.todo_gantt_renderer.v23');
   assert.match(result.rendered.html, /<title>Lattice — Fixture Project 依存工程図<\/title>/u);
   const narrativeBytes = await readFile(path.join(root, 'narrative.md'));
   assert.equal(result.metadata.narrative_bindings_digest, digestTodoArtifact([{
@@ -561,7 +561,7 @@ test('real store smoke draws every edge and emits readable nodes plus named cate
     }],
   })}\n`);
   const result = await renderTodoGanttForProject({ repoRoot: root });
-  assert.equal(result.metadata.renderer_version, 'lattice.todo_gantt_renderer.v22');
+  assert.equal(result.metadata.renderer_version, 'lattice.todo_gantt_renderer.v23');
   const html = result.rendered.html;
   assert.equal((html.match(/<g class="dependency-edge(?: |")/gu) ?? []).length, 3);
   assert.equal((html.match(/data-node-key=/gu) ?? []).length, 4);
@@ -956,4 +956,17 @@ test('a successor of a retired, never-done task is drawn ready (the drawing uses
   read.members[0].tasks[0].status = 'done';
   assert.deepEqual(layoutTodoGantt(read).nodes.filter(({ visibility }) => visibility.next_ready)
     .map(({ ref: taskRef }) => taskRef.task_id), ['T0001']);
+});
+
+test('layout orders a layer by plan before lane, so plans stay contiguous instead of interleaving (LP4-01)', () => {
+  const member = (planKey, tasks) => ({
+    plan: { project_id: 'project-1', plan_key: planKey, schema: 'lattice.todo_plan.v10', hard_dependencies: [], joins: [],
+      tasks: tasks.map(([task_id, lane]) => ({ task_id, title: task_id, lane, narrative_ref: null, compile_binding: null, kind: 'task' })) },
+    tasks: tasks.map(([task_id]) => ({ task_id, status: 'pending', started_at: null, done_at: null,
+      blocked_reason: null, evidence: null, evidence_unverified: false })),
+  });
+  const layout = layoutTodoGantt({ schema: 'lattice.todo_store_read.v1', project_id: 'project-1',
+    members: [member('P2', [['a', 'x'], ['b', 'y']]), member('P1', [['c', 'x'], ['d', 'y']])] });
+  const order = [...layout.nodes].sort((left, right) => left.row - right.row).map((node) => `${node.ref.plan_key}/${node.lane}`);
+  assert.deepEqual(order, ['P1/x', 'P1/y', 'P2/x', 'P2/y']);
 });

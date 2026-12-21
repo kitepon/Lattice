@@ -7,7 +7,7 @@ import { adoptTodoDashboardActivity } from './todo-dashboard-registry.mjs';
 import { resolveProjectIdentity } from './project-identity.mjs';
 import { TodoStoreError, isUninitializedTodoStore, readTodoStore, readTodoTaskAdded, readTodoStoreStable } from './todo-store.mjs';
 import { readTodoStructureFinalizationsForStatus } from './todo-structure-store.mjs';
-import { projectTodoStatus } from './todo-status.mjs';
+import { buildTodoGraph, projectTodoStatus } from './todo-status.mjs';
 import { readWaitAlerts } from './todo-wait-graph.mjs';
 import { deriveTaskCause, taskKindOf } from './todo-cause.mjs';
 import { appendTodoNote, appendTodoNotes, readTodoNoteContext, readTodoNoteSource, readTodoNoteEvents, readTodoPlanNotesForStatus } from './todo-note-store.mjs';
@@ -35,13 +35,14 @@ export async function status({ repoRoot, env }) {
     return result;
   }
   const store = await readTodoStoreForReadiness({ repoRoot, env });
+  const graph = buildTodoGraph(store);
   const result = projectTodoStatus(store, {
     planNotes: await readTodoPlanNotesForStatus({ repoRoot, store }),
     parallelCandidates: await readTodoParallelCandidatesForStatus({
-      repoRoot, store, gitHead: currentHeadSha, changedPathsSince,
+      repoRoot, store, gitHead: currentHeadSha, changedPathsSince, graph,
     }),
     structureFinalizations: await readTodoStructureFinalizationsForStatus({ repoRoot, store }),
-  });
+  }, null, graph);
   const waitAlerts = await readWaitAlerts({ repoRoot, env, projectId: store.project_id });
   if (waitAlerts !== null) result.wait_alerts = waitAlerts;
   result.result_digest = todoSelfDigest(result, 'result_digest');

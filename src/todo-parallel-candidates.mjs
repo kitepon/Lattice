@@ -16,7 +16,7 @@
 
 import { projectIndependenceFrontier } from './todo-independence.mjs';
 import { readTodoIndependenceArtifact } from './todo-store.mjs';
-import { TODO_STATUS_DISPATCH_ONLY, computeReadyFrontier, projectTodoStatus } from './todo-status.mjs';
+import { TODO_STATUS_DISPATCH_ONLY, buildTodoGraph, computeReadyFrontier, projectTodoStatus } from './todo-status.mjs';
 
 /** 記録が無いplanでは鮮度を見ないので、HEADの代わりに使う。project-cliと同じ作法。 */
 const PLACEHOLDER_SHA = '0'.repeat(40);
@@ -24,9 +24,9 @@ const PLACEHOLDER_SHA = '0'.repeat(40);
 const compareText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
 export async function readTodoParallelCandidatesForStatus(options = {}) {
-  const { repoRoot, store, gitHead, changedPathsSince = () => null } = options;
-  const frontier = computeReadyFrontier(store);
-  const status = projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY);
+  const { repoRoot, store, gitHead, changedPathsSince = () => null, graph = buildTodoGraph(store) } = options;
+  const frontier = computeReadyFrontier(store, graph);
+  const status = projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY, null, graph);
   let currentBaseSha = null;
   const candidates = [];
   for (const member of store.members) {

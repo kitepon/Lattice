@@ -475,7 +475,7 @@ function collectAuditPending(member, sink) {
  * ready判定の唯一の計算元。`projectTodoStatus`と`computeReadyFrontier`が同じ結果を
  * 出すために共有する（同じ規則を二箇所へ持たない）。
  */
-function buildTodoGraph(readModel) {
+export function buildTodoGraph(readModel) {
   if (!plain(readModel) || readModel.schema !== 'lattice.todo_store_read.v1'
     || !isTodoIdentifier(readModel.project_id) || !Array.isArray(readModel.members)) {
     fail('TODO_STATUS_INVALID_INPUT', 'todo_status_read_model_invalid');
@@ -597,8 +597,8 @@ function buildTodoGraph(readModel) {
   coordination.sort((left, right) => (
     left.plan_key < right.plan_key ? -1 : left.plan_key > right.plan_key ? 1 : 0));
 
-  return { nodes, incoming, memberHeads, auditPending, coordination, readiness: createTodoReadiness(readModel),
-    focus: assignGoals(nodes, incoming, createTodoReadiness(readModel)) };
+  const readiness = createTodoReadiness(readModel);
+  return { nodes, incoming, memberHeads, auditPending, coordination, readiness, focus: assignGoals(nodes, incoming, readiness) };
 }
 
 const cardId = (node) => `${node.plan_key}/${node.task_id}`;
@@ -609,7 +609,61 @@ const cardId = (node) => `${node.plan_key}/${node.task_id}`;
  * (oldest goal and its tree; a finished card ends the walk). Only movable trees count (§1): a tree is movable when a frontier
  * card (no open predecessor) has no open task/schedule 接続 or sits in the approval-box lane; other goals are left out.
  */
-function assignGoals(nodes, incoming, readiness) {
+export function assignGoals(nodes, incoming, readiness) {
+  const open = [...nodes.values()].filter((node) => !node.finished);
+  const preds = new Map(open.map((node) => [node.key, [...incoming.get(node.key)].map((key) => nodes.get(key)).filter((pred) => !pred.finished)]));
+  const succs = new Map(open.map((node) => [node.key, []]));
+  for (const node of open) for (const pred of preds.get(node.key)) succs.get(pred.key).push(node);
+  const waits = (node) => readiness.allConnections(node.key).some((entry) => entry.kind !== 'priority' && entry.state === 'open');
+  // Kahn order over open cards: every predecessor before its successors. A card left out sits on a cycle (not a valid plan).
+  const pending = new Map(open.map((node) => [node.key, preds.get(node.key).length]));
+  const order = open.filter((node) => pending.get(node.key) === 0);
+  for (let head = 0; head < order.length; head++) {
+    for (const next of succs.get(order[head].key)) {
+      pending.set(next.key, pending.get(next.key) - 1);
+      if (pending.get(next.key) === 0) order.push(next);
+    }
+  }
+  if (order.length !== open.length) return assignGoalsByWalk(nodes, incoming, readiness);
+  const subMovable = new Map();
+  const subSeverity = new Map();
+  for (const node of order) {
+    const below = preds.get(node.key);
+    subMovable.set(node.key, (below.length === 0 && (node.lane === 'approval-box' || !waits(node))) || below.some((pred) => subMovable.get(pred.key)));
+    subSeverity.set(node.key, Math.min(node.severity_rank, ...below.map((pred) => subSeverity.get(pred.key))));
+  }
+  const goals = open.filter((node) => succs.get(node.key).length === 0 && subMovable.get(node.key))
+    .sort((left, right) => (subSeverity.get(left.key) - subSeverity.get(right.key))
+      || compareGoalCreatedAt(left.plan_created_at, right.plan_created_at) || compareTaskEntries(left, right));
+  const best = new Map();
+  goals.forEach((goal, rank) => best.set(goal.key, { rank, goal }));
+  for (let index = order.length - 1; index >= 0; index--) {
+    const node = order[index];
+    for (const next of succs.get(node.key)) {
+      const via = best.get(next.key);
+      if (via !== undefined && (best.get(node.key) === undefined || via.rank < best.get(node.key).rank)) best.set(node.key, via);
+    }
+    const mine = best.get(node.key);
+    if (mine !== undefined) {
+      node.tree_rank = mine.rank;
+      node.tree_severity_rank = subSeverity.get(mine.goal.key);
+      node.goal_created_at = mine.goal.plan_created_at;
+    }
+  }
+  const tree = [];
+  if (goals.length > 0) {
+    const seen = new Set([goals[0].key]);
+    const queue = [goals[0]];
+    for (let head = 0; head < queue.length; head++) {
+      tree.push(cardId(queue[head]));
+      for (const pred of preds.get(queue[head].key)) if (!seen.has(pred.key)) { seen.add(pred.key); queue.push(pred); }
+    }
+  }
+  return { plan_key: goals[0]?.plan_key ?? null, goal_card_ids: goals.slice(0, 1).map(cardId), tree_card_ids: tree.sort() };
+}
+
+/** Fallback for a cyclic status graph (invalid plan): the per-goal backward walk. */
+export function assignGoalsByWalk(nodes, incoming, readiness) {
   const open = [...nodes.values()].filter((node) => !node.finished);
   const openPredecessors = (node) => [...incoming.get(node.key)].map((key) => nodes.get(key)).filter((pred) => !pred.finished);
   const hasSuccessor = new Set(open.flatMap((node) => openPredecessors(node).map((pred) => pred.key)));
@@ -660,8 +714,7 @@ function isNodeReady(node, { readiness }) {
  * `todo status`の`next_ready`と同じ計算・同じ順序を返す。independence投影が
  * ready集合を別実装で持たないための共有入口である。
  */
-export function computeReadyFrontier(readModel) {
-  const graph = buildTodoGraph(readModel);
+export function computeReadyFrontier(readModel, graph = buildTodoGraph(readModel)) {
   const ready = [...graph.nodes.values()]
     .filter((node) => isNodeReady(node, graph))
     .map(readyEntry);
@@ -691,7 +744,7 @@ export const TODO_STATUS_DISPATCH_ONLY = Object.freeze({
  * 素材は`readTodoPlanNotesForStatus`（`src/todo-note-store.mjs`）が作り、resultを出力する
  * 呼び出し元だけがそれを渡す。dispatch面しか見ない内部呼び出しは`TODO_STATUS_DISPATCH_ONLY`を使う。
  */
-export function projectTodoStatus(readModel, options = undefined, openPlans = null) {
+export function projectTodoStatus(readModel, options = undefined, openPlans = null, graph = buildTodoGraph(readModel)) {
   if (!(exactRecord(options, ['planNotes', 'parallelCandidates'])
       || exactRecord(options, ['planNotes', 'parallelCandidates', 'structureFinalizations']))
     || !Array.isArray(options.planNotes)) {
@@ -704,7 +757,6 @@ export function projectTodoStatus(readModel, options = undefined, openPlans = nu
     && !Array.isArray(options.structureFinalizations)) {
     fail('TODO_STATUS_INVALID_INPUT', 'todo_status_structure_finalizations_invalid');
   }
-  const graph = buildTodoGraph(readModel);
   const { nodes, incoming, memberHeads, auditPending, coordination } = graph;
   const planNotes = [...options.planNotes];
   const parallelCandidates = [...options.parallelCandidates];
