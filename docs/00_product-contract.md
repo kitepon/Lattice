@@ -180,8 +180,8 @@ STORE_WRITE_CONFLICT/store_lockedを返し、終了後の次操作で再試行�
 INPUT_INVALID/plan_create_schema_invalidを保ち、migrateではINVALID_TODO_EXTRACTION/schema_invalidを
 保つ。migrateの派生planで生じる違反にはpointer_space=todo_planと、該当時はtask_idを付け、
 元のextraction indexとの混同を避ける。入力正規化は配列の並び替えを行わない。
-旧v1〜v3は`--schema-version`で取得できるだけの歴史契約であり、create入力としては
-`plan_create_schema_retired`で拒否する。
+旧v1〜v3は後方互換契約として引き続き受理される（`design_memo` 検査は v4〜v7 に対して適用される）。
+新規authoringの現行既定は `lattice.plan_create_input.v7`（`todo_plan.v10`）である。
 
 初期工程表の意味上の入力は、オーナーが与えた作業仕様と受入条件である。操作AIは作業仕様を
 dispatchableなToDoへ分割・統合・並列配置できるが、工程全体が実現する製品目的を増やしてはならない。
@@ -192,7 +192,7 @@ dispatchableなToDoへ分割・統合・並列配置できるが、工程全体�
 未知を完成扱いせず、未知だけを理由に工程登録を拒否しない。本文の意味的十分性は操作AIが判断する。
 既存機能として申告する時は、repo内に実在する参照fileを要する。fileの実在は機能の成立証明ではなく、
 その機能が受入条件を満たすかは操作AIが確認する。
-この入口は同じ`lattice.plan_create_input.v4`を使い、空storeでは初期authoring、既存storeでは
+この入口は現行既定の`lattice.plan_create_input.v7`（v4〜v7互換）を使い、空storeでは初期authoring、既存storeでは
 新planの登録、同じplan keyならゴール変更から後継版の作成までを一回で行う。
 後継版には`lattice.phase_todo_revision.v4`を使い、機能契約を工程の正本にしたplanに
 Markdownのsource inventoryとcutoverを要求しない。planとjournalの旧版は保持する。
@@ -358,10 +358,10 @@ predecessor source消失は`predecessor_source_silently_dropped`として拒否�
 成功は単体通常revisionが`lattice.todo_revise_result.v1`（revision入力がv2なら
 `lattice.todo_revise_result.v2`）、revision setが
 `lattice.todo_revision_set_result.v1`、statusはreconciliation identityを含む
-`lattice.todo_status_result.v6`、verifyはsource inventoryを再検査する`lattice.todo_verify_result.v4`を返す（`uncommitted_evidence`はこの版では常に空配列で、次のverify schemaで外す）。
+`lattice.todo_status_result.v13`、verifyはsource inventoryを再検査する`lattice.todo_verify_result.v4`を返す（`uncommitted_evidence`はこの版では常に空配列で、次のverify schemaで外す）。
 verify v3の各memberは`reconciliation_guidance`を持ち、`registered_unreconciled`がsource inventoryの
 検証状態であってlifecycle操作とdashboard表示を塞がず、何もしなくてよいこと（`next_action: "none"`、a22。a27からreconciledのmemberも`"none"`）を示す。次の軽い改訂（`lattice plan revise`）がreconciledにする。`--json`が無い`todo verify`は、同じ結果から導いた判定1行だけを返す（a19）。
-status v6の`dispatch_frontier`は`next_ready`全件を既定の同時dispatch集合とし、推奨同時数、
+status v13の`dispatch_frontier`は`next_ready`全件を既定の同時dispatch集合とし、推奨同時数、
 frontier digest、subset選択時の理由要否を機械表示する。readyが複数でも最初の`todo start`は
 flagなしで通る。`--parallel-frontier`と`--override-reason`は方針・理由の記録であり門ではない
 （ADR 0180）。これはPhase、監査回数、task DAGを増やさない。

@@ -55,4 +55,4 @@ findingの再導出、epoch束縛、durable evidenceの照合はすべて既存h
 ## 次の一手
 
 工程の次段を「実測」から**管理daemonのdispatchをworktree分離へ広げること**へ読み替えた。
-理由は[docs/plan_backlog.md](../plan_backlog.md)の「実行時競合の早期警報（I/O sentinel）」節が持つ。
+理由は `docs/plan_backlog.md`（退役済み、Git 履歴参照）の「実行時競合の早期警報（I/O sentinel）」節が持つ。

@@ -13,19 +13,21 @@ npm ci
 
 ## Running Checks and Tests
 
-Run targeted checks for the files you change:
+`npm test` and `npm run ci` are **diff-scoped** by default via `scripts/ci-scope.mjs` (running only
+the suites affected since merge-base). Keep `TMPDIR` outside any Git worktree (for example `/tmp`)
+when running tests; tests that create temporary Git repositories fail if `TMPDIR` lies inside a parent
+Git working tree.
 
 ```bash
 npm run check                                   # syntax and control-character gate
 npm run check:docs                              # documentation links and npm-pack Markdown closure
 node --test test/<relevant-suite>.test.mjs      # focused unit/integration tests
+npm run ci                                      # diff-scoped local CI gate
+LATTICE_CI_FULL=1 npm run ci                    # full product gate across all suites
 ```
 
-Pull requests run the full 3-OS CI matrix on GitHub Actions. To run the full product gate locally:
-
-```bash
-npm run ci
-```
+Pull requests run diff-scoped 3-OS CI on self-hosted runners (`product-full-ci.yml`), widening to the
+full matrix when gate inputs or shared entry points change.
 
 ## Pull Request and Scope Principles
 

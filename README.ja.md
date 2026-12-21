@@ -42,9 +42,11 @@ planを再コンパイルします。共有面が共有でなくなるので、�
 flowchart LR
   A["境界宣言"] --> B["lattice-code-graph AST検査"]
   B -->|"競合なし"| C["並列グループで実行"]
+  B -->|"未知 / 分割不可"| S["直列維持（unknownを報告）"]
   B -->|"code_seam競合"| D["隔離worktreeでseam分割"]
   D --> E["五条件検証"]
-  E --> F["反映・再コンパイル"]
+  E -->|"全5条件を満たす"| F["反映・再コンパイル"]
+  E -->|"1つでも不成立（棄却）"| S
   F --> C
 ```
 
@@ -168,12 +170,12 @@ lattice status --json
 
 `state`は`uninitialized | ready | active_run | invalid`のいずれかです。`uninitialized`は
 正常な未初期化状態で、`next_action`が正規の初期authoring入口を返します。新規planはPhase監査と
-ToDo schedulingを分離し、全ToDoに設計メモを持つ`lattice.plan_create_input.v5`の
-repo内JSONを用意し、次で作成します。既存のv1〜v4は互換契約として維持され、`--schema-version`で取得できます。
+ToDo schedulingを分離し、全ToDoに設計メモと目的を持つ`lattice.plan_create_input.v7`（既定、`todo_plan.v10`。`v1`〜`v3`は設計メモなしの後方互換、`v4`〜`v7`は設計メモ必須）の
+repo内JSONを用意し、次で作成します。既存のv1〜v6は互換契約として維持され、`--schema-version`で取得できます。
 
 ```bash
-lattice plan create --schema-version 5 --json   # v5のJSON Schemaを取る（作成はしない）
-lattice plan create --template --json           # 作者が書くkeyだけの最小のv5入力（設計メモは空なので、そのままでは作成できない）
+lattice plan create --schema-version 7 --json   # v7のJSON Schemaを取る（作成はしない）
+lattice plan create --template --json           # 作者が書くkeyだけの最小のv7入力（設計メモは空なので、そのままでは作成できない）
 ```
 
 `--template`の出力は雛形です。各ToDoの設計メモを書かずに`plan create --input`へ渡すと、
@@ -199,7 +201,7 @@ lattice plan backchain --input .lattice/backchain.json --dry-run --json
 lattice plan backchain --input .lattice/backchain.json --json
 ```
 
-`backchain.json`はrepo内の`lattice.plan_create_input.v4`を`authoring_ref`で参照します。
+`backchain.json`はrepo内の`lattice.plan_create_input.v7`（既定、v4〜v7互換）を`authoring_ref`で参照します。
 機能の意味を判断するのは操作AIで、Latticeは宣言した機能・工程・依存の接続を検査します。
 旧planは従来どおり読めます。
 
@@ -236,15 +238,15 @@ AI登録の診断は`lattice setup status --json`です。`--host <AI>`で対象
 ## Release
 
 Latticeのreleaseはこのrepoから行います。`package.json`と`CHANGELOG.md`を更新し、製品gateを通し、
-release commitを既定branchへ着地・pushします。そのpushでCIが成功すると`publish.yml`が自動で起動し、
-試験済みの同じ木を検査の再実行なしで公開します（registryに未公開で`latest`より新しい版だけ）。
-その後、同じ版の実installを確認します。`prepublishOnly`はdirty treeとremote既定branchへ未着地のcommitを
-拒否します。`gh workflow run publish.yml`は、`main`先頭のCIが成功済みの時の手動再試行です。
+release commitを`main`へ着地・pushします。`main`のpushでCIが成功し受入が確定した後に、
+明示的に`publish.yml`を`workflow_dispatch`で起動します（通常の`main` pushでは自動公開しません）。
+`publish.yml`は検査済みの同じ木を再実行なしでnpm公開し（registryに未公開で`latest`より新しい版だけ）、
+同じcommitへタグ`v<version>`とGitHub Releaseを作成します。`prepublishOnly`はdirty treeと
+remote既定branchへ未着地のcommitを拒否します。
 
 ```bash
-npm run ci
+LATTICE_CI_FULL=1 npm run ci
 npm run verify:release-commit
-# 公開はCI成功後に自動で始まる。次は手動の再試行
 gh workflow run publish.yml --repo kitepon/Lattice --ref main
 npm install -g @quolu/lattice@<version>
 lattice --version
@@ -253,8 +255,8 @@ lattice bridge status --json
 ```
 
 製品CI契約は[docs/ci-contract.md](https://github.com/kitepon/Lattice/blob/main/docs/ci-contract.md)、
-dashboard／bridgeの配備固有確認は
-[docs/operations/lattice-kitepon-deployment.md](https://github.com/kitepon/Lattice/blob/main/docs/operations/lattice-kitepon-deployment.md)が正です。
+dashboard／bridge／公開hubの構成と運用契約は
+[docs/architecture/dfd-bridge-persistence.md](https://github.com/kitepon/Lattice/blob/main/docs/architecture/dfd-bridge-persistence.md)が正です。
 
 CLIの全体像は`lattice --help`、各公開namespaceの正規構文は
 `lattice <plan|run|event|todo|sensor|factory-diagnostics|runtime-errors|bridge|hooks> --help`で確認できます。
@@ -263,12 +265,15 @@ CLIの全体像は`lattice --help`、各公開namespaceの正規構文は
 
 ## 開発
 
-製品local gateは次の3入口です。
+製品local gateの正規入口は次のとおりです。`npm test`と`npm run ci`は既定で`scripts/ci-scope.mjs`により
+merge-baseからの差分範囲に絞って実行します。全件を流す時は`LATTICE_CI_FULL=1`を付けます。
 
 ```bash
-npm test
-npm run check
-npm run ci
+npm test                       # 差分範囲のtest
+npm run check                  # syntax・制御文字検査
+npm run check:docs             # 文書リンク・npm梱包閉包検査
+npm run ci                     # 差分範囲のlocal CI
+LATTICE_CI_FULL=1 npm run ci   # 全件の完全gate
 ```
 
 最初にrootの依存を`npm ci`で導入します。`npm test`は内蔵sensorの依存とbuildを準備してから
