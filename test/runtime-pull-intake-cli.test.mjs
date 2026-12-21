@@ -750,7 +750,7 @@ test('attachはexpected lstart/argv digestを再認証し、raw argv、decoy、�
 test('legacy schema surfaceとpull storeは混在fallbackせず別経路を保つ', async (context) => {
   const { root } = await workspace(context);
   const schema = parsed(runCli(root, ['run', 'start', '--schema', '--json']));
-  assert.equal(schema.title, 'lattice.run_request.v1');
+  assert.equal(schema.title, 'lattice.run_request.v5');
   parsed(startPull(root));
   assert.equal(parsed(runCli(root, [
     'run', 'abandon', '--run', '.lattice/runs/pull-run', '--reason', 'unsupported',
