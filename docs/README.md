@@ -33,6 +33,7 @@ Latticeの文書は、現行契約、現在の計画・構想、履歴、証拠�
 - [`architecture/dfd-witness-declare.md`](architecture/dfd-witness-declare.md): one task's witness row declared by its member, compiled over the declared rows (a40, g4)
 - [`architecture/dfd-store-display-read.md`](architecture/dfd-store-display-read.md): Store display read contract (`todo display read|source`, implemented)
 - [`architecture/dfd-stage4-perf-20261221.md`](architecture/dfd-stage4-perf-20261221.md): Stage-4 performance hardening (F1 purpose-chain memo/dedupe/head-keyed cache, F2 single-pass `assignGoals`, F3 mutable-only `ganttOverlayFingerprint`, F4/F5 rulings)
+- [`architecture/dfd-git-process-resolution.md`](architecture/dfd-git-process-resolution.md): Safe `git` executable resolution from absolute `PATH` entries only (`SEC-272`) and pinned Node `24.24.0` CI/release runtime (`SEC-271`)
 - [`adr/`](adr/): 置換されていない不変Decision
 
 ## 現在の計画・構想

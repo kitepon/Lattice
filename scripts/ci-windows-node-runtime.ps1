@@ -3,13 +3,13 @@ $ErrorActionPreference = 'Stop'
 $runtimeDirectory = [IO.Path]::GetFullPath($Directory)
 New-Item -ItemType Directory -Force $runtimeDirectory | Out-Null
 $exe = Join-Path $runtimeDirectory 'node.exe'
-$expected = 'ba93f9a70bd86fce3ebbb39ec758501458453467aa92a34a0a3602d1e3fc2b9c'
+$expected = '48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e'
 if (-not (Test-Path $exe)) {
-  Invoke-WebRequest -Uri 'https://nodejs.org/dist/v24.22.0/win-x64/node.exe' -OutFile $exe -TimeoutSec 180
+  Invoke-WebRequest -Uri 'https://nodejs.org/dist/v24.24.0/win-x64/node.exe' -OutFile $exe -TimeoutSec 180
 }
 if ((Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant() -ne $expected) { throw 'Product CI Node checksum mismatch' }
 $actual = (& $exe -p 'JSON.stringify({node:process.versions.node,execPath:process.execPath})') | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $actual.node -ne '24.22.0') { throw 'Product CI did not execute the pinned repaired Node' }
+if ($LASTEXITCODE -ne 0 -or $actual.node -ne '24.24.0') { throw 'Product CI did not execute the pinned repaired Node' }
 # Windows' installed npm launcher may bind to its adjacent host node.exe.
 # Keep npm itself and all npm-script children on this job's repaired runtime.
 $npmLauncher = (Get-Command npm -ErrorAction Stop).Source

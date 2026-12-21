@@ -9,7 +9,9 @@
   ],
   "uses": [],
   "source": [
+    "scripts/ci-linux-node-runtime.sh",
     "scripts/ci-scope.mjs",
+    "scripts/ci-windows-node-runtime.ps1",
     "scripts/run-ci.mjs",
     "scripts/run-product-tests.mjs",
     "scripts/verify-docs.mjs",
