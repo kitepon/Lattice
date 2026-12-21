@@ -64,7 +64,7 @@ describe('no exec*Sync call site in these modules is unbounded (#1139)', () => {
     expect(sites.length).toBeGreaterThan(0);
     for (const site of sites) {
       // The options object sits within a few hundred chars of the call.
-      expect(site.slice(0, 400)).toMatch(/\btimeout\s*:/);
+      expect(site.slice(0, 600)).toMatch(/\btimeout\s*:/);
     }
   });
 });

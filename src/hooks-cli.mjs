@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { fsyncDirectory as fsyncDir } from './fs-dir-sync.mjs';
+import { resolveGitExecutable } from './git-process.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import {
@@ -925,6 +926,9 @@ async function readHookInput(stdin) {
   }
 }
 
+// SEC-272: the real spawn is handed git's absolute path; an injected test spawnImpl still receives the name.
+const spawnGit = (command, args, options) => spawn(command === 'git' ? resolveGitExecutable() : command, args, options);
+
 async function gitRoot(cwd, spawnImpl, timeoutMs) {
   return new Promise((resolve) => {
     let settled = false;
@@ -1148,7 +1152,7 @@ export async function runHooksCli({
   env = process.env,
   platform = process.platform,
   source = { execPath: process.execPath, binPath },
-  spawnImpl = spawn,
+  spawnImpl = spawnGit,
   gitTimeoutMs = 2000,
   testHooks = {},
 }) {

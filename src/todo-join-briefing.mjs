@@ -2,8 +2,8 @@
 // (and a goal task nothing waits on), so mock-tested parts are wired to the real path and run once end to end.
 // Strictly fail-open: advice only. It never throws, never blocks `todo start` / `todo done`, and omits the wiring part when the
 // repo, a commit or the sensor index cannot be resolved.
-import { execFileSync } from 'node:child_process';
 
+import { gitSync } from './git-process.mjs';
 import { inspectPredecessorWiring } from './sensor-join-briefing.mjs';
 import { createTodoReadiness } from './todo-readiness.mjs';
 
@@ -40,7 +40,7 @@ function evidenceCommits(repoRoot, store, refs) {
     const text = JSON.stringify(state?.evidence ?? '') ?? '';
     for (const sha of text.match(SHA) ?? []) {
       if (found.size >= MAX_COMMITS) break;
-      try { execFileSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: repoRoot, stdio: 'ignore' }); found.add(sha); } catch { /* not a commit */ }
+      try { gitSync(['cat-file', '-e', `${sha}^{commit}`], { cwd: repoRoot, stdio: 'ignore' }); found.add(sha); } catch { /* not a commit */ }
     }
   }
   return [...found];

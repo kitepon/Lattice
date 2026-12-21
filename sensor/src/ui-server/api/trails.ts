@@ -39,6 +39,7 @@
  */
 
 import { execFileSync } from 'child_process';
+import { resolveGitExecutable } from '../../git-process';
 import * as os from 'os';
 import type { LatticeSensor } from '../../index';
 import type { Node } from '../../types';
@@ -453,7 +454,7 @@ export function resetTrailAuthor(): void {
 
 function gitUserName(projectRoot: string): string | null {
   try {
-    const out = execFileSync('git', ['config', 'user.name'], {
+    const out = execFileSync(resolveGitExecutable(), ['config', 'user.name'], {
       cwd: projectRoot,
       encoding: 'utf-8',
       timeout: 2_000,

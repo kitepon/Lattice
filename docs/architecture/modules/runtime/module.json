@@ -77,6 +77,7 @@
     "src/runtime-work-order-controller.mjs",
     "src/schedulability-compiler-v2.mjs",
     "src/schedulability-verifier-v2.mjs",
+    "test/git-process.test.mjs",
     "test/runtime-error-reporting.test.mjs",
     "test/runtime-pull-intake-cli.test.mjs",
     "test/runtime-schema-distribution.test.mjs"
