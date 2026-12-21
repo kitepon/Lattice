@@ -14,6 +14,8 @@
 
 **English** · [日本語](README.ja.md)
 
+[Live Hub](https://lattice.kitepon.dev/en/) · [Quick Start](#quick-start) · [Architecture](https://github.com/kitepon/Lattice/tree/main/docs/architecture) · [Security](https://github.com/kitepon/Lattice/blob/main/SECURITY.md) · [Contributing](https://github.com/kitepon/Lattice/blob/main/CONTRIBUTING.md) · [Changelog](https://github.com/kitepon/Lattice/blob/main/CHANGELOG.md) · [Releases](https://github.com/kitepon/Lattice/releases) · [License](LICENSE)
+
 > **Stop serializing work that only looks like it conflicts.**
 > Lattice is a schedulability compiler for multi-agent development. It observes the real
 > boundaries of your codebase, proves which tasks can run in parallel, and — when two tasks
@@ -42,13 +44,14 @@ stopped being shared.
 
 ## What it actually does
 
-```
-declare boundaries → compile independence → conflict?
-                                              ├─ no  → run in parallel
-                                              └─ yes → propose a seam
-                                                       → transform in an isolated worktree
-                                                       → verify (5 conditions)
-                                                       → land + recompile → run in parallel
+```mermaid
+flowchart LR
+  A["Boundary declarations"] --> B["lattice-code-graph AST check"]
+  B -->|"conflict_count = 0"| C["Parallel group"]
+  B -->|"code_seam conflict"| D["Isolated worktree seam cut"]
+  D --> E["5-condition verify"]
+  E --> F["Land and recompile"]
+  F --> C
 ```
 
 **A real example, from this repository.** Two tasks both needed to change

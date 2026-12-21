@@ -16,6 +16,8 @@
 
 [English](README.md) · **日本語**
 
+[公開ハブ](https://lattice.kitepon.dev/) · [クイックスタート](#クイックスタート) · [設計図](https://github.com/kitepon/Lattice/tree/main/docs/architecture) · [セキュリティ](https://github.com/kitepon/Lattice/blob/main/SECURITY.md) · [コントリビュート](https://github.com/kitepon/Lattice/blob/main/CONTRIBUTING.md) · [変更履歴](https://github.com/kitepon/Lattice/blob/main/CHANGELOG.md) · [リリース](https://github.com/kitepon/Lattice/releases) · [ライセンス](LICENSE)
+
 > **見かけだけの競合で、作業を直列化しない。**
 > Latticeはmulti-agent開発のためのschedulability compilerです。codebaseの実際の境界を観測して
 > どのtaskが並列に走れるかを裏付け、本当に衝突している場合は**その境界をrefactorして
@@ -35,6 +37,16 @@ codeについての証拠ではありません。
 Latticeはここを違う手で塞ぎます。競合を**検出する**だけでなく**取り除く**。2つのtaskが1つのfileを
 奪い合っているなら、切り方を導出し、隔離worktreeで適用し、五条件で検証し、変換後のsourceに対して
 planを再コンパイルします。共有面が共有でなくなるので、競合辺そのものが消えます。
+
+```mermaid
+flowchart LR
+  A["境界宣言"] --> B["lattice-code-graph AST検査"]
+  B -->|"競合なし"| C["並列グループで実行"]
+  B -->|"code_seam競合"| D["隔離worktreeでseam分割"]
+  D --> E["五条件検証"]
+  E --> F["反映・再コンパイル"]
+  F --> C
+```
 
 ### 実例（このrepo自身）
 
