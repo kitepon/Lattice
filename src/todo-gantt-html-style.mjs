@@ -6,9 +6,9 @@ export const CSS = `
   --text-primary:#0b0b0b;
   --text-secondary:#52514e;
   --border:#d9d8d4;
-  --accent:#2a78d6;
-  --good:#0ca30c;
-  --critical:#d03b3b;
+  --accent:#1d62b8;
+  --good:#0a7a0a;
+  --critical:#b92b2b;
   --focus:#c2410c;
   font-family:system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;
   font-size:13.5px;

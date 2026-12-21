@@ -16,6 +16,7 @@ import {
   TODO_GANTT_HTML_MAX_BYTES,
   TODO_GANTT_PROSE_MAX_BYTES,
 } from '../src/todo-gantt-html.mjs';
+import { createTodoGanttProjectRegistry, startTodoGanttDashboardServer } from '../src/todo-gantt-live.mjs';
 import { TODO_MARKDOWN_SECTION_MAX_BYTES } from '../src/todo-markdown-renderer.mjs';
 import { verifyNarrativeAnchors } from '../src/todo-narrative-anchor.mjs';
 import {
@@ -584,9 +585,25 @@ test('real store smoke draws every edge and emits readable nodes plus named cate
   assert.match(html, /\.task-index-plan h2\{[^}]*font-size:16px[^}]*font-weight:600/u);
   const palette = [...new Set(html.match(/#[0-9a-f]{6}/gu) ?? [])].sort();
   assert.deepEqual(palette, [
-    '#0b0b0b', '#0ca30c', '#2a78d6', '#52514e', '#c2410c', '#d03b3b', '#d9d8d4', '#f4f4f2', '#fcfcfb',
+    '#0a7a0a', '#0b0b0b', '#1d62b8', '#52514e', '#b92b2b', '#c2410c', '#d9d8d4', '#f4f4f2', '#fcfcfb',
   ]);
   assert.doesNotMatch(html, /#7c3aed|drop-shadow|font-size:30px/u);
+  const lum = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  for (const fg of ['#0a7a0a', '#1d62b8', '#b92b2b', '#c2410c']) for (const bg of ['#fcfcfb', '#f4f4f2']) {
+    assert.ok((lum(bg) + 0.05) / (lum(fg) + 0.05) >= 4.5, `${fg} on ${bg} below WCAG AA`);
+  }
+});
+
+test('project無しのdashboardは200で導入文を返し、404文面にも旧orangeにもしない', async (context) => {
+  const dashboard = await startTodoGanttDashboardServer({ registry: createTodoGanttProjectRegistry([]), port: 0 });
+  context.after(() => dashboard.close());
+  const response = await fetch(new URL('/projects/', dashboard.url));
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /まだありません/u);
+  assert.match(html, /--orange:#b54012/u);
+  assert.doesNotMatch(html, /ページが見つかりません|#e85f2a/u);
 });
 
 test('静的custom output指定も廃止済みとして一律拒否する', async (context) => {
