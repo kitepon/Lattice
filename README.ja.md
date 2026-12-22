@@ -16,7 +16,7 @@
 
 [English](README.md) · **日本語**
 
-[公開ハブ](https://lattice.kitepon.dev/) · [クイックスタート](#クイックスタート) · [設計図](https://github.com/kitepon/Lattice/tree/main/docs/architecture) · [セキュリティ](https://github.com/kitepon/Lattice/blob/main/SECURITY.md) · [コントリビュート](https://github.com/kitepon/Lattice/blob/main/CONTRIBUTING.md) · [変更履歴](https://github.com/kitepon/Lattice/blob/main/CHANGELOG.md) · [リリース](https://github.com/kitepon/Lattice/releases) · [ライセンス](LICENSE)
+[クイックスタート](#クイックスタート) · [設計図](https://github.com/kitepon/Lattice/tree/main/docs/architecture) · [セキュリティ](https://github.com/kitepon/Lattice/blob/main/SECURITY.md) · [コントリビュート](https://github.com/kitepon/Lattice/blob/main/CONTRIBUTING.md) · [変更履歴](https://github.com/kitepon/Lattice/blob/main/CHANGELOG.md) · [リリース](https://github.com/kitepon/Lattice/releases) · [ライセンス](LICENSE)
 
 > **見かけだけの競合で、作業を直列化しない。**
 > Latticeはmulti-agent開発のためのschedulability compilerです。codebaseの実際の境界を観測して

@@ -14,7 +14,7 @@
 
 **English** · [日本語](README.ja.md)
 
-[Live Hub](https://lattice.kitepon.dev/en/) · [Quick Start](#quick-start) · [Architecture](https://github.com/kitepon/Lattice/tree/main/docs/architecture) · [Security](https://github.com/kitepon/Lattice/blob/main/SECURITY.md) · [Contributing](https://github.com/kitepon/Lattice/blob/main/CONTRIBUTING.md) · [Changelog](https://github.com/kitepon/Lattice/blob/main/CHANGELOG.md) · [Releases](https://github.com/kitepon/Lattice/releases) · [License](LICENSE)
+[Quick Start](#quick-start) · [Architecture](https://github.com/kitepon/Lattice/tree/main/docs/architecture) · [Security](https://github.com/kitepon/Lattice/blob/main/SECURITY.md) · [Contributing](https://github.com/kitepon/Lattice/blob/main/CONTRIBUTING.md) · [Changelog](https://github.com/kitepon/Lattice/blob/main/CHANGELOG.md) · [Releases](https://github.com/kitepon/Lattice/releases) · [License](LICENSE)
 
 > **Stop serializing work that only looks like it conflicts.**
 > Lattice is a schedulability compiler for multi-agent development. It observes the real
