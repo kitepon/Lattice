@@ -1,9 +1,11 @@
 # DFD: Active `started_session` & Status `parallel_candidates` Conflict Projection (`0.137.0`)
 
 - **Owner / Coordinator**: Snow White (`bot-fc291ae4`, Lattice Coordinator)
-- **Implementation Module & Owner**: `plan` (`Alice`, `bot-97f2d937`)
+- **Implementation Modules & Owners**:
+  - `store` (`Ludmilla`, `bot-d93014d1`): `src/todo-store-view.mjs` (`journalActivity` `started.session` for `todo display read --compact` / `--open`)
+  - `plan` (`Alice`, `bot-97f2d937`): `src/todo-status.mjs`, `src/todo-parallel-candidates.mjs`, `src/todo-cli-read.mjs`, `src/project-cli.mjs`, `docs/00_product-contract.md`
 - **Base Revision**: `kitepon/Lattice` `main` @ `17a917e0f451d831420d296f559ad2869ba9664b` (`0.136.1`)
-- **Target Schema Bump**: `lattice.todo_status_result.v13` → `lattice.todo_status_result.v14` (additive; zero Store / snapshot / journal schema bump)
+- **Target Schema Bump**: `lattice.todo_status_result.v13` → `lattice.todo_status_result.v14` (additive; zero Store / snapshot / journal schema bump; `todo_display_compact_result.v1` / `todo_display_open_result.v2` additive field `started.session`)
 
 ---
 
@@ -11,7 +13,11 @@
 
 External hosts (such as BellTeam's `seat-clones` integration) set `LATTICE_TODO_ACTOR_SESSION=<session>` when running `lattice todo start` and need to read two facts through Lattice's sanctioned CLI JSON contracts without reading `.lattice/todo/**/journal/active.jsonl` directly:
 
-1. **Active holder session (`started_session`)**: which session started a currently `in-progress` task, readable from `todo status --json` (`active_set[]`), `todo show --json` (top-level `started_session`), and `session-context` (`turn.own[]`).
+1. **Active holder session (`started.session` / `started_session`)**: which session started a task, readable from:
+   - `todo display read --compact` / `--open` (`store.members[].activity.tasks[].started.session` — additive on the existing `started: { at, agent }` object in `src/todo-store-view.mjs`),
+   - `todo status --json` (`active_set[].started_session`),
+   - `todo show --json` (top-level `started_session`), and
+   - `session-context` (`turn.own[].started_session`).
 2. **Ready-vs-active conflicts on `todo status --json`**: `projectIndependenceFrontier` already computes `frontier.conflicts_with_active` and `uncovered_active_task_ids` for `todo independence --plan <P> --json`, but `todo status --json` `parallel_candidates[]` currently omits both. Projecting them directly from `projectIndependenceFrontier` lets hosts classify each ready task as `clear` / `unjudged` / `conflictsWith` in one `todo status` read.
 
 Lattice remains purely a fact-projecting compiler/CLI: it does **not** add any lease, lock, clone awareness, or BellTeam-specific concept (`RULE products.standalone`, `RULE diagrams.product-boundary`).
@@ -28,6 +34,10 @@ flowchart LR
     Indep["independence artifact<br/>(.lattice/todo/plans/<P>/v*/independence.json)"]
   end
 
+  subgraph StoreView["store module (Ludmilla, bot-d93014d1)"]
+    JournalAct["journalActivity(events, added)<br/>(src/todo-store-view.mjs)<br/>started: {at, agent, session}"]
+  end
+
   subgraph Plan["plan module (Alice, bot-97f2d937)"]
     LastStart["latestStartSession(member, taskId)<br/>pure helper over member.journal.events"]
     Frontier["projectIndependenceFrontier(...)<br/>(existing, unchanged)"]
@@ -38,11 +48,13 @@ flowchart LR
   end
 
   subgraph CLI["Public CLI JSON Outputs"]
+    OutDisplay["lattice todo display read --compact|--open<br/>members[].activity.tasks[].started.session"]
     OutStatus["lattice todo status --json<br/>lattice.todo_status_result.v14<br/>active_set[].started_session<br/>parallel_candidates[].conflicts_with_active<br/>parallel_candidates[].uncovered_active_task_ids"]
     OutShow["lattice todo show --plan P --task T --json<br/>started_session: string | null"]
     OutCtx["lattice session-context --json<br/>todo (v14) + turn.own[].started_session"]
   end
 
+  Journal --> JournalAct --> OutDisplay
   Journal --> LastStart
   Snapshot --> Status
   Snapshot --> Detail
@@ -91,7 +103,15 @@ Per ADR 0054 / 0063, `TODO_STATUS_SCHEMA` bumps from `lattice.todo_status_result
 - Stored `state` (`member.tasks` / `snapshot.json`) is **not** mutated, preserving `validCarriedState` (`src/todo-contracts.mjs:788-793`) and zero Store schema bump.
 - Existing `schema` (`lattice.todo_detail_result.v3` / `v4`) is preserved as additive top-level field (consistent with `purpose`, `purpose_chain`, `task_kind`, `relations`, `briefings`).
 
-### 3.4 `session-context` (`src/project-cli.mjs`)
+### 3.4 `todo display read --compact` / `--open` (`src/todo-store-view.mjs`)
+
+- In `journalActivity(events, added)` (`src/todo-store-view.mjs:116`), change:
+  `entry.started = { at: event.recorded_at, agent: event.actor?.agent ?? null, session: event.actor?.session ?? null };`
+- Applies uniformly to both `compactDisplayStore` (`todo display read --compact` / `--open`) and `closedDisplayHistory` (both share `journalActivity`).
+- Note: Unlike `todo status` / `todo show` (which report `started_session` only while `status === 'in-progress'`), `activity.tasks[].started` has always recorded the last `start` event regardless of current task status; hosts combine `member.tasks[].status === 'in-progress'` with `activity.tasks[].started.session` to identify the active holder session.
+- Additive field on `started` object; `lattice.todo_display_compact_result.v1` and `lattice.todo_display_open_result.v2` schema strings stay unchanged (consistent with how `oldest-goal focus` additive fields were added in `src/todo-cli-display.mjs:35`).
+
+### 3.5 `session-context` (`src/project-cli.mjs`)
 
 - `todo` embeds `lattice.todo_status_result.v14` directly.
 - `projectTurn` `turn.own[]` adds `started_session: state.status === 'in-progress' ? (lastStart.get(state.task_id)?.actor?.session ?? null) : null` using the `lastStart` map it already computes.
@@ -114,10 +134,13 @@ Per ADR 0054 / 0063, `TODO_STATUS_SCHEMA` bumps from `lattice.todo_status_result
 
 ## 5. Module Ownership & Touched Files
 
-All implementation files belong to the **`plan` module (`Alice`, `bot-97f2d937`)**:
-- `src/todo-status.mjs` (`TODO_STATUS_SCHEMA = 'lattice.todo_status_result.v14'`, `activeTaskEntry`, `parallelCandidateEntry`, `projectTodoStatus`)
-- `src/todo-parallel-candidates.mjs` (`conflicts_with_active`, `uncovered_active_task_ids`, unreadable fallback, retention predicate)
-- `src/todo-cli-read.mjs` (`todoDetail` top-level `started_session`)
-- `src/project-cli.mjs` (`projectTurn` `turn.own[].started_session`)
-- `docs/00_product-contract.md` (update `todo_status_result.v13` → `v14`, document `active_set[].started_session`, `parallel_candidates[].conflicts_with_active` / `uncovered_active_task_ids`, and `todo show` `started_session`)
-- Focused tests in `test/` (verify `v14` schema, `started_session` across `todo status` / `todo show` / `session-context` including legacy `null`, retract→restart, and `conflicts_with_active` / `uncovered_active_task_ids` including unreadable fallback).
+1. **`store` module (`Ludmilla`, `bot-d93014d1`)**:
+   - `src/todo-store-view.mjs` (`journalActivity` adds `session: event.actor?.session ?? null` to `entry.started`)
+   - Focused test in `test/` verifying `todo display read --compact` and `--open` expose `activity.tasks[].started.session` (including `LATTICE_TODO_ACTOR_SESSION` custom session ID and `null` when absent).
+2. **`plan` module (`Alice`, `bot-97f2d937`)**:
+   - `src/todo-status.mjs` (`TODO_STATUS_SCHEMA = 'lattice.todo_status_result.v14'`, `activeTaskEntry`, `parallelCandidateEntry`, `projectTodoStatus`)
+   - `src/todo-parallel-candidates.mjs` (`conflicts_with_active`, `uncovered_active_task_ids`, unreadable fallback, retention predicate)
+   - `src/todo-cli-read.mjs` (`todoDetail` top-level `started_session`)
+   - `src/project-cli.mjs` (`projectTurn` `turn.own[].started_session`)
+   - `docs/00_product-contract.md` (update `todo_status_result.v13` → `v14`, document `active_set[].started_session`, `parallel_candidates[].conflicts_with_active` / `uncovered_active_task_ids`, `todo show` `started_session`, and `display read` `started.session`)
+   - Focused tests in `test/` (verify `v14` schema, `started_session` across `todo status` / `todo show` / `session-context` including legacy `null`, retract→restart, and `conflicts_with_active` / `uncovered_active_task_ids` including unreadable fallback).
