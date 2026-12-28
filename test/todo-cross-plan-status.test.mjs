@@ -107,7 +107,7 @@ test('着手後に発見したconsumerは履歴を保ち、unmetで席数入力�
 
   const waiting = await status();
   assert.deepEqual(waiting.active_set, [{
-    plan_key: 'consumer', task_id: 'C', label: 'C',
+    plan_key: 'consumer', task_id: 'C', label: 'C', started_session: 'session-1',
     unmet_dependencies: [{ plan_key: 'producer', task_id: 'P' }], connections: [],
   }]);
   assert.equal(waiting.active_set.filter(({ unmet_dependencies: unmet }) => unmet.length === 0).length, 0,

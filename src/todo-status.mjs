@@ -31,7 +31,8 @@ import {
  * plan単位noteは工程に属する義務で、taskへ着手した人のcontextには届くが、**まだ誰も
  * 着手していない工程の義務は、この欄が無いとどこにも出ない**。
  */
-export const TODO_STATUS_SCHEMA = 'lattice.todo_status_result.v13';
+export const TODO_STATUS_SCHEMA = 'lattice.todo_status_result.v14';
+/** v14: `active_set[].started_session`; `parallel_candidates[]` adds `conflicts_with_active` and `uncovered_active_task_ids`, and the capture limit drops whole entries of it before `next_ready` / `active_set`. */
 /** v13: tree order = (tree severity, goal age null last, plan_key, task_id) over movable goals; `next_ready` and `dispatch_frontier` follow (tree_rank, severity_rank, plan_key, task_id); entries add `tree_rank`, `tree_severity_rank`, `tree_goal_created_at`; `focus_*` = the first tree. */
 /** v12: goal = open card with no open successor (right end of a tree, across plans); `next_ready` follows (severity_rank, goal rank, plan_key, task_id) with `goal_created_at` = the own goal's age; status adds `focus_goal_card_ids` and `focus_tree_card_ids`, `focus_plan_key` = the oldest goal's plan. */
 /** v11: `next_ready[]` and `dispatch_frontier` follow the oldest-goal key (severity_rank, goal_created_at, plan_key, task_id); entries add `severity_rank` and `goal_created_at`, status adds `focus_plan_key`. */
@@ -71,7 +72,7 @@ export function isTodoStatusBoundedText(value, limit = TODO_STATUS_REASON_LIMIT)
     && points.every((character) => character.codePointAt(0) >= 0x20 && character !== '\x7f');
 }
 
-function displayText(value, fallback, limit) {
+export function displayText(value, fallback, limit) {
   const source = typeof value === 'string' && value.length > 0 ? value : fallback;
   const points = [...source].slice(0, limit).map((character) => {
     const codePoint = character.codePointAt(0);
@@ -92,6 +93,17 @@ export function todoStatusTaskDisplay(task) {
       ? displayText(task.done_condition.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim(), '', TODO_STATUS_REASON_LIMIT)
       : null,
   };
+}
+
+/**
+ * The session holding an in-progress task: the actor of its last `start` (rebind included, historical import excluded).
+ * null = the holder is unknown, never "not held". `todo status`, `todo show` and `session-context` share this rule.
+ */
+export function todoStartedSession(member, state) {
+  if (state.status !== 'in-progress') return null;
+  const session = member.journal.events.findLast((event) => event.kind === 'start' && event.task_id === state.task_id
+    && event.payload?.start_mode !== 'historical_import')?.actor?.session;
+  return typeof session === 'string' && session.length > 0 ? session : null;
 }
 
 /** `todo status`のblocked欄と同じ表示のblocked理由。 */
@@ -167,9 +179,10 @@ function connectionEntry(value) {
 }
 
 function activeTaskEntry(value) {
-  return exactRecord(value, ['plan_key', 'task_id', 'label', 'unmet_dependencies', 'connections'])
+  return exactRecord(value, ['plan_key', 'task_id', 'label', 'started_session', 'unmet_dependencies', 'connections'])
     && isTodoIdentifier(value.plan_key) && isTodoIdentifier(value.task_id)
     && isTodoStatusBoundedText(value.label, TODO_STATUS_LABEL_LIMIT)
+    && (value.started_session === null || isTodoStatusBoundedText(value.started_session, TODO_STATUS_LABEL_LIMIT))
     && boundedList(value.unmet_dependencies, taskRefEntry) && boundedList(value.connections, connectionEntry);
 }
 
@@ -275,7 +288,7 @@ function coordinationEntry(value) {
 function parallelCandidateEntry(value) {
   return exactRecord(value, [
     'plan_key', 'coverage', 'unreadable_reason', 'unjudged_task_ids',
-    'verified_parallel_groups', 'serialize_pairs', 'next_commands',
+    'verified_parallel_groups', 'serialize_pairs', 'conflicts_with_active', 'uncovered_active_task_ids', 'next_commands',
   ]) && isTodoIdentifier(value.plan_key)
     // 読めない記録は`coverage`を名乗らず理由を名乗る（ADR 0131・`summarizeIndependence`と同じ答え方）。
     // 「壊れている」を「まだ判定していない」へ丸めない。
@@ -294,13 +307,19 @@ function parallelCandidateEntry(value) {
       && pair.task_ids.every(isTodoIdentifier)
       && isTodoStatusBoundedText(pair.type, TODO_STATUS_LABEL_LIMIT)
       && isTodoStatusBoundedText(pair.detail, TODO_STATUS_REASON_LIMIT))
+    && boundedList(value.conflicts_with_active, (entry) => exactRecord(entry, ['ready_task_id', 'active_task_id', 'type', 'detail'])
+      && isTodoIdentifier(entry.ready_task_id) && isTodoIdentifier(entry.active_task_id)
+      && isTodoStatusBoundedText(entry.type, TODO_STATUS_LABEL_LIMIT)
+      && isTodoStatusBoundedText(entry.detail, TODO_STATUS_REASON_LIMIT))
+    && boundedList(value.uncovered_active_task_ids, isTodoIdentifier)
     // 候補が在るのに次の一手が無い欄は、この工程が直している「欄だけ置いて閉じる」形になる。
     && Array.isArray(value.next_commands) && value.next_commands.length > 0
     && boundedList(value.next_commands,
       (command) => isTodoStatusBoundedText(command, TODO_STATUS_REASON_LIMIT))
     // 何も無いplanは出さない。空entryは「判定する対象が無い」と「判定が済んだ」を混ぜる。
     && (value.unjudged_task_ids.length > 0 || value.verified_parallel_groups.length > 0
-      || value.serialize_pairs.length > 0);
+      || value.serialize_pairs.length > 0 || value.conflicts_with_active.length > 0
+      || value.uncovered_active_task_ids.length > 0);
 }
 
 function structureFinalizationPendingEntry(value) {
@@ -555,6 +574,7 @@ export function buildTodoGraph(readModel) {
         severity_rank: severityRank(task),
         plan_created_at: typeof member.plan_created_at === 'string' ? member.plan_created_at : null, // Store: immutable across plan versions
         status: state.status,
+        started_session: todoStartedSession(member, state),
         finished: isFinishedTodoTaskState(state),
         blocked_reason: state.blocked_reason,
       });
@@ -806,7 +826,9 @@ export function projectTodoStatus(readModel, options = undefined, openPlans = nu
         const entry = truncated.get('active_set.unmet_dependencies');
         entry.total += unmetDependencies.length; entry.shown += shownDependencies.length;
       }
-      activeSet.push({ ...task, unmet_dependencies: shownDependencies, connections: openConnections(node.key) });
+      activeSet.push({ ...task, started_session: node.started_session === null ? null
+        : displayText(node.started_session, 'session', TODO_STATUS_LABEL_LIMIT),
+        unmet_dependencies: shownDependencies, connections: openConnections(node.key) });
     }
     if (isNodeReady(node, graph)) nextReady.push(readyEntry(node));
     if (node.status === 'blocked') {
@@ -899,8 +921,14 @@ export function projectTodoStatus(readModel, options = undefined, openPlans = nu
     return result;
   };
   let result = build();
-  // Output only: halve the longest list until the result fits the capture limit (never refuse).
+  // Output only: drop whole parallel_candidates entries first (a cut inside one would read as "no conflict"), then
+  // halve the longest list until the result fits the capture limit (never refuse).
   while (output && Buffer.byteLength(`${JSON.stringify(result)}\n`) > TODO_STATUS_CAPTURE_LIMIT) {
+    if (lists.parallel_candidates.length > 0) {
+      lists.parallel_candidates = lists.parallel_candidates.slice(0, -1);
+      result = build();
+      continue;
+    }
     const [name, value] = Object.entries(lists).sort((left, right) => right[1].length - left[1].length)[0];
     if (value.length === 0) break;
     lists[name] = value.slice(0, Math.floor(value.length / 2));

@@ -22,6 +22,7 @@ import { projectTodoStatus } from '../src/todo-status.mjs';
 import {
   createTodoStoreWriter, initializeTodoStore, readTodoStore, writeTodoIndependenceArtifact,
 } from '../src/todo-store.mjs';
+import { appendTodoEvent } from './helpers/todo-authoring-store.mjs';
 
 const NOW = '2026-07-26T00:00:00.000Z';
 const ACTOR = Object.freeze({ host: 'host-1', session: 'session-1', agent: 'agent-1' });
@@ -181,6 +182,70 @@ test('読めない記録は理由つきで出し、status面ごと落とさな�
   const status = projectTodoStatus(store, { planNotes: [], parallelCandidates: [entry] });
   assert.equal(status.parallel_candidates.length, 1);
   assert.deepEqual(status.next_ready.map(({ task_id: id }) => id), ['T2', 'T1']); // T1 feeds goal T3, so its own goal ranks after goal T2
+});
+
+const appendStart = (root, taskId) => appendTodoEvent({ repoRoot: root,
+  writer: createTodoStoreWriter({ caller: 'g5-authoring' }), planKey: 'main', now: NOW,
+  event: { kind: 'start', task_id: taskId, actor: ACTOR, recorded_at: NOW, payload: { override_reason: null } } });
+
+test('readyが0件なら、読めない記録でもentryを出さずstatusが組める（TODO_STATUS_INVALID_RESULT回帰）', async (context) => {
+  const { root } = await workspace(context);
+  await appendStart(root, 'T1');
+  await appendStart(root, 'T2');
+  await writeFile(path.join(root, '.lattice/todo/plans/main/v1/independence.json'),
+    `${JSON.stringify({ schema: 'lattice.todo_independence.v2' })}\n`);
+  const store = await readTodoStore({ repoRoot: root, now: NOW });
+
+  const candidates = await candidatesOf(root, store);
+  assert.deepEqual(candidates, []);
+  assert.equal(projectTodoStatus(store, { planNotes: [], parallelCandidates: candidates }).active_set.length, 2);
+});
+
+test('作業中taskとの競合と未判定の作業中taskが出て、長いdetailは切る', async (context) => {
+  const { root, plan } = await workspace(context);
+  await appendStart(root, 'T1');
+  const store = await readTodoStore({ repoRoot: root, now: NOW });
+
+  const [unjudged] = await candidatesOf(root, store);
+  assert.deepEqual(unjudged.conflicts_with_active, []);
+  assert.deepEqual(unjudged.uncovered_active_task_ids, ['T1']);
+
+  await writeTodoIndependenceArtifact({ repoRoot: root, now: NOW,
+    artifact: independenceArtifact(plan, {
+      precedences: [{ from_task_id: 'T1', to_task_id: 'T2', reason: 'r'.repeat(2_000) }],
+    }) });
+  const judged = await readTodoStore({ repoRoot: root, now: NOW });
+  const candidates = await candidatesOf(root, judged);
+  const [entry] = candidates;
+  assert.deepEqual(entry.conflicts_with_active,
+    [{ ready_task_id: 'T2', active_task_id: 'T1', type: 'precedence', detail: 'r'.repeat(512) }]);
+  assert.deepEqual(entry.uncovered_active_task_ids, []);
+  assert.deepEqual(projectTodoStatus(judged, { planNotes: [], parallelCandidates: candidates }).parallel_candidates, candidates);
+
+  await writeFile(path.join(root, '.lattice/todo/plans/main/v1/independence.json'),
+    `${JSON.stringify({ schema: 'lattice.todo_independence.v2' })}\n`);
+  const [unreadable] = await candidatesOf(root, judged);
+  assert.deepEqual(unreadable.conflicts_with_active, []);
+  assert.deepEqual(unreadable.uncovered_active_task_ids, ['T1']);
+});
+
+test('64 KiBを超える時は、next_readyより先に並列候補のentryを丸ごと落とす', async (context) => {
+  const { store } = await workspace(context);
+  const conflicts = Array.from({ length: 50 }, (_, index) => ({
+    ready_task_id: 'T2', active_task_id: `A${index}`, type: 'precedence', detail: 'd'.repeat(512),
+  }));
+  const parallelCandidates = ['p1', 'p2', 'p3', 'p4', 'p5'].map((planKey) => ({
+    plan_key: planKey, coverage: 'verified', unreadable_reason: null, unjudged_task_ids: [],
+    verified_parallel_groups: [], serialize_pairs: [], conflicts_with_active: conflicts,
+    uncovered_active_task_ids: [], next_commands: ['lattice todo independence --plan main --json'],
+  }));
+
+  const status = projectTodoStatus(store, { planNotes: [], parallelCandidates });
+  assert.ok(Buffer.byteLength(JSON.stringify(status)) <= 64 * 1_024);
+  assert.equal(status.next_ready.length, 2);
+  assert.ok(status.parallel_candidates.every((entry) => entry.conflicts_with_active.length === 50));
+  assert.deepEqual(status.truncated,
+    [{ list: 'parallel_candidates', total: 5, shown: status.parallel_candidates.length }]);
 });
 
 test('HEADが解決できない時は鮮度を断言せず理由を載せる', async (context) => {

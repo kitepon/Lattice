@@ -7,7 +7,7 @@ import { adoptTodoDashboardActivity } from './todo-dashboard-registry.mjs';
 import { resolveProjectIdentity } from './project-identity.mjs';
 import { TodoStoreError, isUninitializedTodoStore, readTodoStore, readTodoTaskAdded, readTodoStoreStable } from './todo-store.mjs';
 import { readTodoStructureFinalizationsForStatus } from './todo-structure-store.mjs';
-import { buildTodoGraph, projectTodoStatus } from './todo-status.mjs';
+import { buildTodoGraph, projectTodoStatus, todoStartedSession } from './todo-status.mjs';
 import { readWaitAlerts } from './todo-wait-graph.mjs';
 import { deriveTaskCause, taskKindOf } from './todo-cause.mjs';
 import { appendTodoNote, appendTodoNotes, readTodoNoteContext, readTodoNoteSource, readTodoNoteEvents, readTodoPlanNotesForStatus } from './todo-note-store.mjs';
@@ -101,6 +101,7 @@ export async function todoDetail({ repoRoot, env, planKey, taskId }) {
     purpose: task.purpose ?? null,
     purpose_chain: derivePurposeChain(member.plan, task.task_id, liveInPlanEdges(store, member.plan)),
     state,
+    started_session: todoStartedSession(member, state),
     prerequisites: taskPrerequisites(store, member, task.task_id),
     ...await taskWaiters(store, env, planKey, task.task_id),
     note_context: context,

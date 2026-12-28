@@ -246,7 +246,24 @@ removed taskのnoteはarchived束へ分離する。
 `parallel_candidates`欄は、readyかつ独立性が未判定・判定済みの組を候補視点で並べ直し、次に打つ
 compile commandまで案内する（ADR 0160）。**新しい判定はここで行わない**——既存のindependence投影の
 並べ替えである。判定する対象が無いplanと、`conversation`を宣言したplan（witness系の督促を出さない、
-ADR 0160 §2）はentryごと出さない。
+ADR 0160 §2）はentryごと出さない。readyが0件のplanは、独立性の記録が読めなくてもentryを出さない。
+
+`lattice.todo_status_result.v14`の`parallel_candidates[]`は、同じplanの作業中taskとの競合を
+`conflicts_with_active: [{ready_task_id, active_task_id, type, detail}]`、記録で判定できない作業中taskを
+`uncovered_active_task_ids`で出す。`detail`（`serialize_pairs`も同じ）は512文字で切る。記録が読めない時は
+`conflicts_with_active: []`と全作業中taskの`uncovered_active_task_ids`になる。entryが無いplanは
+**未判定**として扱い、「競合なし」と読まない。出力が64 KiBを超える時は、`next_ready`／`active_set`より先に
+`parallel_candidates`のentryを丸ごと落とす（entryの中は切らない）。hostは、`truncated`に
+`parallel_candidates`があれば落ちたplanを未判定、`active_set`があれば落ちたtaskの持ち主を不明として扱う。
+
+**着手中taskを持つ席**は、`todo status`の`active_set[].started_session`、`todo show`の`started_session`、
+`session-context`の`turn.own[].started_session`、`todo display read --compact`／`--open`の`started.session`で読む。
+値は最後の`start`（`rebind`を含み、`historical_import`を除く）のactor sessionで、前の3面は
+`in-progress`でなければ`null`。`started.session`は状態によらず記録を出すので、task状態と合わせて読む。
+**`in-progress`の`null`は「持ち主が不明」であり「誰も持っていない」ではない**（hostは`null`で状態を
+遷移させない）。`'session'`は`LATTICE_TODO_ACTOR_SESSION`が無い・識別子でない時の代わりの値なので、
+席やcloneの照合に使わない。`revise`／`revise-set`／`revise-phase`／`split`と`plan`の改訂は、
+運んだ作業中taskを元のactorで結び直す。
 
 個別ToDo右ペインの「作業記録」は同じbounded contextを表示する。**note本文はHTMLを描くすべての面へ
 含める**——`gantt serve`も常設dashboardも、repo外へ出るHTMLも区別しない。除外の入口は持たない。
@@ -338,7 +355,7 @@ plan versionディレクトリへ並置し、再生成できるhost localの投�
 
 session開始時にhostが必要とする現在地は`lattice session-context --json`が
 **1プロセス・1回のstore読み**で返す（`lattice.session_context.v2`、ADR 0131）。
-`status`フィールドは`project_status.v1`、`todo`フィールドは`todo_status_result.v13`をそのまま埋め、
+`status`フィールドは`project_status.v1`、`todo`フィールドは`todo_status_result.v14`をそのまま埋め、
 `independence`はreadyのあるplanだけの並列可否要約を持つ。v2の`turn`は、この席の名乗り・取れる工程・自分の途中の工程を載せる（seat-contract「Turn-start read」）。既存2面は不変で、これはその合成である。
 この面はdashboard活動を登録しない読み取り専用面とする。消費者へexact key検証を要求せず、
 知っているkeyだけを読んでよい——Lattice側は既存keyの意味を変えるときだけschema版を上げる。
@@ -358,7 +375,7 @@ predecessor source消失は`predecessor_source_silently_dropped`として拒否�
 成功は単体通常revisionが`lattice.todo_revise_result.v1`（revision入力がv2なら
 `lattice.todo_revise_result.v2`）、revision setが
 `lattice.todo_revision_set_result.v1`、statusはreconciliation identityを含む
-`lattice.todo_status_result.v13`、verifyはsource inventoryを再検査する`lattice.todo_verify_result.v4`を返す（`uncommitted_evidence`はこの版では常に空配列で、次のverify schemaで外す）。
+`lattice.todo_status_result.v14`、verifyはsource inventoryを再検査する`lattice.todo_verify_result.v4`を返す（`uncommitted_evidence`はこの版では常に空配列で、次のverify schemaで外す）。
 verify v3の各memberは`reconciliation_guidance`を持ち、`registered_unreconciled`がsource inventoryの
 検証状態であってlifecycle操作とdashboard表示を塞がず、何もしなくてよいこと（`next_action: "none"`、a22。a27からreconciledのmemberも`"none"`）を示す。次の軽い改訂（`lattice plan revise`）がreconciledにする。`--json`が無い`todo verify`は、同じ結果から導いた判定1行だけを返す（a19）。
 status v13の`dispatch_frontier`は`next_ready`全件を既定の同時dispatch集合とし、推奨同時数、
