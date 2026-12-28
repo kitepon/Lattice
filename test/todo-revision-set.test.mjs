@@ -8,6 +8,8 @@ import test from 'node:test';
 
 import { canonicalizeTodoArtifact, todoSelfDigest, todoTaskPin } from '../src/todo-contracts.mjs';
 import { runTodoCli } from '../src/todo-cli.mjs';
+import { todoStartedSession } from '../src/todo-status.mjs';
+import { appendTodoEvent as appendAuthored } from './helpers/todo-authoring-store.mjs';
 import {
   TodoStoreError,
   appendTodoEvent,
@@ -107,12 +109,12 @@ async function phaseFixture(context, { downstreamPhase = true } = {}) {
   return root;
 }
 
-function phaseRevisionFor(member, hardDependencies) {
+function phaseRevisionFor(member, hardDependencies, statePolicy = 'reset_pending') {
   const predecessor = { plan_digest: member.plan.plan_digest,
     journal_head_digest: member.journal.events.at(-1).event_digest,
     plan_version: member.plan.plan_version };
   const taskId = member.plan.tasks[0].task_id;
-  const taskMigration = [{ from_task_id: taskId, to_task_id: taskId, state_policy: 'reset_pending' }];
+  const taskMigration = [{ from_task_id: taskId, to_task_id: taskId, state_policy: statePolicy }];
   const phaseMigration = [{ from_phase_id: 'phase-1', to_phase_id: 'phase-1', state_policy: 'carry' }];
   const desiredInput = structuredClone(member.plan);
   delete desiredInput.topology_digest; delete desiredInput.plan_digest;
@@ -326,6 +328,29 @@ test('revision set v3はPhase revisionと通常revisionを混在して同時acti
   assert.deepEqual(active.members.map(({ plan, journal }) => [plan.plan_key, journal.events[0].schema]), [
     ['a', 'lattice.todo_event.v2'], ['b', 'lattice.todo_event.v4'],
   ]);
+});
+
+test('todo revise-setは、運んだ作業中taskを改訂した席でなく着手した席に残す', async (context) => {
+  const root = await phaseFixture(context);
+  await appendAuthored({ repoRoot: root, writer, planKey: 'b', now: NOW, event: { kind: 'start', task_id: 'B1',
+    actor: { ...ACTOR, session: 'holder-1' }, recorded_at: NOW, payload: { override_reason: null } } });
+  const before = await readTodoStore({ repoRoot: root, now: NOW });
+  const [memberA, memberB] = ['a', 'b'].map((key) => before.members.find(({ plan }) => plan.plan_key === key));
+  const revisionB = phaseRevisionFor(memberB, [], 'carry');
+  const revisionA = phaseRevisionFor(memberA, [{
+    from: ref('b', 'B1', revisionB.desired_plan.topology_digest), to: ref('a', 'A1'),
+  }]);
+  await writeFile(path.join(root, 'set.json'),
+    `${canonicalizeTodoArtifact(revisionSet([revisionA, revisionB], 'lattice.todo_revision_set.v3'))}\n`);
+  let stderr = '';
+  const exit = await runTodoCli({ argv: ['revise-set', '--input', 'set.json'], cwd: root,
+    stdout: { write: () => {} }, stderr: { write: (value) => { stderr += value; } },
+    env: { LATTICE_TODO_ACTOR_HOST: ACTOR.host, LATTICE_TODO_ACTOR_SESSION: 'reviser',
+      LATTICE_TODO_ACTOR_AGENT: ACTOR.agent, LATTICE_DASHBOARD_AUTOSTART: '0' } });
+  assert.equal(exit, 0, stderr);
+  const member = (await readTodoStore({ repoRoot: root })).members.find(({ plan }) => plan.plan_key === 'b');
+  assert.equal(member.tasks[0].status, 'in-progress');
+  assert.equal(todoStartedSession(member, member.tasks[0]), 'holder-1');
 });
 
 test('todo revise-set CLIはcanonical setだけを受理して一行JSONを返す', async (context) => {

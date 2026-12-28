@@ -137,12 +137,12 @@ test('todo statusはactive/next-ready/blockedを混在投影しstore bytesを変
     'coordination', 'parallel_candidates', 'cross_plan_findings',
     'member_heads', 'truncated', 'result_digest',
   ]);
-  assert.equal(result.schema, 'lattice.todo_status_result.v13');
+  assert.equal(result.schema, 'lattice.todo_status_result.v14');
   assert.deepEqual(result.truncated, []);
   // このstoreはまだ全taskがdoneではない(Phaseはactive)ので監査前は無い。
   assert.deepEqual(result.audit_pending, []);
   assert.deepEqual(result.active_set, [{
-    plan_key: 'main', task_id: 'A', label: 'Active work', unmet_dependencies: [], connections: [],
+    plan_key: 'main', task_id: 'A', label: 'Active work', started_session: 'session-1', unmet_dependencies: [], connections: [],
   }]);
   assert.deepEqual(result.next_ready, [{ plan_key: 'main', task_id: 'C', label: 'Ready work', done_condition: null,
     severity_rank: 2, goal_created_at: NOW, tree_rank: 1, tree_severity_rank: 2, tree_goal_created_at: NOW }]);
@@ -193,9 +193,9 @@ test('依存未達のin-progressはactiveのまま未完predecessorを明示す�
   assert.equal(execution.status, 0, execution.stderr);
   const result = JSON.parse(execution.stdout);
   assert.deepEqual(result.active_set, [
-    { plan_key: 'main', task_id: 'A', label: 'Active work', unmet_dependencies: [], connections: [] },
+    { plan_key: 'main', task_id: 'A', label: 'Active work', started_session: 'session-1', unmet_dependencies: [], connections: [] },
     {
-      plan_key: 'main', task_id: 'D', label: 'Waiting work',
+      plan_key: 'main', task_id: 'D', label: 'Waiting work', started_session: 'session-1',
       unmet_dependencies: [{ plan_key: 'main', task_id: 'A' }], connections: [],
     },
   ]);
@@ -275,13 +275,13 @@ function syntheticReadModel(activeCount) {
 
 function syntheticStatusResult(activeCount) {
   const result = {
-    schema: 'lattice.todo_status_result.v13',
+    schema: 'lattice.todo_status_result.v14',
     project_id: 'scale-project',
     focus_plan_key: 'main',
     focus_goal_card_ids: [],
     focus_tree_card_ids: [],
     active_set: Array.from({ length: activeCount }, (_, index) => ({
-      plan_key: 'main', task_id: `t${String(index).padStart(4, '0')}`, label: 'x', unmet_dependencies: [], connections: [],
+      plan_key: 'main', task_id: `t${String(index).padStart(4, '0')}`, label: 'x', started_session: null, unmet_dependencies: [], connections: [],
     })),
     next_ready: [],
     dispatch_frontier: {

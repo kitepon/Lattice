@@ -362,7 +362,7 @@ test('compactDisplayStore (n3): a task with an add record and no event gets an e
   const added = new Map([['alpha', new Map([['T1', { at: '2026-01-01T00:00:00.000Z', agent: 'x' }], ['T3', { at: '2026-01-03T00:00:00.000Z', agent: 'y' }]])]]);
   const { tasks } = compactDisplayStore(store, { addedByPlan: added }).members[0].activity;
   assert.deepEqual(tasks, [
-    { task_id: 'T1', changed_at: '2026-01-02T00:00:00.000Z', started: { at: '2026-01-02T00:00:00.000Z', agent: 'a1' }, added: { at: '2026-01-01T00:00:00.000Z', agent: 'x' } },
+    { task_id: 'T1', changed_at: '2026-01-02T00:00:00.000Z', started: { at: '2026-01-02T00:00:00.000Z', agent: 'a1', session: null }, added: { at: '2026-01-01T00:00:00.000Z', agent: 'x' } },
     { task_id: 'T3', changed_at: '2026-01-03T00:00:00.000Z', started: null, added: { at: '2026-01-03T00:00:00.000Z', agent: 'y' } }]);
 });
 
@@ -386,8 +386,8 @@ test('compactDisplayStore: activity is the earliest/latest event and per-task la
   assert.equal(alpha.journal, undefined);
   assert.equal(alpha.plan_scoped, undefined);
   assert.deepEqual(alpha.activity, { first: { at: '2026-01-01T00:00:00.000Z', agent: 'a1' }, last_at: '2026-01-05T00:00:00.000Z',
-    tasks: [{ task_id: 'T1', changed_at: '2026-01-04T00:00:00.000Z', started: { at: '2026-01-03T00:00:00.000Z', agent: 'a2' }, added: null },
-      { task_id: 'T2', changed_at: '2026-01-01T00:00:00.000Z', started: { at: '2026-01-01T00:00:00.000Z', agent: 'a1' }, added: null }] });
+    tasks: [{ task_id: 'T1', changed_at: '2026-01-04T00:00:00.000Z', started: { at: '2026-01-03T00:00:00.000Z', agent: 'a2', session: null }, added: null },
+      { task_id: 'T2', changed_at: '2026-01-01T00:00:00.000Z', started: { at: '2026-01-01T00:00:00.000Z', agent: 'a1', session: null }, added: null }] });
   // e2 is removed by a tombstone in another member's chain; only the live edge stays, without its reason
   assert.deepEqual(alpha.cross_plan_dependencies, [{ event_digest: 'e1', from: ref('beta', 'B1'), to: ref('alpha', 'T1') }]);
   assert.deepEqual(beta.activity, { first: null, last_at: null, tasks: [] });
@@ -426,7 +426,7 @@ test('todo display read --compact: every field the host uses equals the full rea
       // a task with no event is listed through its add record (plan create: the creator), changed at its add time
       assert.equal(changed, own.length === 0 ? added.at : own.map(({ recorded_at: at }) => at).sort().at(-1));
       const last = own.filter(({ kind }) => kind === 'start').at(-1);
-      assert.deepEqual(started, last === undefined ? null : { at: last.recorded_at, agent: last.actor.agent });
+      assert.deepEqual(started, last === undefined ? null : { at: last.recorded_at, agent: last.actor.agent, session: last.actor.session });
     }
     assert.deepEqual(light.activity.tasks.map(({ task_id: id }) => id).sort(), [...new Set([...events.map(({ task_id: id }) => id).filter(Boolean), ...member.plan.tasks.map(({ task_id: id }) => id)])].sort());
   }
@@ -499,7 +499,7 @@ test('closedDisplayHistory: closed-tree tasks only, newest finish first, pages a
   assert.deepEqual(all.tasks.map(({ task_id: id, finished_at: at }) => [id, at]), [['T3', '2026-01-06'], ['T1', '2026-01-03'], ['T2', '2026-01-03']]);
   assert.deepEqual(all.tasks[0], { tree_id: 'a/T1', plan_key: 'a', task_id: 'T3', title: 'T3', lane: 'l', phase_id: null, parent_task_id: null,
     design_memo: 'm', done_condition: null, status: 'retired', done_at: null, finished_at: '2026-01-06',
-    activity: { changed_at: '2026-01-06', started: { at: '2026-01-05', agent: 'g1' } } });
+    activity: { changed_at: '2026-01-06', started: { at: '2026-01-05', agent: 'g1', session: null } } });
   assert.equal(all.next_cursor, null);
   const pages = [];
   for (let cursor = null, guard = 0; guard < 10; guard += 1) {
@@ -579,4 +579,23 @@ test('todo display read --open / display history over the CLI: a closed tree lea
   assert.equal(raw.state, 'unverified');
   assert.equal(raw.next_ready, null);
   assert.ok(raw.store.members.every((member) => member.revision === undefined && Array.isArray(member.snapshot?.tasks)));
+});
+
+test('todo display read --compact / --open: started.session is the starting session; a historical_import start names no holder', async (context) => {
+  const w = await workspace(context);
+  const bin = path.join(import.meta.dirname, '..', 'bin', 'lattice.mjs');
+  const env = { ...process.env, LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_TODO_ACTOR_HOST: 'h', LATTICE_TODO_ACTOR_SESSION: 'bot-demo-clone-0123456789ab', LATTICE_TODO_ACTOR_AGENT: 'agent-7' };
+  const run = (...args) => execFileSync(process.execPath, [bin, ...args], { cwd: w.root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  run('todo', 'start', '--plan', 'alpha', '--task', 'T1');
+  for (const flag of ['--compact', '--open']) {
+    const tasks = JSON.parse(run('todo', 'display', 'read', '--json', flag)).store.members.flatMap((member) => member.activity.tasks);
+    const started = tasks.filter((task) => task.started !== null);
+    assert.deepEqual(started.map((task) => [task.task_id, task.started.session]), [['T1', 'bot-demo-clone-0123456789ab']], flag);
+  }
+  const imported = lifecycle('start', 'T1', 'importer', '2026-01-01T00:00:00.000Z', { start_mode: 'historical_import' });
+  const rebind = lifecycle('start', 'T2', 'a1', '2026-01-02T00:00:00.000Z', { start_mode: 'rebind' });
+  rebind.actor.session = 'held';
+  const store = { members: [{ descriptor: { plan_key: 'alpha' }, plan: { plan_key: 'alpha' }, tasks: [], journal: { events: [imported, rebind] } }] };
+  assert.deepEqual(compactDisplayStore(store).members[0].activity.tasks.map((task) => task.started),
+    [null, { at: '2026-01-02T00:00:00.000Z', agent: 'a1', session: 'held' }]);
 });

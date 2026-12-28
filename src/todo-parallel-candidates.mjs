@@ -16,12 +16,16 @@
 
 import { projectIndependenceFrontier } from './todo-independence.mjs';
 import { readTodoIndependenceArtifact } from './todo-store.mjs';
-import { TODO_STATUS_DISPATCH_ONLY, buildTodoGraph, computeReadyFrontier, projectTodoStatus } from './todo-status.mjs';
+import {
+  TODO_STATUS_DISPATCH_ONLY, TODO_STATUS_REASON_LIMIT, buildTodoGraph, computeReadyFrontier, displayText, projectTodoStatus,
+} from './todo-status.mjs';
 
 /** 記録が無いplanでは鮮度を見ないので、HEADの代わりに使う。project-cliと同じ作法。 */
 const PLACEHOLDER_SHA = '0'.repeat(40);
 
 const compareText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
+/** A precedence reason or a target path can be far longer than the status contract allows. */
+const boundedDetail = (detail) => displayText(detail, 'conflict', TODO_STATUS_REASON_LIMIT);
 
 export async function readTodoParallelCandidatesForStatus(options = {}) {
   const { repoRoot, store, gitHead, changedPathsSince = () => null, graph = buildTodoGraph(store) } = options;
@@ -35,6 +39,10 @@ export async function readTodoParallelCandidatesForStatus(options = {}) {
     if (member.coordination?.mode === 'conversation') continue;
     const readyTaskIds = frontier.filter((task) => task.plan_key === planKey)
       .map(({ task_id: taskId }) => taskId);
+    // ready taskが1つも無いplanは、記録の有無や読める/読めないによらずentryごと出さない（候補にする対象が無い）。
+    if (readyTaskIds.length === 0) continue;
+    const activeTaskIds = status.active_set.filter((task) => task.plan_key === planKey)
+      .map(({ task_id: taskId }) => taskId);
     let artifact = null;
     let unreadableReason = null;
     try {
@@ -47,8 +55,6 @@ export async function readTodoParallelCandidatesForStatus(options = {}) {
       unreadableReason = error?.code
         ? `${error.code}:${error.detail?.reason ?? error.message}` : 'independence_unreadable';
     }
-    // ready taskが1つも無く記録も無いplanは、判定する対象そのものが無い。entryごと出さない。
-    if (readyTaskIds.length === 0 && artifact === null && unreadableReason === null) continue;
     // HEADが要るのは鮮度の判定だけである。記録が1つも無いplanでHEADを引くと、commitの無い
     // repo（初期化直後・test fixture）で`git_head_unresolved`に落ちる——判定していない
     // planを見るために、判定に使わない値の解決を要求してはいけない。
@@ -68,10 +74,12 @@ export async function readTodoParallelCandidatesForStatus(options = {}) {
         plan_key: planKey,
         // 壊れた記録から判定は読めない。coverageは名乗らず、理由を名乗る。
         coverage: null,
-        unreadable_reason: unreadableReason,
+        unreadable_reason: displayText(unreadableReason, 'independence_unreadable', TODO_STATUS_REASON_LIMIT),
         unjudged_task_ids: readyTaskIds,
         verified_parallel_groups: [],
         serialize_pairs: [],
+        conflicts_with_active: [],
+        uncovered_active_task_ids: activeTaskIds,
         next_commands: [`lattice todo independence compile --plan ${planKey} --input <file>`],
       });
       continue;
@@ -83,8 +91,7 @@ export async function readTodoParallelCandidatesForStatus(options = {}) {
     const projected = projectIndependenceFrontier({
       artifact,
       readyTaskIds,
-      activeTaskIds: status.active_set.filter((task) => task.plan_key === planKey)
-        .map(({ task_id: taskId }) => taskId),
+      activeTaskIds,
       plan: member.plan,
       currentBaseSha: baseSha,
       changedPaths,
@@ -95,9 +102,15 @@ export async function readTodoParallelCandidatesForStatus(options = {}) {
       .filter((group) => group.task_ids.length > 1)
       .map(({ task_ids: taskIds }) => ({ task_ids: taskIds }));
     const pairs = projected.frontier.serialize_pairs.map((pair) => ({
-      task_ids: pair.task_ids, type: pair.type, detail: pair.detail,
+      task_ids: pair.task_ids, type: pair.type, detail: boundedDetail(pair.detail),
     }));
-    if (unjudged.length === 0 && groups.length === 0 && pairs.length === 0) continue;
+    const activeConflicts = projected.frontier.conflicts_with_active.map((entry) => ({
+      ready_task_id: entry.ready_task_id, active_task_id: entry.active_task_id, type: entry.type,
+      detail: boundedDetail(entry.detail),
+    }));
+    const uncoveredActive = projected.uncovered_active_task_ids;
+    if (unjudged.length === 0 && groups.length === 0 && pairs.length === 0
+      && activeConflicts.length === 0 && uncoveredActive.length === 0) continue;
     candidates.push({
       plan_key: planKey,
       coverage: projected.coverage,
@@ -105,6 +118,8 @@ export async function readTodoParallelCandidatesForStatus(options = {}) {
       unjudged_task_ids: unjudged,
       verified_parallel_groups: groups,
       serialize_pairs: pairs,
+      conflicts_with_active: activeConflicts,
+      uncovered_active_task_ids: uncoveredActive,
       // 欄だけ置いて閉じない。未判定が残るなら宣言してcompile、済んでいるなら読み出し。
       next_commands: unjudged.length > 0
         ? [`lattice todo independence compile --plan ${planKey} --input <file>`]

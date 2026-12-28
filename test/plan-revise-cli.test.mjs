@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { runPlanRevise } from '../src/plan-revise.mjs';
 import { todoTaskPin } from '../src/todo-contracts.mjs';
-import { readRetainedVersion, readTodoStore } from '../src/todo-store.mjs';
+import { applyPhaseTodoRevision, createTodoStoreWriter, readRetainedVersion, readTodoStore } from '../src/todo-store.mjs';
 import { projectTodoCrossPlanDependencies } from '../src/todo-store-view.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
@@ -103,13 +103,12 @@ test('light CLI refuses dangling references before publishing a successor', asyn
 test('light CLI reports an applied revision when carried work rebind fails, then repairs it', async (context) => {
   const { root } = await fixture(context);
   success(root, ['todo', 'start', '--plan', 'work', '--task', 'b']);
-  // revise-phase carries b without a rebind start, so the next light revision finds no carried
-  // start actor for b (a16) and falls back to the env actor after publication.
+  // A version published without a rebind start (before v14, or a rebind that never ran) carries b with no
+  // start actor (a16), so the next light revision falls back to the env actor after publication.
   await writeFile(path.join(root, 'revise.json'), JSON.stringify(intent()));
-  const revisionInput = { ...success(root, ['plan', 'revise', '--input', 'revise.json', '--dry-run', '--json']).revision };
-  delete revisionInput.revision_digest;
-  await writeFile(path.join(root, 'revision.json'), JSON.stringify(revisionInput));
-  success(root, ['todo', 'revise-phase', '--plan', 'work', '--input', 'revision.json']);
+  const { revision } = success(root, ['plan', 'revise', '--input', 'revise.json', '--dry-run', '--json']);
+  await applyPhaseTodoRevision({ repoRoot: root, writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
+    revision, actor: desired([]).actor, recordedAt: new Date().toISOString() });
   await writeFile(path.join(root, 'revise.json'), JSON.stringify({ schema: 'lattice.plan_revise_input.v1',
     desired: desired(['a', 'b', 'd', 'e']),
     continuity: [decision('a', 'carry'), decision('b', 'carry'), decision('d', 'carry')] }));

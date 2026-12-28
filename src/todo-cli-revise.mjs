@@ -1,3 +1,4 @@
+import { carriedStartActors, rebindCarriedWork } from './plan-backchain.mjs';
 import { resolveTodoActor } from './todo-authoring-input.mjs';
 import { todoSelfDigest } from './todo-contracts.mjs';
 import { applyPhaseTodoRevision, applyTodoRevision, applyTodoRevisionSet, buildTodoPlan, createTodoStoreWriter, TodoStoreError, predecessorSourceInventory, readTodoStore, readTodoWitnessSet, todoWitnessRef, writeTodoWitnessSet } from './todo-store.mjs';
@@ -12,10 +13,31 @@ export async function revise({ repoRoot, env, planKey, inputRef }) {
     throw new TodoStoreError('REVISION_INVALID', 'requested_plan_mismatch');
   }
   const member = (await readTodoStore({ repoRoot }).catch(() => null))?.members.find(({ plan }) => plan.plan_key === planKey);
-  return withEditAdvice({ repoRoot, member, desired: revision.desired_plan, receipt: await applyTodoRevision({
+  const receipt = await applyTodoRevision({
     repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }), revision,
     actor: resolveTodoActor(env), recordedAt: new Date().toISOString(),
-  }) });
+  });
+  await keepCarriedHolders({ repoRoot, env, revision, member });
+  return withEditAdvice({ repoRoot, member, desired: revision.desired_plan, receipt });
+}
+
+/**
+ * Rebinds the in-progress work a published revision carried, keeping the seat that started it
+ * (docs/architecture/dfd-started-session-and-status-conflicts.md §3.1). `member` is the predecessor read before publication.
+ */
+async function keepCarriedHolders({ repoRoot, env, revision, member }) {
+  try {
+    await rebindCarriedWork({ repoRoot, planKey: revision.plan_key, env,
+      reason: '工程改訂後のplan versionへ作業中ToDoを結び直す', failureCode: 'PLAN_REBIND_PENDING',
+      carriedActors: carriedStartActors(member, revision.task_migration) });
+  } catch (error) {
+    // the revision is already published: a failure after that must say so
+    if (error instanceof TodoStoreError) {
+      error.detail = { ...error.detail, revision_applied: true, revision_digest: revision.revision_digest,
+        plan_version: revision.desired_plan.plan_version };
+    }
+    throw error;
+  }
 }
 
 /** The advisory of an ordinary plan edit (docs/architecture/dfd-finding-handoff.md) rides on the receipt; it never changes the write. */
@@ -36,10 +58,16 @@ export async function reviseSet({ repoRoot, env, inputRef }) {
     invalidReason: 'revision_set_schema_invalid',
     explain: explainTodoRevisionSet,
   });
-  return applyTodoRevisionSet({
+  const members = (await readTodoStore({ repoRoot }).catch(() => null))?.members ?? [];
+  const receipt = await applyTodoRevisionSet({
     repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }), revisionSet,
     actor: resolveTodoActor(env), recordedAt: new Date().toISOString(),
   });
+  for (const revision of revisionSet.revisions) {
+    await keepCarriedHolders({ repoRoot, env, revision,
+      member: members.find(({ plan }) => plan.plan_key === revision.plan_key) });
+  }
+  return receipt;
 }
 
 export async function revisePhase({ repoRoot, env, planKey, inputRef }) {
@@ -59,9 +87,11 @@ export async function revisePhase({ repoRoot, env, planKey, inputRef }) {
   });
   if (revision.plan_key !== planKey) throw new TodoStoreError('REVISION_INVALID', 'requested_plan_mismatch');
   const member = (await readTodoStore({ repoRoot }).catch(() => null))?.members.find(({ plan }) => plan.plan_key === planKey);
-  return withEditAdvice({ repoRoot, member, desired: revision.desired_plan, receipt: await applyPhaseTodoRevision({
+  const receipt = await applyPhaseTodoRevision({
     repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
-    revision, actor: resolveTodoActor(env), recordedAt: new Date().toISOString() }) });
+    revision, actor: resolveTodoActor(env), recordedAt: new Date().toISOString() });
+  await keepCarriedHolders({ repoRoot, env, revision, member });
+  return withEditAdvice({ repoRoot, member, desired: revision.desired_plan, receipt });
 }
 
 export async function splitTodo({ repoRoot, env, planKey, inputRef }) {
@@ -109,6 +139,7 @@ export async function splitTodo({ repoRoot, env, planKey, inputRef }) {
       repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
       revision: compiled.revision, actor, recordedAt,
     });
+  await keepCarriedHolders({ repoRoot, env, revision: compiled.revision, member });
   const result = {
     schema: 'lattice.todo_split_result.v1',
     project_id: store.project_id,

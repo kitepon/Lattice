@@ -617,16 +617,20 @@ async function activeIntentUnchanged({ repoRoot, member, chain, authoring }) {
 /**
  * 公開前のmemberから、作業中taskごとに最新startの記録者を集める（task_id → actor）。
  * 改訂後のrebind startがこの記録者を保つので、別の席が改訂しても`turn.own`は始めた席に残る（a16）。
- * shortcut: このmemberにstartが無いtask（revise-phaseで運ばれたもの）は今の席で結び直す。古い版の
+ * `taskMigration`が番号を付け替える改訂では、記録者を後継のtask_idへ移す。
+ * shortcut: このmemberにstartが無いtask（rebindせずに公開された版で運ばれたもの）は今の席で結び直す。古い版の
  * journalまで遡る必要が出たらStoreの保持版readerを使う。
  */
-export function carriedStartActors(member) {
+export function carriedStartActors(member, taskMigration = []) {
   const actors = new Map();
   if (member === null || member === undefined) return actors;
   const inProgress = new Set(member.tasks.filter(({ status }) => status === 'in-progress')
     .map(({ task_id: taskId }) => taskId));
   for (const event of member.journal.events) {
     if (event.kind === 'start' && inProgress.has(event.task_id)) actors.set(event.task_id, event.actor);
+  }
+  for (const { from_task_id: from, to_task_id: to } of taskMigration) {
+    if (from !== to && to !== 'removed' && actors.has(from)) actors.set(to, actors.get(from));
   }
   return actors;
 }

@@ -100,8 +100,8 @@ export function projectTodoCrossPlanDependencies(members) {
 }
 
 /**
- * A member's journal as the host reads it: `{first: {at, agent}|null, last_at, tasks: [{task_id, changed_at, started: {at, agent}|null, added: {at, agent}|null}]}`
- * (`started` = the last `start`; a task with an event or an add record; `added` = who added it and when, from `added`). One loop for the compact read and the closed history.
+ * A member's journal as the host reads it: `{first: {at, agent}|null, last_at, tasks: [{task_id, changed_at, started: {at, agent, session}|null, added: {at, agent}|null}]}`
+ * (`started` = the last `start` that is not a `historical_import`; a task with an event or an add record; `added` = who added it and when, from `added`). One loop for the compact read and the closed history.
  */
 function journalActivity(events, added = new Map()) {
   const tasks = new Map();
@@ -114,7 +114,10 @@ function journalActivity(events, added = new Map()) {
     const entry = tasks.get(event.task_id) ?? { task_id: event.task_id, changed_at: event.recorded_at, started: null,
       added: added.get(event.task_id) ?? null };
     if (event.recorded_at > entry.changed_at) entry.changed_at = event.recorded_at;
-    if (event.kind === 'start') entry.started = { at: event.recorded_at, agent: event.actor?.agent ?? null };
+    // An imported start names the importer, not a holder.
+    if (event.kind === 'start' && event.payload?.start_mode !== 'historical_import') {
+      entry.started = { at: event.recorded_at, agent: event.actor?.agent ?? null, session: event.actor?.session ?? null };
+    }
     tasks.set(event.task_id, entry);
   }
   // n3: an add is a plan revision, not a journal event, so a task with an add record and no event still gets an entry.

@@ -12,6 +12,7 @@ import { TODO_WITNESS_SET_SCHEMA } from '../src/todo-independence-contracts.mjs'
 import { TodoIndependenceError } from '../src/todo-independence.mjs';
 import { renderCliHelp } from '../src/cli-help.mjs';
 import { runTodoCli } from '../src/todo-cli.mjs';
+import { todoStartedSession } from '../src/todo-status.mjs';
 import {
   buildTodoPlan,
   createTodoStoreWriter,
@@ -147,8 +148,8 @@ async function fixture({ phase = false } = {}) {
   return { repoRoot, member, proposal };
 }
 
-async function cliFixture(t, { manualWitness = undefined } = {}) {
-  const { repoRoot, member, proposal } = await fixture({ phase: true });
+async function cliFixture(t, { manualWitness = undefined, phase = true } = {}) {
+  const { repoRoot, member, proposal } = await fixture({ phase });
   t.after(() => rm(repoRoot, { recursive: true, force: true }));
   execFileSync('git', ['init', '--quiet'], { cwd: repoRoot });
   await initializeTodoStore({
@@ -193,7 +194,7 @@ async function runSplitCli(repoRoot) {
       ...process.env,
       LATTICE_DASHBOARD_AUTOSTART: '0',
       LATTICE_TODO_ACTOR_HOST: 'test',
-      LATTICE_TODO_ACTOR_SESSION: 'test',
+      LATTICE_TODO_ACTOR_SESSION: 'splitter',
       LATTICE_TODO_ACTOR_AGENT: 'test',
     },
   });
@@ -304,6 +305,21 @@ test('公開CLIのphase splitはgenesis inventory全件をcutoverしてrevision�
   const witnessAfter = await readFile(path.join(repoRoot, '.lattice/todo/witness/main.json'));
   assert.deepEqual(witnessAfter, witnessBefore);
   assert.equal(JSON.parse(witnessAfter).witness_set_digest, declaredWitness.witness_set_digest);
+});
+
+test('公開CLIのsplitは、運んだ作業中taskを分割した席でなく着手した席に残す', async (t) => {
+  const { repoRoot } = await cliFixture(t, { phase: false });
+  await appendTodoEvent({ repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }), planKey: 'main',
+    now: '2026-08-09T00:00:02.000Z', event: { kind: 'start', task_id: 'B',
+      actor: { host: 'test', session: 'holder-b', agent: 'test' }, recorded_at: '2026-08-09T00:00:02.000Z',
+      payload: { override_reason: 'carried work fixture' } } });
+  const { exitCode, err } = await runSplitCli(repoRoot);
+
+  assert.equal(exitCode, 0, err.join(''));
+  const member = (await readTodoStore({ repoRoot })).members[0];
+  const state = member.tasks.find(({ task_id: id }) => id === 'B');
+  assert.equal(state.status, 'in-progress');
+  assert.equal(todoStartedSession(member, state), 'holder-b');
 });
 
 test('公開CLIはsource_ref衝突時にplan/source/witnessを一切更新しない', async (t) => {

@@ -21,7 +21,7 @@ import {
 } from './todo-contracts.mjs';
 import { openDisplayResult } from './todo-store-view.mjs';
 import { projectTodoTrees } from './todo-trees.mjs';
-import { buildTodoGraph, projectTodoStatus, todoStatusBlockedReason, todoStatusTaskDisplay } from './todo-status.mjs';
+import { buildTodoGraph, projectTodoStatus, todoStartedSession, todoStatusBlockedReason, todoStatusTaskDisplay } from './todo-status.mjs';
 import { readTodoPlanNotesForStatus } from './todo-note-store.mjs';
 import { projectIndependenceFrontier } from './todo-independence.mjs';
 import { readTodoParallelCandidatesForStatus } from './todo-parallel-candidates.mjs';
@@ -453,6 +453,7 @@ export function projectTurn({ store, todo, actor, reason = 'store_unavailable' }
       own.push({
         plan_key: member.plan.plan_key, task_id: state.task_id, label, status: state.status,
         started_at: state.started_at,
+        started_session: todoStartedSession(member, state),
         blocked_reason: state.status === 'blocked' ? todoStatusBlockedReason(state.blocked_reason) : null,
         done_condition: doneCondition,
         task_kind: task?.kind === 'bug' ? 'bug' : 'task', has_cause: false, cause_mode: null,

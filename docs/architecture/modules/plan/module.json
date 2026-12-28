@@ -100,6 +100,7 @@
     "src/todo-purpose-chain.mjs",
     "test/todo-purpose-chain.test.mjs",
     "test/todo-perf-parity.test.mjs",
+    "test/integration/todo-cross-plan-dependency.integration.mjs",
     "src/todo-wait-graph.mjs",
     "test/todo-wait-graph.test.mjs",
     "test/chart-read-scope.test.mjs",
@@ -152,6 +153,22 @@
     "test/todo-oldest-goal-focus.test.mjs",
     "test/session-context.test.mjs",
     "test/plan-create-goal.test.mjs",
-    "test/cli-help.test.mjs"
+    "test/cli-help.test.mjs",
+    "test/todo-cross-plan-status.test.mjs",
+    "test/todo-migration.test.mjs",
+    "test/todo-status.test.mjs",
+    "test/todo-parallel-candidates.test.mjs",
+    "test/plan-revise-cli.test.mjs",
+    "test/todo-started-session.test.mjs",
+    "test/todo-plan-size.test.mjs",
+    "test/project-cli.test.mjs",
+    "test/todo-obligations-e2e.test.mjs",
+    "test/todo-status-audit-pending.test.mjs",
+    "test/todo-ready-frontier.test.mjs",
+    "test/todo-coordination-mode.test.mjs",
+    "test/cli-stdout-epipe.test.mjs",
+    "test/todo-phase-revision-v3.test.mjs",
+    "test/todo-split.test.mjs",
+    "test/todo-revision-set.test.mjs"
   ]
 }
