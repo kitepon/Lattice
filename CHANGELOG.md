@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.137.0 — 2026-12-28
+
+Active `started_session` / `started.session` projection and status-surface active-conflict projection (`lattice.todo_status_result.v14`) per audited design [dfd-started-session-and-status-conflicts.md](docs/architecture/dfd-started-session-and-status-conflicts.md). Zero Store schema bump.
+
+- **Store display reads (`src/todo-store-view.mjs`):** `journalActivity` now projects `started: { at, agent, session }` on `todo display read --compact` and `--open` (and closed history), ignoring `start_mode: "historical_import"` while accepting `start_mode: "rebind"`. Schema strings (`lattice.todo_display_compact_result.v1` / `lattice.todo_display_open_result.v2`) stay unchanged.
+- **Plan/lifecycle status & detail reads (`src/todo-status.mjs`, `src/todo-cli-read.mjs`, `src/project-cli.mjs`, `src/todo-cli-revise.mjs`):**
+  - Bumped `todo status --json` schema to `lattice.todo_status_result.v14` (and synced `docs/00_product-contract.md` / `docs/01_integration-package.md`).
+  - Added `started_session: string | null` (latest non-import `start` event's `actor.session` while `in-progress`, else `null`) to `todo status --json` `active_set[]`, `todo show --json` (top-level, without mutating stored `state`), and `session-context` `turn.own[]`.
+  - Preserved original `start` actors across `todo revise`, `revise-set`, `revise-phase`, and `split` via `rebindCarriedWork` / `carriedStartActors`.
+- **Active-conflict projection & status hardening (`src/todo-parallel-candidates.mjs`, `src/todo-status.mjs`):**
+  - Added `conflicts_with_active` (`{ ready_task_id, active_task_id, type, detail }` clamped to `TODO_STATUS_REASON_LIMIT`, same clamp applied to `serialize_pairs[].detail`) and `uncovered_active_task_ids` to `parallel_candidates[]`, with matching emitter/validator predicates.
+  - Fixed live `TODO_STATUS_INVALID_RESULT` bug when all startable tasks are `in-progress` (`readyTaskIds.length === 0`) and `independence.json` is unreadable: `readTodoParallelCandidatesForStatus` now emits no entry when there are zero ready tasks.
+  - Under the 64 KiB `TODO_STATUS_CAPTURE_LIMIT`, `parallel_candidates` entries are now dropped whole (recorded in `truncated`) before halving `next_ready` or `active_set`, never cutting inside `conflicts_with_active`.
+
 ## 0.136.1 — 2026-12-21
 
 Comprehensive audit hardening across display usability (Stage-1 PR #409), showcase documentation (Stage-2 PR #410), and code/architecture integrity (Stage-3 F1–F11 + F12, F13, F15). Zero Store schema bump.
