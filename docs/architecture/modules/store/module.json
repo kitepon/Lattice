@@ -39,6 +39,7 @@
     "src/todo-store-journal.mjs",
     "src/todo-store-operation.mjs",
     "src/todo-store-phase-revision.mjs",
+    "src/todo-store-read-cache.mjs",
     "src/todo-store-read.mjs",
     "src/todo-store-replay.mjs",
     "src/todo-store-retained.mjs",
@@ -59,7 +60,10 @@
     "test/todo-store-display-read.test.mjs",
     "test/todo-store-plan-created-at.test.mjs",
     "test/todo-store-done-note.test.mjs",
+    "test/todo-store-read-cache.test.mjs",
     "test/todo-store-readonly-receipts.test.mjs",
+    "test/todo-store.test.mjs",
+    "test/todo-verified-receipts.test.mjs",
     "test/todo-wait-graph-store.test.mjs"
   ]
 }

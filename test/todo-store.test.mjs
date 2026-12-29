@@ -953,10 +953,6 @@ for (const [name, mutate] of [
     value.snapshot_digest = 'f'.repeat(64); await writeFile(path.join(root, snapshotRef), `${canonicalizeTodoArtifact(value)}\n`);
   }],
   ['invalid_utf8', async (root) => writeFile(path.join(root, snapshotRef), Buffer.from([0xff, 0x0a]))],
-  ['duplicate_key', async (root) => {
-    const line = (await bytes(root, snapshotRef)).toString('utf8');
-    await writeFile(path.join(root, snapshotRef), `{"schema":"lattice.todo_snapshot.v1",${line.slice(1)}`);
-  }],
   ['old_head', async (root) => {
     const value = JSON.parse((await bytes(root, snapshotRef)).toString('utf8'));
     value.journal_head_digest = 'e'.repeat(64); value.snapshot_digest = todoSelfDigest(value, 'snapshot_digest');
@@ -988,6 +984,18 @@ for (const [name, mutate] of [
     assert.equal((await readTodoStore({ repoRoot: root, now: NOW })).snapshot_stale, false);
   });
 }
+
+// dfd-store-read-perf.md: a normal read skips the snapshot's canonical check; `todo verify` keeps it and rebuilds.
+test('snapshot単独 duplicate_key は通常の読みは通し、verifyHistoryの読みで再構築する', async (context) => {
+  const root = await workspace(context);
+  const line = (await bytes(root, snapshotRef)).toString('utf8');
+  const tampered = `{"schema":"lattice.todo_snapshot.v1",${line.slice(1)}`;
+  await writeFile(path.join(root, snapshotRef), tampered);
+  assert.equal((await readTodoStore({ repoRoot: root, now: NOW })).snapshot_stale, false);
+  assert.equal((await bytes(root, snapshotRef)).toString('utf8'), tampered);
+  await readTodoStore({ repoRoot: root, now: NOW, verifyHistory: true });
+  assert.equal((await bytes(root, snapshotRef)).toString('utf8'), line);
+});
 
 test('snapshot単独CRLFはメモリ上でLFへ戻りstaleにならず読める', async (context) => {
   const root = await workspace(context);

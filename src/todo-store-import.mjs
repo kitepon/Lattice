@@ -11,7 +11,7 @@ import { CROSS_PLAN_IMPORT_TRANSACTIONS_REF, CROSS_PLAN_IMPORT_TRANSACTION_SCHEM
 import { importSourceVerifier, materializeImportedNarrativeAnchors, mergedTaskKey, verifyPlanNarrativeAnchors } from './todo-store-evidence.mjs';
 import { crossPlanDependencyTask, validateMergedGraph } from './todo-store-graph.mjs';
 import { appendPlanMembership } from './todo-store-init.mjs';
-import { canonicalLine, pathState, planScopedJournalRef, readArtifact } from './todo-store-journal.mjs';
+import { canonicalLine, ensurePlanScopedBuffers, pathState, planScopedJournalRef, readArtifact } from './todo-store-journal.mjs';
 import { withTodoOperation } from './todo-store-operation.mjs';
 import { readTodoStoreLocked, readTodoStoreView } from './todo-store-read.mjs';
 import { replay } from './todo-store-replay.mjs';
@@ -34,7 +34,7 @@ export async function rebindTodoCrossPlanDependencies(options = {}) {
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
   return withLock(repoRoot, async () => {
     // The repair read must not publish derived state before the complete strict graph check.
-    const store = await readTodoStoreView({ repoRoot, now: options.now });
+    const store = await readTodoStoreView({ repoRoot, now: options.now, bypassCachePlanKeys: [options.planKey] });
     const owner = store.members.find(({ plan }) => plan.plan_key === options.planKey);
     const source = store.members.find(({ plan }) => plan.plan_key === options.sourcePlanKey);
     if (store.manifest.manifest_digest !== options.expectedManifestDigest
@@ -71,6 +71,7 @@ export async function rebindTodoCrossPlanDependencies(options = {}) {
       fail(validation.code, reason, detail);
     }
     if (validation?.ok !== true) throw new TypeError('binding carry validator must return an ok result');
+    await ensurePlanScopedBuffers(repoRoot, owner);
     const staged = { ...owner, plan_scoped: stagePlanScopedChain(owner.plan_scoped) };
     const replacements = [];
     for (const dependency of dependencies) {
@@ -362,7 +363,9 @@ function cloneImportedDependencyMember(member) {
     plan_scoped: {
       ...(member.plan_scoped ?? {}),
       events: [...(member.plan_scoped?.events ?? [])],
-      activeBytes: Buffer.from(member.plan_scoped?.activeBytes ?? Buffer.alloc(0)),
+      // Unloaded bytes stay unloaded: a push onto them throws instead of replacing the chain.
+      activeBytes: member.plan_scoped !== undefined && member.plan_scoped.activeBytes === undefined
+        ? undefined : Buffer.from(member.plan_scoped?.activeBytes ?? Buffer.alloc(0)),
       sealed: [...(member.plan_scoped?.sealed ?? [])],
     },
   };
@@ -421,6 +424,14 @@ function prepareCrossPlanDependencies({ store, dependencies, genesis, imported =
   return { events, artifacts: [...artifacts.values()].map(({ chain, ...artifact }) => ({
     ...artifact, finalBytes: chain.activeBytes, sealed: chain.sealed ?? [],
   })) };
+}
+
+/** SW-1: load the plan-scoped bytes of every chain these dependencies will be appended to. */
+export async function ensureDependencyTargetBuffers(repoRoot, store, dependencies) {
+  for (const { to } of dependencies ?? []) {
+    const target = store.members.find(({ plan }) => plan.project_id === to.project_id && plan.plan_key === to.plan_key);
+    if (target !== undefined) await ensurePlanScopedBuffers(repoRoot, target);
+  }
 }
 
 export function prepareImportedCrossPlanDependencies({ store, plan, tasks, dependencies, genesis, journalRef }) {
@@ -625,7 +636,9 @@ async function appendExistingCrossPlanDependency(options) {
   }
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
   return withLock(repoRoot, async () => {
-    const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now });
+    const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now,
+      bypassCachePlanKeys: options.crossPlanDependencies.map(({ to }) => to.plan_key) });
+    await ensureDependencyTargetBuffers(repoRoot, store, options.crossPlanDependencies);
     const source = store.members.find(({ plan }) => plan.project_id === options.connectionPlan.project_id
       && plan.plan_key === options.connectionPlan.plan_key);
     if (source === undefined) {

@@ -20,9 +20,12 @@ export function canonicalLine(value) {
   return Buffer.from(`${canonicalizeTodoArtifact(value)}\n`, 'utf8');
 }
 
-export async function pathState(repoRoot, ref, classification, { missing = false } = {}) {
-  let canonicalRepoRoot;
-  try { canonicalRepoRoot = await realpath(repoRoot); } catch { canonicalRepoRoot = path.resolve(repoRoot); }
+export async function pathState(repoRoot, ref, classification, { missing = false, rootIsCanonical = false } = {}) {
+  // A Store read resolves its root once and says so, instead of one realpath per artifact.
+  let canonicalRepoRoot = repoRoot;
+  if (!rootIsCanonical) {
+    try { canonicalRepoRoot = await realpath(repoRoot); } catch { canonicalRepoRoot = path.resolve(repoRoot); }
+  }
   const absolute = path.resolve(canonicalRepoRoot, ref);
   const root = path.resolve(canonicalRepoRoot, STORE_ROOT_REF);
   if (absolute !== root && !absolute.startsWith(`${root}${path.sep}`)) {
@@ -76,8 +79,8 @@ export function parseCanonicalJsonLine(bytes, { code, reason, validate, ref = nu
   return value;
 }
 
-export async function readArtifact(repoRoot, ref, { code, validate, missing = false, canonical = true }) {
-  const state = await pathState(repoRoot, ref, code, { missing });
+export async function readArtifact(repoRoot, ref, { code, validate, missing = false, canonical = true, rootIsCanonical = false }) {
+  const state = await pathState(repoRoot, ref, code, { missing, rootIsCanonical });
   if (state === null) return null;
   const bytes = normalizeCheckoutEol(await readFile(state.absolute));
   return parseCanonicalJsonLine(bytes, {
@@ -85,13 +88,13 @@ export async function readArtifact(repoRoot, ref, { code, validate, missing = fa
   });
 }
 
-export async function readSnapshotArtifact(repoRoot, ref) {
-  const state = await pathState(repoRoot, ref, 'STORE_INCONSISTENT', { missing: true });
+export async function readSnapshotArtifact(repoRoot, ref, { canonical = true, rootIsCanonical = false } = {}) {
+  const state = await pathState(repoRoot, ref, 'STORE_INCONSISTENT', { missing: true, rootIsCanonical });
   if (state === null) return null;
   const bytes = normalizeCheckoutEol(await readFile(state.absolute));
   return parseCanonicalJsonLine(bytes, {
     code: 'SNAPSHOT_INVALID', reason: 'snapshot_truncated_or_trailing_bytes',
-    validate: validateTodoSnapshot, ref,
+    validate: validateTodoSnapshot, ref, canonical,
   });
 }
 
@@ -149,7 +152,7 @@ function parseJournalSegment(bytes, ref = null, { canonical: checkCanonical = tr
 }
 
 /** Sealed segments of one chain, in order, each checked for name, digest, range and link. */
-async function readSealedSegments(repoRoot, journalRef, directoryName, { canonical = true, kinds = null } = {}) {
+async function readSealedSegments(repoRoot, journalRef, directoryName, { canonical = true, kinds = null, rootIsCanonical = false } = {}) {
   const sealedDirectory = path.resolve(repoRoot, path.dirname(journalRef), directoryName);
   const segments = [];
   try {
@@ -161,7 +164,7 @@ async function readSealedSegments(repoRoot, journalRef, directoryName, { canonic
         fail('STORE_CORRUPT', 'sealed_segment_name_invalid', { name });
       }
       const ref = path.posix.join(path.posix.dirname(journalRef), directoryName, name);
-      const sealed = await pathState(repoRoot, ref, 'STORE_CORRUPT');
+      const sealed = await pathState(repoRoot, ref, 'STORE_CORRUPT', { rootIsCanonical });
       const bytes = normalizeCheckoutEol(await readFile(sealed.absolute));
       const [, startText, endText, previousDigest, segmentDigest] = name.match(
         /^(\d{12})-(\d{12})-([0-9a-f]{64})-([0-9a-f]{64})\.jsonl$/u,
@@ -187,11 +190,11 @@ async function readSealedSegments(repoRoot, journalRef, directoryName, { canonic
  * k4 (ADR 0204): `verify: false` skips the per-event canonical re-check and the whole hash-chain re-verification (a read
  * recomputed every event's digest on every operation and protected nothing named). `verify` stays true for `todo verify`.
  */
-export async function readJournal(repoRoot, journalRef, { verify = true } = {}) {
+export async function readJournal(repoRoot, journalRef, { verify = true, rootIsCanonical = false } = {}) {
   // b10: a retained version's active segment may be kept gzip-packed as `active.jsonl.gz` (same bytes once unpacked).
-  const state = await pathState(repoRoot, journalRef, 'STORE_CORRUPT', { missing: true });
-  const packed = state === null ? await pathState(repoRoot, `${journalRef}.gz`, 'STORE_CORRUPT') : null;
-  const segments = await readSealedSegments(repoRoot, journalRef, 'sealed', { canonical: verify });
+  const state = await pathState(repoRoot, journalRef, 'STORE_CORRUPT', { missing: true, rootIsCanonical });
+  const packed = state === null ? await pathState(repoRoot, `${journalRef}.gz`, 'STORE_CORRUPT', { rootIsCanonical }) : null;
+  const segments = await readSealedSegments(repoRoot, journalRef, 'sealed', { canonical: verify, rootIsCanonical });
   let activeBytes;
   try {
     activeBytes = state === null ? gunzipSync(await readFile(packed.absolute))
@@ -262,11 +265,11 @@ export function planScopedJournalRef(journalRef) {
  * `verify: false`（通常の読み・k4）はlifecycle journalと同じく、eventごとのcanonical再確認とhash chain全検証を省く。
  * `todo verify`（`verifyHistory`）だけが`verify: true`で全部を確かめる。
  */
-export async function readPlanScopedJournal(repoRoot, journalRef, { verify = true, kinds = null } = {}) {
+export async function readPlanScopedJournal(repoRoot, journalRef, { verify = true, kinds = null, rootIsCanonical = false } = {}) {
   const ref = planScopedJournalRef(journalRef);
   const absolute = path.resolve(repoRoot, ref);
   // s1-seal: sealed segments first, then the active file (same rules as the lifecycle journal).
-  const segments = await readSealedSegments(repoRoot, journalRef, PLAN_SCOPED_SEALED_DIRECTORY, { canonical: verify, kinds });
+  const segments = await readSealedSegments(repoRoot, journalRef, PLAN_SCOPED_SEALED_DIRECTORY, { canonical: verify, kinds, rootIsCanonical });
   let bytes = null;
   try {
     const state = await lstat(absolute);
@@ -294,4 +297,13 @@ export async function readPlanScopedJournal(repoRoot, journalRef, { verify = tru
     fail('STORE_CORRUPT', [...failures].sort()[0], { failed_conditions: [...failures].sort() });
   }
   return { ref, events, activeBytes: redundant ? Buffer.alloc(0) : bytes, sealed: [] };
+}
+
+/**
+ * SW-1: a member hydrated from the closed-member cache carries no active buffer. Every writer of a plan-scoped chain
+ * calls this before it stages, so existing bytes are never replaced by an empty buffer.
+ */
+export async function ensurePlanScopedBuffers(repoRoot, member) {
+  if (member.plan_scoped.activeBytes !== undefined) return;
+  member.plan_scoped = await readPlanScopedJournal(repoRoot, member.descriptor.journal_ref, { verify: false });
 }

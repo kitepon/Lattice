@@ -10,7 +10,7 @@ import path from 'node:path';
 import { CROSS_PLAN_IMPORT_TRANSACTIONS_REF, MANIFEST_REF, NOTICE_ACK_RESIDUE, STORE_ROOT_REF, TodoStoreError, atomicWrite, ensureSafeStoreDirectory, fail, protocolStage, rejectNewerTodoSchema, requireWriter, sameDirectoryIdentity, transientStoreDirectory, uninitializedStoreLayout } from './todo-store-base.mjs';
 import { verifyPlanNarrativeAnchors } from './todo-store-evidence.mjs';
 import { validateMergedGraph } from './todo-store-graph.mjs';
-import { assertUnpublishedPlanFiles, boundPlanBackchain, buildPlanGenesis, buildTodoPlan, ensureLatticeEolProtection, importedCrossPlanTransaction, importedPlanTransactionDigest, prepareAuthoredArtifacts, prepareImportedArtifacts, prepareImportedCrossPlanDependencies, recoverCrossPlanImports, recoveredImportedPlanResult } from './todo-store-import.mjs';
+import { assertUnpublishedPlanFiles, boundPlanBackchain, buildPlanGenesis, buildTodoPlan, ensureDependencyTargetBuffers, ensureLatticeEolProtection, importedCrossPlanTransaction, importedPlanTransactionDigest, prepareAuthoredArtifacts, prepareImportedArtifacts, prepareImportedCrossPlanDependencies, recoverCrossPlanImports, recoveredImportedPlanResult } from './todo-store-import.mjs';
 import { canonicalLine, decodeUtf8, readArtifact } from './todo-store-journal.mjs';
 import { publishTodoOperation, withTodoOperation } from './todo-store-operation.mjs';
 import { readTodoStoreLocked, readTodoStoreView } from './todo-store-read.mjs';
@@ -26,7 +26,9 @@ export async function appendPlanMembership(repoRoot, options, authored) {
       return recoveredImportedPlanResult(repoRoot, recoveredOwnTransaction, options.now);
     }
     // 1. Validate canonical manifest bytes and every current member before preparing output.
-    const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now });
+    const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now,
+      bypassCachePlanKeys: (options.crossPlanDependencies ?? []).map(({ to }) => to.plan_key) });
+    await ensureDependencyTargetBuffers(repoRoot, store, options.crossPlanDependencies);
     const expectedManifestDigest = store.manifest.manifest_digest;
     await protocolStage(options, 'manifest_validated');
 

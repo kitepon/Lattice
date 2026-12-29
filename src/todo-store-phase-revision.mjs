@@ -37,6 +37,7 @@ async function applyPhaseTodoRevisionV3(options, revision, repoRoot) {
       recovering = true;
     }
     const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now,
+      bypassCachePlanKeys: [revision.plan_key],
       ...(recovering ? { allowSourceCutoverRevisionDigest: revision.revision_digest,
         sourceCutoverRecoveryCapability: SOURCE_CUTOVER_RECOVERY_CAPABILITY } : {}) });
     const previous = store.members.find(({ descriptor }) => descriptor.plan_key === revision.plan_key);
@@ -247,7 +248,8 @@ async function applyPhaseTodoRevisionUnderOperation(options) {
     return applyPhaseTodoRevisionV3(options, revision, repoRoot);
   }
   return withLock(repoRoot, async () => {
-    const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now });
+    const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now,
+      bypassCachePlanKeys: [revision.plan_key] });
     const previous = store.members.find(({ descriptor }) => descriptor.plan_key === revision.plan_key);
     if (!previous || revision.project_id !== store.project_id) fail('STORE_INCONSISTENT', 'plan_not_active');
     const transaction = path.join(repoRoot, STORE_ROOT_REF, 'transactions', 'phase-revisions',

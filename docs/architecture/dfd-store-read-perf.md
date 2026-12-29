@@ -1,6 +1,6 @@
 # Store Read Performance & Per-Command Store Reuse
 
-Status: AUDITED (Eternity `CONDITIONAL_PASS`, SW-1..SW-4 incorporated; plan `bug-lattice-read-perf-01371-20261229`, target release `@quolu/lattice@0.137.1`).
+Status: IMPLEMENTED (Store half); AUDITED (Eternity `CONDITIONAL_PASS`, SW-1..SW-4 incorporated; plan `bug-lattice-read-perf-01371-20261229`, target release `@quolu/lattice@0.137.1`).
 Owners: Store (`src/todo-store-*.mjs`, `src/todo-verified-receipts.mjs`) — Ludmilla (`bot-d93014d1`); Plan/lifecycle CLI (`src/todo-cli*.mjs`, `src/todo-wait-graph.mjs`, `src/todo-function-split.mjs`) — Alice (`bot-97f2d937`); Coordinator & benchmark acceptance — Snow White (`bot-fc291ae4`).
 
 ## Primary Evidence (Root Cause)
@@ -69,7 +69,7 @@ flowchart TD
      - `plan_scoped` active file (`plan-scoped.jsonl`) + `plan-scoped-sealed/` directory identity, and when `plan-scoped-sealed/` exists (not `ENOENT`), sorted segment file `lstat` identities inside `plan-scoped-sealed/`
    - Any external modification, deletion, in-place edit of a sealed segment, crash-recovery tail advance (`manifest_journal_head_mismatch`), `plan_scoped` append (new `cross_plan_dependency` or coordination mode), or `snapshot.json` tamper changes at least one identity and causes an immediate cache miss → normal full read & recovery.
 2. **Closed-member eligibility, buffer safety, and live descriptor binding** (`.lattice/generated/store-read-cache/closed.json.gz`; SW-1 & SW-2):
-   - A member is **closed** iff every task in `member.tasks` has status `'done'` or `'retired'`, every phase in `member.phases` is in a terminal state (`accepted`, `closed_unaudited`, or `not_required` / no open phase), and `member.snapshot_stale === false`.
+   - A member is **closed** iff every task in `member.tasks` has status `'done'` or `'retired'`, every declared phase is `accepted` or `closed_unaudited`, and `member.snapshot_stale === false`. A phaseless plan declares no phase: its implicit `terminal-audit` (`gate_ready` until audited) does not keep it out, and a later audit event changes the journal identity.
    - Only closed members whose replay passed `structuralEvidenceVerifier` and `structuralImportSourceVerifier` (validated with them when populating the cache, tagged `write_verified: true`) are persisted in the closed-member cache. This guarantees `readTodoStoreLocked({ forWrite: true })` can safely reuse closed cached members without weakening write-time structural checks.
    - **SW-1 (`plan_scoped.activeBytes` & `journal` buffers on write paths)**:
      - On a hydrated closed member, set `plan_scoped.activeBytes = Buffer.alloc(0)` **ONLY** when `plan-scoped.jsonl` was `ENOENT` (`'-'`) and `plan-scoped-sealed/` is absent; otherwise leave `plan_scoped.activeBytes = undefined` (never fake `Buffer.alloc(0)` for existing files, which would truncate history on write).
@@ -79,7 +79,7 @@ flowchart TD
      - `appendTodoEvent` mutates `member.descriptor.journal_head_digest` relying on `member.descriptor === store.manifest.members[i]`. On BOTH in-process member memo hits and cross-process derived cache hits, return a fresh member envelope bound to the current `manifest.members[i]` `descriptor` (`{ ...cached, descriptor, plan_scoped: { ...cached.plan_scoped, events: [...cached.plan_scoped.events] } }`), and never store a mutated member object back into the memo without fresh file-identity verification.
    - **Size & memory bounds** (protects memory/disk only; exceeding cap = cache miss, never refusal):
      - Per-member serialized size cap: `256 KiB` (oversized closed members like `bellteam-dev-added` are skipped from the derived file and read via the fast `acceptedKeys` + `canonical: false` path).
-     - Total derived cache file cap: `16 MiB` uncompressed (`4 MiB` gzipped); oldest/largest evicted on write.
+     - Total derived cache file cap: `16 MiB` uncompressed (`4 MiB` gzipped); only a larger entry gives way to a new one (age-based eviction would rewrite the file on every read of a chart over the cap).
      - `acceptedKeys` (`src/todo-verified-receipts.mjs`): `MAX_KEYS = 16_384`, `MAX_FILE_BYTES = 4 * 1024 * 1024`.
      - In-process member memo LRU cap: `2_048` entries; invalidated for `repoRoot` on any Store write in that process.
 3. **Read-only & `persistReceipts: false` guarantee**:

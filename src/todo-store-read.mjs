@@ -5,15 +5,18 @@ import { validatePhaseTodoRevision, validateTodoRevision } from './todo-revision
 import { projectTodoCrossPlanDependencies } from './todo-store-view.mjs';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
-import { MANIFEST_REF, PHASE_TODO_REVISION_SCHEMAS, SOURCE_CUTOVER_BARRIER_REF, SOURCE_CUTOVER_RECOVERY_CAPABILITY, STORE_ROOT_REF, TODO_REVISION_SCHEMAS, TodoStoreError, atomicWrite, exactFileOrNull, fail, rejectUnsupportedRevisionSchema } from './todo-store-base.mjs';
+import { MANIFEST_REF, PHASE_TODO_REVISION_SCHEMAS, SOURCE_CUTOVER_BARRIER_REF, SOURCE_CUTOVER_RECOVERY_CAPABILITY, STORE_ROOT_REF, TODO_REVISION_SCHEMAS, TodoStoreError, atomicWrite, canonicalRepoRoot, exactFileOrNull, fail, rejectUnsupportedRevisionSchema } from './todo-store-base.mjs';
 import { recoverSourceCutover } from './todo-store-cutover.mjs';
 import { mergedTaskKey, structuralEvidenceVerifier, structuralImportSourceVerifier } from './todo-store-evidence.mjs';
 import { validateMergedGraph } from './todo-store-graph.mjs';
 import { assertNoCrossPlanImportRecoveryNeeded, recoverCrossPlanImports } from './todo-store-import.mjs';
-import { acceptedKeys, canonicalLine, decodeUtf8, readArtifact, readJournal, readManifest, readPlanScopedJournal, readSnapshotArtifact } from './todo-store-journal.mjs';
+import { acceptedKeys, canonicalLine, decodeUtf8, ensurePlanScopedBuffers, readArtifact, readJournal, readManifest, readPlanScopedJournal, readSnapshotArtifact } from './todo-store-journal.mjs';
+import { attachClosedMemberCache, cachedClosedMember, isClosedTodoMember, memoizeTodoMember, memoizedTodoMember, persistClosedMemberCache, stageClosedMember, todoMemberIdentity } from './todo-store-read-cache.mjs';
 import { projectPhaseStates, projectTodoCoordination, replay } from './todo-store-replay.mjs';
 import { inheritedTodoCoordination, readTodoPlanCreatedAt, retainedPlanVersions } from './todo-store-retained.mjs';
 import { buildPlanScopedEvent, pushPlanScopedEvent, snapshotFor, stagePlanScopedChain, withLock, writePlanScopedChain } from './todo-store-write.mjs';
+
+const MEMBER_CONCURRENCY = 16;
 
 function recoverableReadError(error) {
   return error instanceof TodoStoreError && [
@@ -72,11 +75,190 @@ export async function readTodoStoreLocked(options = {}) {
   return store;
 }
 
+/** One member read in full. `recovered`: the locked read moved the manifest head forward for it. */
+async function readMember(repoRoot, manifest, descriptor, options) {
+  // k4 (ADR 0204): see below; only `todo verify` re-verifies history.
+  const verifyHistory = options.verifyHistory === true;
+  let recovered = false;
+  // k4 (ADR 0204): a read no longer re-verifies history. `verifyHistory` (only `todo verify`) restores the canonical-byte
+  // checks, the hash chain, the revision/genesis binding and the whole-snapshot comparison.
+  const plan = await readArtifact(repoRoot, descriptor.plan_ref, {
+    code: 'STORE_INCONSISTENT', validate: validateTodoPlan, canonical: verifyHistory, rootIsCanonical: true,
+  });
+  if (plan.project_id !== manifest.project_id || plan.plan_key !== descriptor.plan_key
+    || plan.plan_version !== descriptor.active_plan_version || plan.topology_digest !== descriptor.topology_digest) {
+    fail('STORE_INCONSISTENT', 'manifest_plan_binding_mismatch');
+  }
+  const journal = await readJournal(repoRoot, descriptor.journal_ref, { verify: verifyHistory, rootIsCanonical: true });
+  if (journal.events.at(-1).event_digest !== descriptor.journal_head_digest) {
+    if (!options.recovery || !journal.events.some(({ event_digest: digest }) => (
+      digest === descriptor.journal_head_digest))) {
+      fail('STORE_INCONSISTENT', 'manifest_journal_head_mismatch');
+    }
+    options.recovery.manifestDirty = true;
+    recovered = true;
+    descriptor.journal_head_digest = journal.events.at(-1).event_digest;
+  }
+  let revision = null;
+  const genesis = journal.events[0];
+  if (['lattice.todo_event.v2', 'lattice.todo_event.v4'].includes(genesis.schema)) {
+    const revisionRef = path.posix.join(path.posix.dirname(descriptor.plan_ref), 'revision.json');
+    const phaseRevision = genesis.schema === 'lattice.todo_event.v4';
+    revision = await readArtifact(repoRoot, revisionRef, {
+      code: 'STORE_INCONSISTENT', canonical: verifyHistory, rootIsCanonical: true,
+      validate: (value) => {
+        rejectUnsupportedRevisionSchema(value, phaseRevision ? {
+          family: 'phase_todo_revision', supportedSchemas: PHASE_TODO_REVISION_SCHEMAS,
+        } : {
+          family: 'todo_revision', supportedSchemas: TODO_REVISION_SCHEMAS,
+        });
+        return phaseRevision ? validatePhaseTodoRevision(value) : validateTodoRevision(value);
+      },
+    });
+    if (verifyHistory) {
+      const migrationProjection = genesis.state_migration.map((entry) => ({
+        from_task_id: entry.from_task_id, to_task_id: entry.to_task_id,
+        state_policy: entry.state_policy,
+      }));
+      if (canonicalizeTodoArtifact(revision.desired_plan) !== canonicalizeTodoArtifact(plan)
+        || revision.revision_digest !== genesis.revision_digest
+        || revision.predecessor.plan_digest !== genesis.payload.predecessor_plan_digest
+        || revision.predecessor.journal_head_digest !== genesis.previous_digest
+        || canonicalizeTodoArtifact(revision.task_migration)
+          !== canonicalizeTodoArtifact(migrationProjection)) {
+        fail('STORE_INCONSISTENT', 'revision_genesis_binding_mismatch');
+      }
+      if (manifest.schema === 'lattice.todo_manifest.v2'
+        && descriptor.active_revision_digest !== genesis.revision_digest) {
+        fail('STORE_INCONSISTENT', 'manifest_revision_binding_mismatch');
+      }
+      if (genesis.schema === 'lattice.todo_event.v2'
+        && revision.reconciliation.reconciliation_digest !== genesis.reconciliation_digest) {
+        fail('STORE_INCONSISTENT', 'revision_genesis_binding_mismatch');
+      }
+      if (genesis.schema === 'lattice.todo_event.v4') {
+        const phaseProjection = revision.phase_migration
+          .filter(({ to_phase_id }) => to_phase_id !== 'removed')
+          .map(({ to_phase_id, state_policy }) => ({ phase_id: to_phase_id, state_policy }))
+          .sort((left, right) => left.phase_id.localeCompare(right.phase_id));
+        const genesisProjection = genesis.phase_state_migration
+          .map(({ phase_id, state_policy }) => ({ phase_id, state_policy }));
+        if (canonicalizeTodoArtifact(phaseProjection) !== canonicalizeTodoArtifact(genesisProjection)) {
+          fail('STORE_INCONSISTENT', 'revision_genesis_binding_mismatch');
+        }
+      }
+    }
+  }
+  if (manifest.schema === 'lattice.todo_manifest.v2' && revision === null
+    && descriptor.active_revision_digest !== plan.plan_digest) {
+    fail('STORE_INCONSISTENT', 'manifest_revision_binding_mismatch');
+  }
+  // b11 (ADR 0203): a read or write no longer re-verifies stored evidence. It read every done task's blob through
+  // `git cat-file` and only set `evidence_unverified`, which blocked nothing (guards.remove-unnamed). Writers keep the
+  // descriptor-shape check (no git); `todo verify` checks the blobs on request (`findUnverifiedTodoEvidence`).
+  const tasks = replay(plan, journal.events, {
+    now: options.now ? new Date(options.now) : new Date(),
+    verifyEvidence: options.forWrite === true ? structuralEvidenceVerifier(manifest) : undefined,
+    verifyImportSource: options.forWrite === true ? structuralImportSourceVerifier : undefined,
+  });
+  let snapshot = null;
+  let snapshotStale = false;
+  let expectedSnapshot = null;
+  try {
+    snapshot = await readSnapshotArtifact(repoRoot, descriptor.snapshot_ref,
+      { canonical: verifyHistory, rootIsCanonical: true });
+    // The snapshot is current when it names the journal head (O(1)); only `todo verify` compares its whole content.
+    snapshotStale = snapshot === null || snapshot.journal_head_digest !== journal.events.at(-1).event_digest;
+    if (!snapshotStale && verifyHistory) {
+      expectedSnapshot = snapshotFor(plan, journal.events, structuredClone(tasks));
+      snapshotStale = canonicalizeTodoArtifact(snapshot) !== canonicalizeTodoArtifact(expectedSnapshot);
+    }
+  } catch (error) {
+    if (error instanceof TodoStoreError && error.code === 'SNAPSHOT_INVALID'
+      && !['unsafe_artifact_path', 'path_alias_or_escape', 'path_outside_store']
+        .includes(error.detail.reason)) snapshotStale = true;
+    else throw error;
+  }
+  if (snapshotStale) expectedSnapshot ??= snapshotFor(plan, journal.events, structuredClone(tasks)); // a stale snapshot is rebuilt, never a refusal
+  // 導出済みphase状態(ADR 0147)。snapshot artifactの形式(v1/v2)には縛られず、v4/v5・
+  // phase無しplanのどちらでも同じ形(暗黙のterminal-audit Phase込み)で常に埋める。
+  // 消費者はここを読み、snapshot.phases(v1には存在しない)を直接読まない。
+  const phases = projectPhaseStates(plan, journal.events, new Map(tasks.map((task) => [task.task_id, task])));
+  // 調整方式の宣言(ob03)。lifecycle journalとは別chainから読む。phasesと同じく
+  // snapshot artifactの形式には縛られない導出ビューで、未宣言はnull（「まだ選んでいない」）。
+  const planScoped = await readPlanScopedJournal(repoRoot, descriptor.journal_ref, { verify: verifyHistory, rootIsCanonical: true });
+  const coordination = projectTodoCoordination(planScoped.events)
+    ?? await inheritedTodoCoordination(repoRoot, plan);
+  // s2: the plan's creation time, kept by every revision (Plan's goal_created_at reads it).
+  const planCreatedAt = await readTodoPlanCreatedAt({ repoRoot, member: { descriptor, plan, journal },
+    persist: options.persistReceipts !== false });
+  const member = { descriptor, plan, revision, journal, plan_scoped: planScoped,
+    snapshot: snapshotStale ? expectedSnapshot : snapshot,
+    tasks, phases, coordination, plan_created_at: planCreatedAt, snapshot_stale: snapshotStale };
+  return { member, recovered };
+}
+
+/** The writer's structural checks on a member a read replayed without them; a failure only keeps it out of the cache. */
+function passesWriteChecks(manifest, member) {
+  try {
+    replay(member.plan, member.journal.events, {
+      verifyEvidence: structuralEvidenceVerifier(manifest), verifyImportSource: structuralImportSourceVerifier,
+    });
+    return true;
+  } catch { return false; }
+}
+
+/** dfd-store-read-perf.md: memo, then the closed-member cache, then the full read. */
+async function loadMember(repoRoot, manifest, descriptor, options) {
+  if (options.verifyHistory === true) return (await readMember(repoRoot, manifest, descriptor, options)).member;
+  const forWrite = options.forWrite === true;
+  const identity = todoMemberIdentity(repoRoot, manifest, descriptor);
+  // A writer's target needs its journal buffers, which only a read from disk carries.
+  if (identity !== null && !options.bypassCachePlanKeys?.includes(descriptor.plan_key)) {
+    const memoized = memoizedTodoMember(repoRoot, descriptor, identity, { forWrite });
+    if (memoized !== null) return memoized;
+    const cached = cachedClosedMember(repoRoot, descriptor, identity);
+    if (cached !== null) {
+      memoizeTodoMember(repoRoot, cached, identity, { writeVerified: true });
+      return cached;
+    }
+  }
+  const { member, recovered } = await readMember(repoRoot, manifest, descriptor, options);
+  if (identity === null || recovered || member.snapshot_stale) return member;
+  let writeVerified = forWrite;
+  if (isClosedTodoMember(member)) {
+    writeVerified ||= passesWriteChecks(manifest, member);
+    if (writeVerified) stageClosedMember(repoRoot, member, identity);
+  }
+  memoizeTodoMember(repoRoot, member, identity, { writeVerified });
+  return member;
+}
+
+/** `map` with bounded concurrency, results in order; the failure thrown is the one a serial loop would have met first. */
+async function mapBounded(items, limit, map) {
+  const results = new Array(items.length);
+  const errors = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length && errors.length === 0) {
+      const index = next++;
+      try { results[index] = await map(items[index]); }
+      catch (error) { errors.push({ index, error }); }
+    }
+  }));
+  if (errors.length > 0) throw errors.sort((left, right) => left.index - right.index)[0].error;
+  return results;
+}
+
 export async function readTodoStoreView(options = {}) {
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
   // s5: `todo verify` re-validates everything; every other read reuses what an earlier process accepted for these exact bytes.
   const useReceipts = options.verifyHistory !== true;
-  if (useReceipts) await acceptedKeys.attach(repoRoot);
+  const root = await canonicalRepoRoot(repoRoot);
+  if (useReceipts) {
+    await acceptedKeys.attach(repoRoot);
+    await attachClosedMemberCache(root);
+  }
   const barrier = await exactFileOrNull(path.resolve(repoRoot, SOURCE_CUTOVER_BARRIER_REF));
   if (barrier !== null) {
     let value;
@@ -96,126 +278,14 @@ export async function readTodoStoreView(options = {}) {
   }
   await assertNoCrossPlanImportRecoveryNeeded(repoRoot);
   const manifest = await readManifest(repoRoot);
-  const loaded = [];
-  for (const descriptor of manifest.members) {
-    // k4 (ADR 0204): a read no longer re-verifies history. `verifyHistory` (only `todo verify`) restores the canonical-byte
-    // checks, the hash chain, the revision/genesis binding and the whole-snapshot comparison.
-    const verifyHistory = options.verifyHistory === true;
-    const plan = await readArtifact(repoRoot, descriptor.plan_ref, {
-      code: 'STORE_INCONSISTENT', validate: validateTodoPlan, canonical: verifyHistory,
-    });
-    if (plan.project_id !== manifest.project_id || plan.plan_key !== descriptor.plan_key
-      || plan.plan_version !== descriptor.active_plan_version || plan.topology_digest !== descriptor.topology_digest) {
-      fail('STORE_INCONSISTENT', 'manifest_plan_binding_mismatch');
-    }
-    const journal = await readJournal(repoRoot, descriptor.journal_ref, { verify: verifyHistory });
-    if (journal.events.at(-1).event_digest !== descriptor.journal_head_digest) {
-      if (!options.recovery || !journal.events.some(({ event_digest: digest }) => (
-        digest === descriptor.journal_head_digest))) {
-        fail('STORE_INCONSISTENT', 'manifest_journal_head_mismatch');
-      }
-      options.recovery.manifestDirty = true;
-      descriptor.journal_head_digest = journal.events.at(-1).event_digest;
-    }
-    let revision = null;
-    const genesis = journal.events[0];
-    if (['lattice.todo_event.v2', 'lattice.todo_event.v4'].includes(genesis.schema)) {
-      const revisionRef = path.posix.join(path.posix.dirname(descriptor.plan_ref), 'revision.json');
-      const phaseRevision = genesis.schema === 'lattice.todo_event.v4';
-      revision = await readArtifact(repoRoot, revisionRef, {
-        code: 'STORE_INCONSISTENT', canonical: verifyHistory,
-        validate: (value) => {
-          rejectUnsupportedRevisionSchema(value, phaseRevision ? {
-            family: 'phase_todo_revision', supportedSchemas: PHASE_TODO_REVISION_SCHEMAS,
-          } : {
-            family: 'todo_revision', supportedSchemas: TODO_REVISION_SCHEMAS,
-          });
-          return phaseRevision ? validatePhaseTodoRevision(value) : validateTodoRevision(value);
-        },
-      });
-      if (verifyHistory) {
-        const migrationProjection = genesis.state_migration.map((entry) => ({
-          from_task_id: entry.from_task_id, to_task_id: entry.to_task_id,
-          state_policy: entry.state_policy,
-        }));
-        if (canonicalizeTodoArtifact(revision.desired_plan) !== canonicalizeTodoArtifact(plan)
-          || revision.revision_digest !== genesis.revision_digest
-          || revision.predecessor.plan_digest !== genesis.payload.predecessor_plan_digest
-          || revision.predecessor.journal_head_digest !== genesis.previous_digest
-          || canonicalizeTodoArtifact(revision.task_migration)
-            !== canonicalizeTodoArtifact(migrationProjection)) {
-          fail('STORE_INCONSISTENT', 'revision_genesis_binding_mismatch');
-        }
-        if (manifest.schema === 'lattice.todo_manifest.v2'
-          && descriptor.active_revision_digest !== genesis.revision_digest) {
-          fail('STORE_INCONSISTENT', 'manifest_revision_binding_mismatch');
-        }
-        if (genesis.schema === 'lattice.todo_event.v2'
-          && revision.reconciliation.reconciliation_digest !== genesis.reconciliation_digest) {
-          fail('STORE_INCONSISTENT', 'revision_genesis_binding_mismatch');
-        }
-        if (genesis.schema === 'lattice.todo_event.v4') {
-          const phaseProjection = revision.phase_migration
-            .filter(({ to_phase_id }) => to_phase_id !== 'removed')
-            .map(({ to_phase_id, state_policy }) => ({ phase_id: to_phase_id, state_policy }))
-            .sort((left, right) => left.phase_id.localeCompare(right.phase_id));
-          const genesisProjection = genesis.phase_state_migration
-            .map(({ phase_id, state_policy }) => ({ phase_id, state_policy }));
-          if (canonicalizeTodoArtifact(phaseProjection) !== canonicalizeTodoArtifact(genesisProjection)) {
-            fail('STORE_INCONSISTENT', 'revision_genesis_binding_mismatch');
-          }
-        }
-      }
-    }
-    if (manifest.schema === 'lattice.todo_manifest.v2' && revision === null
-      && descriptor.active_revision_digest !== plan.plan_digest) {
-      fail('STORE_INCONSISTENT', 'manifest_revision_binding_mismatch');
-    }
-    // b11 (ADR 0203): a read or write no longer re-verifies stored evidence. It read every done task's blob through
-    // `git cat-file` and only set `evidence_unverified`, which blocked nothing (guards.remove-unnamed). Writers keep the
-    // descriptor-shape check (no git); `todo verify` checks the blobs on request (`findUnverifiedTodoEvidence`).
-    const tasks = replay(plan, journal.events, {
-      now: options.now ? new Date(options.now) : new Date(),
-      verifyEvidence: options.forWrite === true ? structuralEvidenceVerifier(manifest) : undefined,
-      verifyImportSource: options.forWrite === true ? structuralImportSourceVerifier : undefined,
-    });
-    let snapshot = null;
-    let snapshotStale = false;
-    let expectedSnapshot = null;
-    try {
-      snapshot = await readSnapshotArtifact(repoRoot, descriptor.snapshot_ref);
-      // The snapshot is current when it names the journal head (O(1)); only `todo verify` compares its whole content.
-      snapshotStale = snapshot === null || snapshot.journal_head_digest !== journal.events.at(-1).event_digest;
-      if (!snapshotStale && verifyHistory) {
-        expectedSnapshot = snapshotFor(plan, journal.events, structuredClone(tasks));
-        snapshotStale = canonicalizeTodoArtifact(snapshot) !== canonicalizeTodoArtifact(expectedSnapshot);
-      }
-    } catch (error) {
-      if (error instanceof TodoStoreError && error.code === 'SNAPSHOT_INVALID'
-        && !['unsafe_artifact_path', 'path_alias_or_escape', 'path_outside_store']
-          .includes(error.detail.reason)) snapshotStale = true;
-      else throw error;
-    }
-    if (snapshotStale) expectedSnapshot ??= snapshotFor(plan, journal.events, structuredClone(tasks)); // a stale snapshot is rebuilt, never a refusal
-    // 導出済みphase状態(ADR 0147)。snapshot artifactの形式(v1/v2)には縛られず、v4/v5・
-    // phase無しplanのどちらでも同じ形(暗黙のterminal-audit Phase込み)で常に埋める。
-    // 消費者はここを読み、snapshot.phases(v1には存在しない)を直接読まない。
-    const phases = projectPhaseStates(plan, journal.events, new Map(tasks.map((task) => [task.task_id, task])));
-    // 調整方式の宣言(ob03)。lifecycle journalとは別chainから読む。phasesと同じく
-    // snapshot artifactの形式には縛られない導出ビューで、未宣言はnull（「まだ選んでいない」）。
-    const planScoped = await readPlanScopedJournal(repoRoot, descriptor.journal_ref, { verify: verifyHistory });
-    const coordination = projectTodoCoordination(planScoped.events)
-      ?? await inheritedTodoCoordination(repoRoot, plan);
-    // s2: the plan's creation time, kept by every revision (Plan's goal_created_at reads it).
-    const planCreatedAt = await readTodoPlanCreatedAt({ repoRoot, member: { descriptor, plan, journal },
-      persist: options.persistReceipts !== false });
-    loaded.push({ descriptor, plan, revision, journal, plan_scoped: planScoped,
-      snapshot: snapshotStale ? expectedSnapshot : snapshot,
-      tasks, phases, coordination, plan_created_at: planCreatedAt, snapshot_stale: snapshotStale });
-  }
+  const loaded = await mapBounded(manifest.members, MEMBER_CONCURRENCY,
+    (descriptor) => loadMember(root, manifest, descriptor, options));
   const crossPlanFindings = validateMergedGraph(loaded, projectTodoCrossPlanDependencies(loaded));
   // persistReceipts:false (dashboard, dormant repos): consult receipts, never write them (a write resets the repo's mtime).
-  if (useReceipts && options.persistReceipts !== false) await acceptedKeys.persist(repoRoot);
+  if (useReceipts && options.persistReceipts !== false) {
+    await acceptedKeys.persist(repoRoot);
+    await persistClosedMemberCache(root);
+  }
   return {
     schema: 'lattice.todo_store_read.v1', project_id: manifest.project_id, manifest,
     members: loaded, snapshot_stale: loaded.some((member) => member.snapshot_stale),
@@ -283,6 +353,7 @@ export async function repairCrossPlanBindings(repoRoot, store, { assertHeld, act
     const mapped = await carriedSourceTask(repoRoot, source, dependency.from, versionsCache);
     if (mapped === null) continue;
     if (!staged.has(owner)) {
+      await ensurePlanScopedBuffers(repoRoot, owner);
       staged.set(owner, { ...owner, plan_scoped: stagePlanScopedChain(owner.plan_scoped) });
     }
     const target = staged.get(owner);
