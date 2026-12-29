@@ -69,7 +69,7 @@ function witness(taskId, source, writePath) {
 }
 
 async function workspace(context, { conflict = false, precedence = false,
-  outcome = 'compiled' } = {}) {
+  outcome = 'compiled', secondPlan = false } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'lattice-pull-intake-'));
   context.after(async () => { await rm(root, { recursive: true, force: true }); });
   await mkdir(path.join(root, 'src'), { recursive: true });
@@ -97,7 +97,9 @@ async function workspace(context, { conflict = false, precedence = false,
   await initializeTodoStore({
     repoRoot: root, writer: createTodoStoreWriter({ caller: 'g4-migration' }),
     projectId: 'pull-project', repositories: [{ repo_id: 'self', path: '.' }],
-    plans: [{ plan, genesis: { actor: ACTOR, recorded_at: NOW } }], now: NOW,
+    // A manifest keeps at least one plan, so a plan can only be archived beside another one.
+    plans: [plan, ...(secondPlan ? [{ ...plan, plan_key: 'other-plan', tasks: [task('Z')], hard_dependencies: [] }] : [])]
+      .map((entry) => ({ plan: entry, genesis: { actor: ACTOR, recorded_at: NOW } })), now: NOW,
   });
   const writeA = conflict ? 'src/shared.mjs' : 'src/a.mjs';
   const writeB = conflict ? 'src/shared.mjs' : 'src/b.mjs';
@@ -109,7 +111,8 @@ async function workspace(context, { conflict = false, precedence = false,
   };
   witnessSet.witness_set_digest = todoSelfDigest(witnessSet, 'witness_set_digest');
   await writeTodoWitnessSet({ repoRoot: root, witnessSet });
-  const member = (await readTodoStore({ repoRoot: root })).members[0];
+  const member = (await readTodoStore({ repoRoot: root })).members
+    .find((entry) => entry.plan.plan_key === PLAN_KEY);
   const conflictResource = 'own-path-shared-fixture';
   const artifact = {
     schema: TODO_INDEPENDENCE_SCHEMA, project_id: 'pull-project', plan_key: PLAN_KEY,
@@ -661,6 +664,28 @@ test('acceptはsame-version literal doneと独立worktree観測へ束縛しlandi
     assert.equal(parsed(runCli(root, ['run', 'close', '--run', '.lattice/runs/pull-run'])).already_closed,
       true);
   });
+
+test('監査を閉じてplanがarchiveされた後も、intake済みtaskの再intakeとacceptができる', async (context) => {
+  const { root } = await workspace(context, { secondPlan: true });
+  parsed(startPull(root));
+  await startTask(root, 'A', '2026-08-09T00:01:00.000Z');
+  const intaked = parsed(runCli(root, ['run', 'intake', '--run', '.lattice/runs/pull-run', '--task', 'A']));
+  await writeFile(path.join(intaked.worktree_path, 'src', 'a.mjs'), 'export const a = 2;\n');
+  const done = await doneTask(root, 'A', '2026-08-09T00:02:00.000Z');
+  await startTask(root, 'B', '2026-08-09T00:03:00.000Z');
+  await doneTask(root, 'B', '2026-08-09T00:04:00.000Z');
+  parsed(runCli(root, ['todo', 'phase', 'close-unaudited', '--plan', PLAN_KEY, '--phase', 'terminal-audit',
+    '--reason', 'fixture']));
+  assert.deepEqual((await readTodoStore({ repoRoot: root })).members.map(({ plan }) => plan.plan_key), ['other-plan']);
+
+  const intake = () => parsed(runCli(root, ['run', 'intake', '--run', '.lattice/runs/pull-run', '--task', 'A']));
+  assert.equal(intake().already_intaked, true);
+  const accepted = parsed(runCli(root, ['run', 'intake', 'accept', '--run', '.lattice/runs/pull-run', '--task', 'A']));
+  assert.equal(accepted.done_event_digest, done.event.event_digest);
+  assert.equal(intake().already_intaked, true);
+  const closed = parsed(runCli(root, ['run', 'close', '--run', '.lattice/runs/pull-run']));
+  assert.equal(closed.landing.accepted_receipts[0].receipt_id, done.event.event_digest);
+});
 
 test('acceptはintake actorと異なるdone actorのsame-version literal doneを束縛できる',
   async (context) => {

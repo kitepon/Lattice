@@ -3,13 +3,15 @@
 export {
   isDecoupledPhaseTodoPlanSchema,
   isFinishedTodoTaskState,
+  isOpenTree,
   isPhaseTodoPlanSchema,
   isPhaselessTodoPlanSchema,
   projectTodoCrossPlanDependencies,
   todoTaskCarrySemantics,
 } from './todo-store-view.mjs';
+export { archiveFinishedTodoTrees, assertTodoPlanNotArchived, finishedTodoArchivePlanKeys, readTodoArchiveIndex, readTodoArchiveSummary, readTodoArchivedPlan, todoPlanArchivedError } from './todo-store-archive.mjs';
 export { listChartsUnderRoot, observeChartWaitToken, readWaitGraphIndex, replaceWaitGraphSlices, resolveWaitGraphPaths, swapWaitGraphChartSlice } from './todo-wait-graph-store.mjs';
-export { NEWEST_KNOWN_TODO_SCHEMA, TodoStoreError, atomicWrite, createTodoStoreWriter, isUninitializedTodoStore, rejectNewerTodoSchema, requireTodoStoreWriter } from './todo-store-base.mjs';
+export { NEWEST_KNOWN_TODO_SCHEMA, TodoStoreError, atomicWrite, createTodoStoreWriter, todoPlanFolderRef, isUninitializedTodoStore, rejectNewerTodoSchema, requireTodoStoreWriter } from './todo-store-base.mjs';
 export { predecessorSourceInventory, verifyEffectivePhaseTodoRevisionSources } from './todo-store-cutover.mjs';
 export { readTodoOutgoingConnections, readTodoStoreDisplaySource, readTodoStoreForDisplay } from './todo-store-display.mjs';
 export { findUnverifiedTodoEvidence, isTodoEvidenceUncommitted } from './todo-store-evidence.mjs';

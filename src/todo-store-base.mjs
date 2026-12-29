@@ -16,6 +16,8 @@ export const CROSS_PLAN_RECOVERY_CLAIMS_REF = `${STORE_ROOT_REF}/.cross-plan-rec
 export const CROSS_PLAN_IMPORT_TRANSACTION_SCHEMA = 'lattice.todo_cross_plan_import_transaction.v1';
 export const SOURCE_CUTOVER_BARRIER_REF = `${STORE_ROOT_REF}/source-cutover-recovery.json`;
 export const SOURCE_CUTOVER_RECOVERY_CAPABILITY = Symbol('lattice.todo.source-cutover-recovery');
+export const ARCHIVE_ROOT_REF = `${STORE_ROOT_REF}/archive`;
+export const ARCHIVE_PLANS_REF = `${ARCHIVE_ROOT_REF}/plans`;
 export const STORE_LOCK_HELD = Symbol('lattice.todo.lock-held');
 const WRITER_CALLERS = new Set(['g4-migration', 'g5-authoring', 'todo-relations', 'todo-splits']);
 export const TODO_REVISION_SCHEMAS = Object.freeze([
@@ -78,9 +80,13 @@ export function rejectUnsupportedRevisionSchema(value, { family, supportedSchema
 // Reader registration (newer-value-says-upgrade): the newest schema of each Store record family this
 // reader knows. Bump it in the same diff that teaches the validator a new version.
 export const NEWEST_KNOWN_TODO_SCHEMA = Object.freeze({ todo_event: 4, todo_plan: 10, todo_manifest: 2, todo_notice_acks: 2, todo_notice_waits: 1, chart_meta: 1,
-  todo_relation_event: 1, todo_relation_summary: 1, todo_witness_set: 6, todo_split_record: 1 });
+  todo_relation_event: 1, todo_relation_summary: 1, todo_witness_set: 6, todo_split_record: 1, todo_archive_plan: 1 });
+/** `archive.json` in an archived plan's folder: the manifest descriptor it left with (dfd-store-archive.md). */
+export const validateTodoArchivePlan = (value) => value?.schema === 'lattice.todo_archive_plan.v1'
+  && typeof value.plan_key === 'string' && ['moving', 'archived'].includes(value.state)
+  && value.descriptor?.plan_key === value.plan_key && Array.isArray(value.group);
 export const NEWER_SCHEMA_FAMILY = new Map([[validateTodoPlan, 'todo_plan'], [validateTodoManifest, 'todo_manifest'],
-  [validateTodoWitnessSet, 'todo_witness_set']]);
+  [validateTodoWitnessSet, 'todo_witness_set'], [validateTodoArchivePlan, 'todo_archive_plan']]);
 const vocabularyWord = (value) => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,63}$/u.test(value);
 
 export function newerSchema(value, family) {
@@ -125,6 +131,19 @@ export function requireWriter(writer, caller) {
 }
 
 export const nullableString = (value) => (typeof value === 'string' ? value : null);
+
+export const todoPathExists = (absolute) => lstat(absolute).then(() => true, (error) => {
+  if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false;
+  throw error;
+});
+
+/** `plans/<key>`, or the archive's folder once an archived plan has moved there (by-key readers of a plan folder). */
+export async function todoPlanFolderRef(repoRoot, planKey) {
+  const working = `${STORE_ROOT_REF}/plans/${planKey}`;
+  if (await todoPathExists(path.resolve(repoRoot, working))) return working;
+  const archived = `${ARCHIVE_PLANS_REF}/${planKey}`;
+  return await todoPathExists(path.resolve(repoRoot, archived)) ? archived : working;
+}
 
 export async function canonicalRepoRoot(repoRoot) {
   try { return await realpath(repoRoot); } catch { return path.resolve(repoRoot); }

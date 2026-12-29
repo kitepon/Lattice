@@ -4,6 +4,7 @@
 
 import path from 'node:path';
 
+import { readTodoArchiveLookup } from './todo-archive-lookup.mjs';
 import { createTodoReadiness } from './todo-readiness.mjs';
 import { isFinishedTodoTaskState, projectTodoCrossPlanDependencies, todoTaskContentDigest } from './todo-store-view.mjs';
 import { readTodoStoreReadOnly, TodoStoreError } from './todo-store.mjs';
@@ -67,13 +68,26 @@ export async function readTodoExternalTasks(store, env) {
   }
   const tasks = new Map();
   const findings = [];
+  const archives = new Map();
   for (const dependency of dependencies) {
     const { from } = dependency;
     const chart = charts.get(from.project_id);
     const member = chart.store?.members.find(({ plan }) => plan.plan_key === from.plan_key);
-    const state = member?.tasks.find(({ task_id: id }) => id === from.task_id);
+    // A plan that left the chart is answered from its archive index, with what a full read would say.
+    let archived = null;
+    let unread = false;
+    if (chart.store !== undefined && member === undefined) {
+      if (!archives.has(from.project_id)) {
+        archives.set(from.project_id, await readTodoArchiveLookup(path.join(path.resolve(env[TODO_CHARTS_ROOT_ENV]), from.project_id)));
+      }
+      archived = archives.get(from.project_id).task(from.plan_key, from.task_id);
+      unread = archives.get(from.project_id).unread;
+    }
+    const state = archived ?? member?.tasks.find(({ task_id: id }) => id === from.task_id);
     const planTask = member?.plan.tasks?.find(({ task_id: id }) => id === from.task_id);
-    const reason = chart.store === undefined ? chart.reason : state === undefined ? 'endpoint_missing' : null;
+    // An unread index is never "gone".
+    const reason = chart.store === undefined ? chart.reason
+      : state !== undefined ? null : unread ? 'chart_unreadable' : 'endpoint_missing';
     if (reason !== null) {
       findings.push({ owner_plan_key: dependency.to.plan_key, event_digest: dependency.event_digest,
         side: 'from', ref: structuredClone(from), reason });
@@ -84,8 +98,9 @@ export async function readTodoExternalTasks(store, env) {
       // n2: a readable chart without the task is gone (never blocks, as in-chart A24); an unreadable chart stays unknown.
       missing: reason === 'endpoint_missing',
       // n2: what a reader sees of the target's content (title, done condition, lane, split); null when unread or missing.
-      content_digest: planTask === undefined ? null : todoTaskContentDigest(planTask, member.plan.tasks),
-      trigger: state === undefined ? null : taskTrigger(member, from.task_id),
+      content_digest: archived?.content_digest
+        ?? (planTask === undefined ? null : todoTaskContentDigest(planTask, member.plan.tasks)),
+      trigger: archived !== null ? archived.last_event : state === undefined ? null : taskTrigger(member, from.task_id),
     });
   }
   return { external_tasks: [...tasks.values()], findings };

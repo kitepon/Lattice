@@ -23,7 +23,7 @@ import {
 import { TODO_INDEPENDENCE_SCHEMA } from './todo-independence-contracts.mjs';
 import { pullIntakeReadinessGuidance } from './todo-independence-guidance.mjs';
 import {
-  readTodoIndependenceArtifact, readTodoStore, readTodoWitnessSet,
+  readTodoArchivedPlan, readTodoIndependenceArtifact, readTodoStore, readTodoWitnessSet,
 } from './todo-store.mjs';
 
 export function ownScopeGrowth(taskId, finding) {
@@ -328,6 +328,13 @@ function activeMember(store, planKey) {
   const member = store.members?.find((entry) => entry.plan?.plan_key === planKey);
   if (!member) fail('PLAN_NOT_ACTIVE', `active planが見つからない: ${planKey}`);
   return member;
+}
+
+/** The Store view holding an intaked run's plan; a finished plan may have left the working store for the archive. */
+async function boundPlanStore(repoRoot, planKey) {
+  const store = await readTodoStore({ repoRoot });
+  if (store.members.some((entry) => entry.plan?.plan_key === planKey)) return store;
+  return await readTodoArchivedPlan({ repoRoot, planKey }) ?? store;
 }
 
 async function pullPlanReadiness({ repoRoot, planKey }) {
@@ -743,7 +750,7 @@ export async function intakePullTask({ repoRoot, runDir, taskId, environment = p
       if (!sameActor(existing.actor, actor)) {
         fail('INTAKE_BINDING_CONFLICT', '同taskを別actor bindingでintakeできない');
       }
-      const store = await readTodoStore({ repoRoot });
+      const store = await boundPlanStore(repoRoot, current.meta.plan_key);
       const member = activeMember(store, current.meta.plan_key);
       const activation = literalEvent(member, { kind: 'start', taskId, actor });
       if (member.plan.plan_version !== existing.plan_version
@@ -751,7 +758,8 @@ export async function intakePullTask({ repoRoot, runDir, taskId, environment = p
         || activation?.event_digest !== existing.activation_event_digest) {
         fail('INTAKE_BINDING_CONFLICT', '既存intakeのactivation/version bindingと一致しない');
       }
-      if (existing.accepted !== null) {
+      // An archived plan is finished and cannot be recompiled: there is no boundary left to refresh.
+      if (existing.accepted !== null || store.archived === true) {
         const result = { schema: 'lattice.pull_intake_result.v1', outcome: 'intaked',
           already_intaked: true, refreshed: false, ...publicIntake(existing) };
         result.result_digest = digestArtifact(result);
@@ -780,7 +788,7 @@ export async function intakePullTask({ repoRoot, runDir, taskId, environment = p
         ? planningConstraint(verdict.artifact, taskId, state, member) : null;
       const intervention = interventionPayload(verdict, constraint);
 
-      const confirmation = await readTodoStore({ repoRoot });
+      const confirmation = await boundPlanStore(repoRoot, current.meta.plan_key);
       const confirmedMember = activeMember(confirmation, current.meta.plan_key);
       const confirmedActivation = literalEvent(confirmedMember, { kind: 'start', taskId, actor });
       if (confirmedMember.plan.plan_version !== member.plan.plan_version
@@ -1255,7 +1263,7 @@ export async function acceptPullTask({ repoRoot, runDir, taskId, environment = p
         reason: intake.intervention.reason, next_action: intake.intervention.next_action,
       });
     }
-    const store = await readTodoStore({ repoRoot });
+    const store = await boundPlanStore(repoRoot, current.meta.plan_key);
     const done = doneBinding(store, { ...intake, plan_key: current.meta.plan_key });
     const checkpoint = await captureWorktreeDiff({
       worktreePath: intake.worktree_path, baseSha: intake.base_sha,

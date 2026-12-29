@@ -102,7 +102,7 @@ Read commands:
   waiters [--plan <key>] [--task <id>] [--open] [--json]  # 他の工程表から接続でこの工程表の工程を待っている工程の一覧（読むだけ。--open は今も待っているものだけ。LATTICE_CHARTS_ROOT 配下の他の工程表を読む）
   waits [--plan <key>] [--task <id>] [--all-charts] [--json]  # 待ちの全体像（読むだけ）: 待っている工程と根本原因、工程表をまたぐ循環待ち(deadlocks)と壊れた待ち(broken_waits)、各辺を外すコマンド。LATTICE_CHARTS_ROOT 配下の他の工程表を読む
   bindings [--plan <key>] [--json]   # compile_binding付きTaskをTODO identityつきで投影する
-  display read [--json] [--compact] [--open]  # host表示用の工程表読取（lattice.todo_display_read_result.v1）。不整合でも断らずstateで返す。--compact は journal を activity、plan_scoped を cross_plan_dependencies に絞った lattice.todo_display_compact_result.v1（大きさは task と生きた線に比例）。--open は --compact を含み、task ごとの一覧を開いた木の task だけに絞って closed {trees, tasks} を足す lattice.todo_display_open_result.v2（member の revision と、検証済み member の snapshot を持たない。next_ready は state が verified の時だけ todo status と同じ一覧、他は null）
+  display read [--json] [--compact] [--open]  # host表示用の工程表読取（lattice.todo_display_read_result.v1）。不整合でも断らずstateで返す。--compact は journal を activity、plan_scoped を cross_plan_dependencies に絞った lattice.todo_display_compact_result.v1（大きさは task と生きた線に比例）。--open は --compact を含み、書庫に移っていない全工程表を返し closed {trees, tasks}（書庫の分を含む）を足す lattice.todo_display_open_result.v2（member の revision と、検証済み member の snapshot を持たない。next_ready は state が verified の時だけ todo status と同じ一覧、他は null）
   display history [--json] [--limit <n>] [--before <cursor>]  # 閉じた木の task を終了の新しい順に1ページ返す（lattice.todo_display_history_result.v1。limit 既定50・最大500、next_cursor を --before へ渡して次頁）
   display source [--json]  # 安い変更検知（lattice.todo_store_display_source.v1）。変わった時だけreadする
   independence [--plan <key>] [--json]  # readyを検証済み並列・要直列・未検査へ分けて投影する
@@ -110,13 +110,14 @@ Read commands:
   structure [--plan <key>] --json  # 保存済み構造をsensor再実行なしでfreshness・finding付き投影する
   seam-profile --plan <key> --file <path> [--json]  # 係争fileの切断コスト内訳を投影する（read-only）
   seam-proposal [--plan <key>] [--json]  # 記録済みseam提案をsensor無しで投影する
-  verify [--plan <key>] [--json]
+  verify [--plan <key>] [--archive] [--json]
   snapshot --rebuild --plan <key>
   gantt serve --port <port> [--scope live|all]  # 動的表示。opt-in済みplanは工程図と別の構造検査面を持つ
   phase status --plan <key> [--json]
 
 Write commands:
   notice ack --lane <lane> --notice <id>[,<id>...] [--json]  # 届けた知らせに印を付ける（閉じた知らせはclosedで返す）
+  archive [--json]  # 終わった工程表(開いた木の工程・未監査・未確定の構造を持たず、残る工程表と繋がっていないもの)を作業用の置き場から書庫へ移す(消さない。戻す操作は無い)。done などの後にも自動で移る
   compact [--plan <key>] [--limit <n>] [--json]  # 退避済みの版のplan.json・revision.json・snapshot.jsonを、後継との差分(compact.json)だけに置き換える（既定40版まで。続きは再実行）
   repair-eol --json  # Git checkoutでCRLF化された既存storeをcanonical LFへ戻し、EOL保護を追加する
   dashboard adopt --json  # 衝突したproject_idの配信元rootを現在repoへ明示的に移す
@@ -352,6 +353,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
   'todo notice': 'todo notice list [--lane <lane>] [--include-acked] [--json] | ack --lane <lane> --notice <id>[,<id>...] [--json]',
   'todo notice list': 'todo notice list [--lane <lane>] [--include-acked] [--json]  # lattice.todo_notice_list_result.v1',
   'todo notice ack': 'todo notice ack --lane <lane> --notice <id>[,<id>...] [--json]  # lattice.todo_notice_ack_result.v1 {acked, already, closed}',
+  'todo archive': 'todo archive [--json]  # lattice.todo_archive_result.v1 {archived: [plan_key], skipped: [{plan_key, reason}]}',
   'todo compact': 'todo compact [--plan <key>] [--limit <n>] [--json]  # lattice.todo_compact_result.v1 {plans: [{plan_key, compacted, stopped, next_version}]}',
   'todo waiters': 'todo waiters [--plan <key>] [--task <id>] [--open] [--json]  # lattice.todo_waiters_result.v1 {tasks: [{plan_key, task_id, waiters: [{project_id, plan_key, task_id, kind, state, state_reason, reason, since, event_digest}]}], unread: [{project_id, reason}]}; project/plan/task name the WAITING task',
   'todo waits': 'todo waits [--plan <key>] [--task <id>] [--all-charts] [--json]  # lattice.todo_waits_result.v1 {waiting: [{task_ref, status, lane, title, direct_waits, root_causes}], deadlocks: [{id, cycle, edges, affected_downstream, charts_involved}], broken_waits, unread_charts}',
@@ -367,7 +369,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
   'chart repo': 'chart repo bind --url <url> --branch <branch> [--json] | sync [--json]  # lattice.chart_repo_result.v1',
   'chart repo bind': 'chart repo bind --url <url> --branch <branch> [--json]  # コード工程表のrepoを記録する',
   'chart repo sync': 'chart repo sync [--json]  # depth-1 fetch、accepted_tipからだけ前進（reset/forceしない）、その後sensor。status current|synced|dirty|diverged|failed',
-  'todo display read': 'todo display read [--json] [--compact] [--open]  # lattice.todo_display_read_result.v1（state: verified|unverified|last_verified|unavailable）。--compact: lattice.todo_display_compact_result.v1（journal→activity、plan_scoped→cross_plan_dependencies）。--open: lattice.todo_display_open_result.v2（--compact を含み、開いた木の task だけ + closed {trees, tasks} + next_ready。revision と検証済み member の snapshot は出さない）',
+  'todo display read': 'todo display read [--json] [--compact] [--open]  # lattice.todo_display_read_result.v1（state: verified|unverified|last_verified|unavailable）。--compact: lattice.todo_display_compact_result.v1（journal→activity、plan_scoped→cross_plan_dependencies）。--open: lattice.todo_display_open_result.v2（--compact を含み、closed {trees, tasks}（書庫の分を含む） + next_ready。revision と検証済み member の snapshot は出さない）',
   'todo display history': 'todo display history [--json] [--limit <n>] [--before <cursor>]  # lattice.todo_display_history_result.v1 {state, verified_at, source, inconsistency, dropped_members, closed:{trees,tasks}, tasks:[{tree_id, plan_key, task_id, title, lane, phase_id, parent_task_id, design_memo, done_condition, status, done_at, finished_at, activity:{changed_at, started}}], next_cursor}（閉じた木だけ。finished_at の新しい順。limit 既定50・最大500。不正な cursor は INVALID_ARGUMENTS）',
   'todo display source': 'todo display source [--json]  # lattice.todo_store_display_source.v1（安い変更検知。変わった時だけreadする）',
   'todo independence': 'todo independence [--plan <key>] [--json] | mode --plan <key> --set <witness|conversation|enforced> --reason <text>'
@@ -384,7 +386,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
   ].join('\n       lattice '),
   'todo function-split verify': 'todo function-split verify --plan <key> --task <id> --commit <sha> [--base <sha>] --map <task>=<path#function>[,...]  # ADR 0205: behaviour, tests, fresh, overlap, parallel on the commit',
   'todo function-split decline': 'todo function-split decline --plan <key> --task <id> --reason <text>  # 分割しない（ADR 0205）',
-  'todo verify': 'todo verify [--plan <key>] [--json]',
+  'todo verify': 'todo verify [--plan <key>] [--archive] [--json]  # --archive: 書庫の工程表も検査する（無ければ archived_unchecked に未検査の数）',
   'todo repair-eol': 'todo repair-eol --json',
   'todo snapshot': 'todo snapshot --rebuild --plan <key>',
   'todo gantt': 'todo gantt serve --port <port> [--scope live|all]  # 動的表示のみ。静的HTML生成は廃止',

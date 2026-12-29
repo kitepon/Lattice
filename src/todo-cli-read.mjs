@@ -6,6 +6,7 @@ import { todoSelfDigest } from './todo-contracts.mjs';
 import { adoptTodoDashboardActivity } from './todo-dashboard-registry.mjs';
 import { resolveProjectIdentity } from './project-identity.mjs';
 import { TodoStoreError, isUninitializedTodoStore, readTodoStore, readTodoTaskAdded, readTodoStoreStable } from './todo-store.mjs';
+import { todoStoreForPlan } from './todo-archive-lookup.mjs';
 import { readTodoStructureFinalizationsForStatus } from './todo-structure-store.mjs';
 import { buildTodoGraph, projectTodoStatus, todoStartedSession } from './todo-status.mjs';
 import { readWaitAlerts } from './todo-wait-graph.mjs';
@@ -69,7 +70,7 @@ export async function adoptDashboardRoot({ repoRoot, env }) {
 }
 
 export async function todoDetail({ repoRoot, env, planKey, taskId }) {
-  const store = await readTodoStoreForReadiness({ repoRoot, env });
+  const store = await todoStoreForPlan({ repoRoot, planKey, store: await readTodoStoreForReadiness({ repoRoot, env }) });
   const [member] = selectMembers(store, planKey);
   const task = selectNoteTask(member, taskId);
   const state = member.tasks.find(({ task_id: current }) => current === task.task_id);
@@ -103,7 +104,8 @@ export async function todoDetail({ repoRoot, env, planKey, taskId }) {
     state,
     started_session: todoStartedSession(member, state),
     prerequisites: taskPrerequisites(store, member, task.task_id),
-    ...await taskWaiters(store, env, planKey, task.task_id),
+    ...await taskWaiters(store, env, planKey, task.task_id, repoRoot),
+    ...(store.archived === true ? { archived: true } : {}),
     note_context: context,
     task_kind: taskKindOf(task),
     has_cause: cause.has_cause,
@@ -120,8 +122,8 @@ export async function todoDetail({ repoRoot, env, planKey, taskId }) {
 }
 
 /** n2: `waiters` (all states) and `waiters_unread` of one task; a failed scan is `waiters: null` + the reason. */
-async function taskWaiters(store, env, planKey, taskId) {
-  const fields = await waitersFields(store, env, { planKey, taskId });
+async function taskWaiters(store, env, planKey, taskId, repoRoot) {
+  const fields = await waitersFields(store, env, { planKey, taskId, repoRoot });
   return fields.waiters == null ? fields : { ...fields, waiters: fields.waiters[0]?.waiters ?? [] };
 }
 
@@ -198,7 +200,7 @@ export async function appendNote({ repoRoot, env, planKey, taskId, message, inpu
 }
 
 export async function listNotes({ repoRoot, planKey, taskId }) {
-  const store = await readTodoStore({ repoRoot });
+  const store = await todoStoreForPlan({ repoRoot, planKey, store: await readTodoStore({ repoRoot }) });
   const [member] = selectMembers(store, planKey);
   const chain = await readTodoNoteEvents({ repoRoot, planKey });
   const planChain = await readTodoNoteEvents({ repoRoot, planKey, scope: 'plan' });
@@ -227,6 +229,7 @@ export async function listNotes({ repoRoot, planKey, taskId }) {
     archived,
     note_head_digest: chain.head_digest,
     plan_note_head_digest: planChain.head_digest,
+    ...(store.archived === true ? { archived: true } : {}),
     result_digest: '',
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');

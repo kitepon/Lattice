@@ -1,13 +1,14 @@
 import { resolveTodoActor } from './todo-authoring-input.mjs';
-import { todoSelfDigest } from './todo-contracts.mjs';
+import { isTodoIdentifier, todoSelfDigest } from './todo-contracts.mjs';
 import { ensureTodoDashboardActivity } from './todo-dashboard-registry.mjs';
 import { resolveProjectIdentity } from './project-identity.mjs';
-import { TodoStoreError, readTodoStore, readTodoStoreDisplaySource, readTodoStoreStable, rebuildTodoSnapshot, verifyEffectivePhaseTodoRevisionSources, verifyTodoRevisionSources } from './todo-store.mjs';
+import { TodoStoreError, readTodoArchivedPlan, readTodoStore, readTodoStoreDisplaySource, readTodoStoreStable, rebuildTodoSnapshot, verifyEffectivePhaseTodoRevisionSources, verifyTodoRevisionSources } from './todo-store.mjs';
 import { readTodoStructureArtifactDiagnostics } from './todo-structure-store.mjs';
 import { todoLegacyReconciliationDigest } from './todo-revision.mjs';
 import { readTodoNoteEvents } from './todo-note-store.mjs';
 import { repairTodoStoreWorktreeEol } from './todo-store-worktree-eol.mjs';
 import { selectMembers } from './todo-cli-input.mjs';
+import { readTodoArchiveLookup } from './todo-archive-lookup.mjs';
 
 /**
  * `written`: a store write has just succeeded, and its own strict read proved the Store readable, so the
@@ -49,10 +50,33 @@ export async function ensureActiveProjectDashboard({ repoRoot, env, stderr, stri
   }
 }
 
-export async function verify({ repoRoot, requestedPlanKey }) {
+/** `verify [--plan <key>] [--archive] [--json]`: `{plan, archive, json}`, or null for anything else. */
+export function verifyFlags(argv) {
+  const flags = { plan: null, archive: false, json: false };
+  for (let i = 1; i < argv.length; i += 1) {
+    if (argv[i] === '--json' && !flags.json && i === argv.length - 1) flags.json = true;
+    else if (argv[i] === '--archive' && !flags.archive) flags.archive = true;
+    else if (argv[i] === '--plan' && flags.plan === null && isTodoIdentifier(argv[i + 1])) flags.plan = argv[i += 1];
+    else return null;
+  }
+  return flags;
+}
+
+export async function verify({ repoRoot, requestedPlanKey, archive = false }) {
   // k4: the full history checks (hash chain, canonical bytes, whole-snapshot comparison) run only here, on request.
   const store = await readTodoStore({ repoRoot, verifyHistory: true });
-  const members = selectMembers(store, requestedPlanKey);
+  // Archived plans are read only on request; without --archive the result says how many it did not check.
+  const index = await readTodoArchiveLookup(repoRoot);
+  const archived = [];
+  if (archive) {
+    for (const planKey of index.plans.keys()) {
+      if (store.members.some(({ plan }) => plan.plan_key === planKey)) continue; // mid-move: the working store wins
+      archived.push(...(await readTodoArchivedPlan({ repoRoot, planKey, now: new Date() }))?.members ?? []);
+    }
+  }
+  const archivedKeys = new Set(archived.map(({ plan }) => plan.plan_key));
+  const members = selectMembers({ ...store, members: [...store.members, ...archived] }, requestedPlanKey);
+  const unchecked = [...index.plans.keys()].filter((key) => !store.members.some(({ plan }) => plan.plan_key === key)).length;
   // note chainはlifecycle storeと独立だが、verifyは両方を検査する。破損を空扱いしない。
   for (const member of members) {
     await readTodoNoteEvents({ repoRoot, planKey: member.plan.plan_key });
@@ -90,6 +114,7 @@ export async function verify({ repoRoot, requestedPlanKey }) {
       .includes(member.revision?.schema);
     return {
       plan_key: member.descriptor.plan_key,
+      ...(archivedKeys.has(member.plan.plan_key) ? { archived: true } : {}),
       plan_version: member.plan.plan_version,
       topology_digest: member.plan.topology_digest,
       journal_head_digest: member.journal.events.at(-1).event_digest,
@@ -140,6 +165,8 @@ export async function verify({ repoRoot, requestedPlanKey }) {
     snapshot_stale: verifiedMembers.some((member) => member.snapshot_stale),
     // shortcut: constant [] so v4 readers keep working; drop the key with the next verify schema bump.
     uncommitted_evidence: [],
+    ...(!archive && unchecked > 0 ? { archived_unchecked: unchecked } : {}),
+    ...(index.unread ? { archive_state: 'unread' } : {}),
     result_digest: '',
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');

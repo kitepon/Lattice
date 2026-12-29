@@ -151,54 +151,29 @@ export function compactDisplayStore(store, { addedByPlan = new Map(), createdByP
 }
 
 const isObject = (value) => value !== null && typeof value === 'object';
-const taskKeyOf = (planKey, taskId) => `${planKey}\0${taskId}`;
-const isOpenTree = ({ finished, total }) => finished < total;
+export const isOpenTree = ({ finished, total }) => finished < total;
 
 /**
- * Open display read (`todo display read --open`, v2): the compact result with every per-task list limited to the tasks of open
- * trees (`finished < total` in the result's own `trees`, the one source) and `closed: {trees, tasks}` over the chart.
- * v2 drops what no host reads: each member's `revision` (the whole desired plan, closed trees included) and, for a
- * verified member (it has `tasks`), its `snapshot` (the same task states); an unverified raw member keeps its filtered
- * `snapshot`. `next_ready` is the caller's (`result.next_ready`, null unless the read is verified). Pure. `plan.phases`, descriptors and `activity.first/last_at` stay whole. A ref of another chart is never a task of
- * this chart here, so a join or dependency naming one keeps it.
+ * Open display read (`todo display read --open`, v2): the compact result of every plan of the working store (finished trees
+ * narrow it by leaving for the archive, not by a filter here; dfd-store-archive.md), plus `closed: {trees, tasks}`, the finished
+ * trees among `trees`. v2 drops what no host reads: each member's `revision` (the whole desired plan) and, for a verified
+ * member (it has `tasks`), its `snapshot` (the same task states); an unverified raw member keeps it. `next_ready` is the
+ * caller's (`result.next_ready`, null unless the read is verified). Pure.
  */
 export function openDisplayResult(result) {
   const trees = result.trees ?? [];
   const closedTrees = trees.filter((tree) => !isOpenTree(tree));
-  const kept = new Set(trees.filter(isOpenTree).flatMap(({ tasks }) => tasks.map((task) => taskKeyOf(task.plan_key, task.task_id))));
   const closed = { trees: closedTrees.length, tasks: closedTrees.reduce((sum, { total }) => sum + total, 0) };
-  const connections = (result.connections ?? []).filter(({ plan_key: planKey, task_id: taskId }) => kept.has(taskKeyOf(planKey, taskId)));
+  const connections = result.connections ?? [];
   const referred = new Set(connections.flatMap((entry) => entry.connections.map(({ ref }) => ref)));
   const base = { ...result, schema: 'lattice.todo_display_open_result.v2', next_ready: result.next_ready ?? null,
-    trees: trees.filter(isOpenTree), connections, closed,
+    trees, connections, closed,
     external_tasks: (result.external_tasks ?? []).filter(({ project_id: projectId, plan_key: planKey, task_id: taskId }) => referred.has(`${projectId}/${planKey}/${taskId}`)) };
   if (!isObject(result.store)) return base;
   const { store } = result;
   return { ...base, store: { ...store, members: store.members.map((member) => {
-    const planKey = member.descriptor?.plan_key ?? member.plan?.plan_key;
-    const projectId = member.plan?.project_id ?? store.project_id;
-    const keptTask = ({ task_id: taskId }) => kept.has(taskKeyOf(planKey, taskId));
-    const local = (ref) => (ref.project_id ?? projectId) === projectId;
-    const keepRef = (ref) => isObject(ref) && (!local(ref) || kept.has(taskKeyOf(ref.plan_key, ref.task_id)));
     const { revision: _revision, ...next } = member;
-    if (Array.isArray(member.tasks)) {
-      next.tasks = member.tasks.filter(keptTask);
-      delete next.snapshot;
-    } else if (Array.isArray(member.snapshot?.tasks)) next.snapshot = { ...member.snapshot, tasks: member.snapshot.tasks.filter(keptTask) };
-    if (isObject(member.plan)) {
-      next.plan = { ...member.plan };
-      if (Array.isArray(member.plan.tasks)) next.plan.tasks = member.plan.tasks.filter(keptTask);
-      if (Array.isArray(member.plan.hard_dependencies)) next.plan.hard_dependencies = member.plan.hard_dependencies.filter((edge) => keepRef(edge?.to));
-      if (Array.isArray(member.plan.joins)) {
-        next.plan.joins = member.plan.joins.filter((entry) => keepRef(entry?.before))
-          .map((entry) => ({ ...entry, after: (entry.after ?? []).filter(keepRef) }));
-      }
-    }
-    if (isObject(member.activity)) next.activity = { ...member.activity, tasks: member.activity.tasks.filter(keptTask) };
-    if (Array.isArray(member.cross_plan_dependencies)) {
-      next.cross_plan_dependencies = member.cross_plan_dependencies
-        .filter(({ from, to }) => [from, to].some((ref) => isObject(ref) && local(ref) && kept.has(taskKeyOf(ref.plan_key, ref.task_id))));
-    }
+    if (Array.isArray(member.tasks)) delete next.snapshot;
     return next;
   }) } };
 }
@@ -226,7 +201,7 @@ export function decodeHistoryCursor(cursor) {
  * `{closed: {trees, tasks}, tasks: [...], next_cursor}`; `before` is a decoded cursor (rows after it), `limit` a clamped count.
  * `finished_at` = `done_at` of a done task, else the task's latest journal event. Pure; reads the full (not compact) store.
  */
-export function closedDisplayHistory({ store, trees }, { limit, before = null }) {
+export function closedDisplayHistory({ store, trees, archivedRows = [] }, { limit, before = null }) {
   const closedTrees = trees.filter((tree) => !isOpenTree(tree));
   const members = new Map((store?.members ?? []).map((member) => {
     const planKey = member.descriptor?.plan_key ?? member.plan?.plan_key;
@@ -236,7 +211,7 @@ export function closedDisplayHistory({ store, trees }, { limit, before = null })
       activity: new Map(journalActivity(member.journal?.events ?? []).tasks.map((entry) => [entry.task_id, entry])),
     }];
   }));
-  const rows = closedTrees.flatMap((tree) => tree.tasks.map(({ plan_key: planKey, task_id: taskId }) => {
+  const working = closedTrees.flatMap((tree) => tree.tasks.map(({ plan_key: planKey, task_id: taskId }) => {
     const member = members.get(planKey);
     const task = member?.plan.get(taskId);
     const state = member?.state.get(taskId);
@@ -247,10 +222,14 @@ export function closedDisplayHistory({ store, trees }, { limit, before = null })
       done_condition: task?.done_condition ?? null, status: state?.status ?? null, done_at: state?.done_at ?? null,
       finished_at: state?.status === 'done' && state.done_at ? state.done_at : activity?.changed_at ?? null,
       activity: { changed_at: activity?.changed_at ?? null, started: activity?.started ?? null } };
-  })).sort(compareHistory);
+  }));
+  // Mid-move (or after a crash) a plan is in the index and still in the working store: the working store wins.
+  const moved = archivedRows.filter(({ plan_key: planKey }) => !members.has(planKey));
+  const rows = [...working, ...moved].sort(compareHistory);
   const rest = before === null ? rows : rows.filter((row) => compareHistory(row, before) > 0);
   const page = rest.slice(0, limit);
-  return { closed: { trees: closedTrees.length, tasks: rows.length }, tasks: page,
+  const archivedTrees = new Set(moved.map((row) => row.tree_id));
+  return { closed: { trees: closedTrees.length + archivedTrees.size, tasks: rows.length }, tasks: page,
     next_cursor: rest.length > page.length ? encodeHistoryCursor(page.at(-1)) : null };
 }
 

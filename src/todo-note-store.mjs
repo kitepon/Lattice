@@ -9,7 +9,8 @@ import { renamePublishedFile, syncPublishedFile } from './fs-publish.mjs';
 import { normalizeCheckoutEol } from './todo-store-view.mjs';
 import { memoByFileIdentity } from './todo-version-memo.mjs';
 import { TODO_VERSION_COMPACT_FILE, readVersionCompact } from './todo-version-compact.mjs';
-import { publishDerivedPlanCache, readDerivedPlanCache, withTodoOperation, settleTodoOperation, publishTodoOperation } from './todo-store.mjs';
+import { publishDerivedPlanCache, readDerivedPlanCache, withTodoOperation, settleTodoOperation, publishTodoOperation, assertTodoPlanNotArchived } from './todo-store.mjs';
+import { ARCHIVE_ROOT_REF, todoPathExists, todoPlanFolderRef } from './todo-store-base.mjs';
 
 import {
   TODO_LIMITS,
@@ -29,6 +30,7 @@ import { validatePhaseTodoRevision, validateTodoRevision } from './todo-revision
 import { revisionRecordTaskIds } from './todo-revision-note.mjs';
 
 const NOTE_ROOT_REF = '.lattice/todo/notes';
+const ARCHIVE_NOTES_REF = `${ARCHIVE_ROOT_REF}/notes`;
 const SEALED_NAME = /^(\d{12})-(\d{12})-([0-9a-f]{64})-([0-9a-f]{64})\.jsonl$/u;
 const ZERO_DIGEST = '0'.repeat(64);
 
@@ -66,9 +68,9 @@ function canonicalLine(value) {
  * 積めば存在に気づかず、task noteの読み書きは1バイトも変わらない。旧CLIからplan noteは
  * 見えないままだが、**旧CLIではplan noteを書けない以上、読めなくても行動が変わらない**。
  */
-function notePaths(repoRoot, planKey) {
+function notePaths(repoRoot, planKey, folderRef = NOTE_ROOT_REF) {
   if (!isTodoIdentifier(planKey)) throw new TypeError('planKey must be a todo identifier');
-  const root = path.resolve(repoRoot, NOTE_ROOT_REF, planKey);
+  const root = path.resolve(repoRoot, folderRef, planKey);
   return {
     root,
     active: path.join(root, 'active.jsonl'),
@@ -79,8 +81,8 @@ function notePaths(repoRoot, planKey) {
 }
 
 /** chainごとのpathと、そのchainが受けるevent schema。 */
-function chainRefs(repoRoot, planKey, scope) {
-  const refs = notePaths(repoRoot, planKey);
+function chainRefs(repoRoot, planKey, scope, folderRef) {
+  const refs = notePaths(repoRoot, planKey, folderRef);
   return scope === 'plan'
     ? { active: refs.planActive, sealed: refs.planSealed, schema: TODO_NOTE_EVENT_V2_SCHEMA }
     : { active: refs.active, sealed: refs.sealed, schema: TODO_NOTE_EVENT_SCHEMA };
@@ -154,7 +156,10 @@ export async function readTodoNoteEvents(options = {}) {
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
   const scope = options.scope ?? 'task';
   if (!['plan', 'task'].includes(scope)) throw new TypeError('note chain scope must be plan or task');
-  const { active, sealed, schema } = chainRefs(repoRoot, options.planKey, scope);
+  // An archived plan's notes are read where the archive moved them.
+  const archived = !await todoPathExists(notePaths(repoRoot, options.planKey).root)
+    && await todoPathExists(notePaths(repoRoot, options.planKey, ARCHIVE_NOTES_REF).root);
+  const { active, sealed, schema } = chainRefs(repoRoot, options.planKey, scope, archived ? ARCHIVE_NOTES_REF : NOTE_ROOT_REF);
   const names = await sealedFiles(sealed);
   const events = [];
   let previousSegmentDigest = ZERO_DIGEST;
@@ -224,7 +229,7 @@ async function ensureNoteDirectory(root) {
   });
 }
 
-async function withNoteLock(repoRoot, callback) {
+export async function withTodoNoteLock(repoRoot, callback) {
   const root = path.resolve(repoRoot, NOTE_ROOT_REF);
   try {
     for (const ref of ['.lattice', '.lattice/todo', '.lattice/todo/manifest.json']) {
@@ -276,7 +281,8 @@ async function appendTodoNoteUnderOperation(options) {
   const planScoped = options.taskId === null;
   const scope = planScoped ? 'plan' : 'task';
   const repoRoot = path.resolve(options.repoRoot);
-  return withNoteLock(repoRoot, async (assertHeld) => {
+  return withTodoNoteLock(repoRoot, async (assertHeld) => {
+    await assertTodoPlanNotArchived({ repoRoot, planKey: options.planKey });
     // sequenceとprevious_digestはchainごとに独立。note系の起点は1（journal系の0ではない）。
     const chain = await readTodoNoteEvents({ repoRoot, planKey: options.planKey, scope });
     if (options.supersedes !== null) {
@@ -356,7 +362,8 @@ async function appendTodoNotesUnderOperation(options) {
   }
   if (options.notes.length === 0) return [];
   const repoRoot = path.resolve(options.repoRoot);
-  return withNoteLock(repoRoot, async (assertHeld) => {
+  return withTodoNoteLock(repoRoot, async (assertHeld) => {
+    await assertTodoPlanNotArchived({ repoRoot, planKey: options.planKey });
     const chains = new Map();
     const events = [];
     for (const note of options.notes) {
@@ -745,7 +752,7 @@ async function readLineageCache(root, planKey) {
  * (unpublished residue) are not read; a note naming a version that does not exist at all is still refused.
  */
 async function readNoteLineage(repoRoot, planKey, headVersion, eventVersions) {
-  const base = path.resolve(repoRoot, '.lattice/todo/plans', planKey);
+  const base = path.resolve(repoRoot, await todoPlanFolderRef(repoRoot, planKey));
   const lineage = await memoByFileIdentity([path.join(base, headVersion, 'plan.json')], async () => {
     const cached = await readLineageCache(repoRoot, planKey);
     const stop = cached?.versions.at(-1) ?? null;
