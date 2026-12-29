@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.138.1 — 2026-12-30
+
+Fix for splitting a contested function into other files. No Store, CLI schema or exit-code change.
+
+- **Plan/lifecycle (`src/todo-function-split.mjs`):** `todo function-split verify` no longer rejects a correct cut that moves the functions to other files. A declared row lists each owned path in `writes` too; `moveAnchor` removed the emptied old path from `owns` only, so both tasks were read as claiming the whole old file (`still write the same lines`). The old path now leaves both lists, in `verify` and in the rewrite at `todo done`.
+- **README (English and Japanese):** replaced the `todo seam-proposal` steps with the current flow for two tasks that change the same function: `todo start` adds a split task, an agent makes the cut, `todo function-split verify` checks five conditions, then merge and `todo done`. Tasks that declare different functions of one file already run in parallel.
+
 ## 0.138.0 — 2026-12-29
 
 Archive of finished trees out of the working Store per Owner ruling and Eternity-audited design [dfd-store-archive.md](docs/architecture/dfd-store-archive.md). Zero Store schema bump; 0.137.1 continues reading and writing the working store of an archived chart.
