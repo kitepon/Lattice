@@ -88,7 +88,7 @@ Store publishes these from `src/todo-store.mjs`; names and shapes are in `src/to
 
 A plan has no title or goal field, so the index carries none; a reader that shows them reads the plan.
 
-In the move, `archive/pending.json` names the plans being moved, so a lock holder finds an interrupted move without
+In the move, `archive/pending.json` names the plans being moved or still to be moved, so a lock holder finds an interrupted move without
 opening the archive. The index is written with step 1, before the manifest changes, so a plan missing from the
 working store is always in the index; step 4 marks `archive.json` archived and writes the summary. A reader that
 loses a plan under it sees that the manifest was published and reads again.
@@ -115,9 +115,10 @@ Every repair is done by the next lock holder.
 | working | its group finishes, or `todo archive`, and no target folder exists | moving | `archive.json` is on disk before the manifest changes |
 | working | a target folder already exists | working | nothing changes; the result names the plan |
 | moving, still in the manifest | crash | working | `archive.json` is removed; nothing had moved |
-| moving, out of the manifest | crash, or a rename fails (open file on Windows) | archived | readers find the plan where it still is; the lock holder repeats the rename, each skipped if already done |
+| moving, out of the manifest | crash, or a rename fails (open file on Windows) | archived | readers find the plan where it still is; `pending.json` keeps naming it, and each lock holder repeats the rename, each skipped if already done |
+| moving, out of the manifest | a later batch moves | archived | the batch is added to `pending.json`, never replaces it |
 | archived | `show`, `history`, connection | archived | read only |
-| any | index or summary missing or unreadable | rebuilt | from the `archive.json` files and the plans |
+| any | index or summary missing or unreadable | rebuilt | from the `archive.json` files and the plans, in the archive folder or named by `pending.json`; until then a read answers `unread` |
 
 ## Named protections
 
