@@ -237,11 +237,17 @@ test('a rebuilt index of a linked group equals the one before the removal', asyn
 function killedAt(root, stage, [port, options]) {
   const url = new URL('../src/todo-store.mjs', import.meta.url);
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const { writeSync } = await import('node:fs');
     const store = await import(${JSON.stringify(url.href)});
     await store.${port}({ ...${JSON.stringify({ repoRoot: root, planKey: 'done', ...options })},
-      onProtocolStage: (name) => { if (name === ${JSON.stringify(stage)}) process.kill(process.pid, 'SIGKILL'); } });
+      onProtocolStage: (name) => {
+        if (name === ${JSON.stringify(stage)}) { writeSync(1, name); process.kill(process.pid, 'SIGKILL'); }
+      } });
   `], { encoding: 'utf8' });
-  assert.equal(child.signal, 'SIGKILL', `${stage}: ${child.stderr}`);
+  // The marker tells a kill at the stage from a child that failed earlier: Windows has no signals, both exit 1 there.
+  assert.equal(child.stdout, stage, `${stage}: ${child.stderr}`);
+  if (process.platform === 'win32') assert.equal(child.status, 1, `${stage}: ${child.stderr}`);
+  else assert.equal(child.signal, 'SIGKILL', `${stage}: ${child.stderr}`);
 }
 
 test('a removal killed after any step leaves a state of the table, and the next lock holder finishes it', { timeout: 240000 }, async (context) => {
@@ -334,6 +340,48 @@ test('remove reads the plan before it takes the locks, and the read under them d
     await writeFile(`${path.join(unit(root), name.slice('plan/'.length))}.added`, 'a later compaction');
   } });
   assert.equal(answered.outcome, 'changed');
+});
+
+test('with --commit-store an answer that changes nothing exits 0 without a commit', async (context) => {
+  const { root, kept } = await chart(context);
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('config', 'user.name', 't');
+  git('config', 'user.email', 't@example.com');
+  git('add', '-A', '.lattice/todo');
+  git('commit', '-q', '-m', 'store');
+  const run = (...args) => {
+    const result = spawnSync(process.execPath, fixtureArgv(CLI, ['todo', 'archive', ...args, '--commit-store']),
+      { cwd: root, encoding: 'utf8', env: { ...process.env, ...ENV } });
+    assert.equal(result.status, 0, `${args.join(' ')}\n${result.stderr}`);
+    return JSON.parse(result.stdout);
+  };
+  const unchanged = (outcome, ...args) => {
+    const head = git('rev-parse', 'HEAD');
+    assert.equal(run(...args).outcome, outcome);
+    assert.equal(git('rev-parse', 'HEAD'), head, `${outcome}: no commit`);
+    assert.equal(git('status', '--porcelain', '--', '.lattice/todo'), '', `${outcome}: clean`);
+  };
+  unchanged('changed', 'remove', '--plan', 'done', '--digest', `sha256:${'0'.repeat(64)}`);
+  unchanged('present', 'restore', '--plan', 'done', '--from', kept);
+  const { digest } = await exportTo(root, kept);
+  run('remove', '--plan', 'done', '--digest', digest);
+  unchanged('gone', 'remove', '--plan', 'done', '--digest', digest);
+});
+
+test('an export and a restore write files only their owner reads', { skip: process.platform === 'win32' && 'no POSIX modes' }, async (context) => {
+  const { root, kept } = await chart(context);
+  const modes = async (directory) => {
+    const found = [];
+    for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+      if (entry.isFile() && entry.name !== 'archive.json') found.push((await lstat(path.join(entry.parentPath, entry.name))).mode & 0o777);
+    }
+    return [...new Set(found)];
+  };
+  const { digest } = await exportTo(root, kept);
+  assert.deepEqual(await modes(kept), [0o600]);
+  await remove(root, { digest });
+  await restore(root, kept);
+  assert.deepEqual(await modes(unit(root)), [0o600]);
 });
 
 test('a committed plan is reported as in Git', async (context) => {

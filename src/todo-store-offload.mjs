@@ -110,7 +110,7 @@ const freshAt = (finishedAt, restoredAt) => Math.max(Date.parse(finishedAt), res
 
 async function writeSynced(file, bytes) {
   await mkdir(path.dirname(file), { recursive: true });
-  const handle = await open(file, 'wx');
+  const handle = await open(file, 'wx', 0o600);
   try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
 }
 
@@ -153,7 +153,7 @@ export async function exportTodoArchivedPlan({ repoRoot, planKey, to, onProtocol
   await present();
   const target = path.resolve(to);
   const occupied = () => refuse('ARCHIVE_EXPORT_TARGET_NOT_EMPTY', planKey, 'Give --to an empty or new directory.', { to: target });
-  await mkdir(target, { recursive: true }).catch((error) => { if (error.code === 'EEXIST' || error.code === 'ENOTDIR') occupied(); throw error; });
+  const created = await mkdir(target, { recursive: true }).catch((error) => { if (error.code === 'EEXIST' || error.code === 'ENOTDIR') occupied(); throw error; });
   if ((await readdir(target)).length > 0) occupied();
   const empty = async () => { for (const name of await readdir(target)) await rm(path.join(target, name), { recursive: true, force: true }); };
   for (let attempt = 0; attempt < EXPORT_TRIES; attempt += 1) {
@@ -171,6 +171,11 @@ export async function exportTodoArchivedPlan({ repoRoot, planKey, to, onProtocol
     if (files.length < listed.length) { await empty(); continue; }
     const manifest = await readManifest(root);
     const digest = digestOf(files);
+    // The host removes the plan right after, so the copy's directory entries are durable before export.json says it is complete.
+    await syncDirectories(target, files.map(({ path: name }) => name));
+    if (created !== undefined) {
+      for (let directory = target; directory !== path.dirname(created); directory = path.dirname(directory)) await fsyncDirectory(path.dirname(directory));
+    }
     await atomicWrite(path.join(target, 'export.json'), canonicalLine({ schema: TODO_ARCHIVE_EXPORT_SCHEMA,
       project_id: manifest.project_id, plan_key: planKey, digest, files }));
     return { plan_key: planKey, files: files.length, bytes: totalBytes(files), digest };
@@ -267,20 +272,26 @@ async function readExportList(root, planKey, from, removedDigest) {
   return value.files;
 }
 
+/** Make the directory entries of the unit files `names` under `top` durable. */
+async function syncDirectories(top, names) {
+  const directories = new Set([top]);
+  for (const name of names) {
+    for (let directory = path.dirname(path.join(top, name)); directory !== top; directory = path.dirname(directory)) directories.add(directory);
+  }
+  for (const directory of directories) await fsyncDirectory(directory);
+}
+
 /** Copy the listed files into `staging`, each checked against the list, and make them durable. */
 async function stageFiles(planKey, from, staging, files) {
   const mismatch = () => refuse('ARCHIVE_RESTORE_MISMATCH', planKey, 'The export is damaged; give --from an intact copy.', { field: 'files' });
-  const directories = new Set([staging]);
   for (const { path: name, bytes: length, sha256 } of files) {
     const source = path.join(from, name);
     if (!(await lstat(source).catch(gone))?.isFile()) mismatch();
     const bytes = await readFile(source);
     if (bytes.length !== length || sha256Bytes(bytes) !== sha256) mismatch();
-    const target = path.join(staging, name);
-    await writeSynced(target, bytes);
-    for (let directory = path.dirname(target); directory !== staging; directory = path.dirname(directory)) directories.add(directory);
+    await writeSynced(path.join(staging, name), bytes);
   }
-  for (const directory of directories) await fsyncDirectory(directory);
+  await syncDirectories(staging, files.map(({ path: name }) => name));
 }
 
 /**
