@@ -9,6 +9,7 @@ A finished plan can leave the disk and come back: four commands over one archive
   - `todo archive export --plan <key> --to <dir>` copies one plan with its notes and returns a digest of the copy. The Store is not changed.
   - `todo archive remove --plan <key> --digest <digest>` removes the files once the Store still holds exactly the exported bytes. `--delete --before <time>` removes them without a copy.
   - `todo archive restore --plan <key> --from <dir>` takes the export back after checking every file.
+  - An answer that changes nothing (`changed`, `gone`, `present`) exits 0, also with `--commit-store`, which then makes no commit. Exported and restored files are readable by their owner only (0600).
 - **While a plan is away:** connections, the history list and an index rebuild work as before. `todo show`, `plan show`, `todo note list`, a new connection to the plan and a runtime re-intake answer `PLAN_STORED_ELSEWHERE` or `PLAN_DELETED`; `display history` marks its rows with `stored`; `todo verify --archive` counts such plans in `archived_not_here`.
 - **Interrupted commands:** a removal or restore cut short at any step ends in a defined state. The next command that changes a plan (not `todo note`) finishes a removal; a restore can be run again.
 - **Measured on a copy of a live chart** (one plan of 5.28 GB in 18,579 files, linked to 8 others): files and reads are identical after the round trip. With a cold file cache, `remove` holds the chart's other writes for 5.4 to 6.5 s and `--delete` for 2.3 s; writes during a 34 s restore took 1.3 s at most.
