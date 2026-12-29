@@ -22,7 +22,7 @@ on:
         required: false
         default: all
         type: string
-      macos-full:
+      macos_full:
         description: Run full test suite on macos-native
         required: false
         default: false
@@ -39,8 +39,11 @@ jobs:
     timeout-minutes: 10
     outputs:
       product_change: ${{ steps.changes.outputs.product_change }}
+      environments: ${{ steps.changes.outputs.environments }}
       covered: ${{ steps.coverage.outputs.covered == 'true' }}
       covered_reason: ${{ steps.coverage.outputs.reason }}
+      mac_scope_verified: ${{ steps.mac.outputs.mac_scope_verified }}
+      mac_scope_json: ${{ steps.mac.outputs.mac_scope_json }}
     steps:
       - name: checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -53,6 +56,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ENVIRONMENTS: ${{ inputs.environment != 'all' && format('["{0}"]', inputs.environment) || '["macos-native","linux-workstation","windows-native"]' }}
         run: |
           product_change=true
           reason="product change"
@@ -88,7 +92,28 @@ jobs:
           fi
 
           printf 'product_change=%s\n' "$product_change" >> "$GITHUB_OUTPUT"
+          printf 'environments=%s\n' "$ENVIRONMENTS" >> "$GITHUB_OUTPUT"
           printf 'CI classification: %s\n' "$reason"
+      # Validate .testgate-mac.json and workflow gating before Linux/Windows/Mac start.
+      - name: macOS intake gate
+        id: mac
+        if: steps.changes.outputs.product_change == 'true' && contains(fromJSON(steps.changes.outputs.environments), 'macos-native')
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MACOS_FULL: ${{ inputs.macos_full }}
+        run: |
+          gate="${{ runner.temp }}/testgate"
+          rm -rf "$gate"
+          git init -q "$gate"
+          git -C "$gate" fetch -q --depth 1 https://github.com/kitepon/testgate.git 112c18568e6e62f8d1cdf4405dbaadb6d2b1d93e
+          git -C "$gate" checkout -q FETCH_HEAD
+          override=()
+          if [[ "$EVENT_NAME" == workflow_dispatch && "$MACOS_FULL" == true ]]; then # workflow_dispatch macos_full
+            override=(--override-full)
+          fi
+          result=$(node "$gate/bin/testgate.mjs" check-mac-scope --gha-annotations "${override[@]}")
+          printf 'mac_scope_verified=true\nmac_scope_json=%s\n' "$result" >> "$GITHUB_OUTPUT"
       # Main-push coverage (scripts/ci-main-coverage.mjs): a PR records what its gate tested; a main
       # push whose tree a three-OS green PR run (scoped or full) already tested keeps green gate jobs without rerunning.
       - name: record tested tree
@@ -121,19 +146,61 @@ jobs:
         run: |
           printf 'Markdown-only change: product full CI is not required.\n'
 
-  full:
+  linux:
     needs: classify
-    if: needs.classify.outputs.product_change == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        environment: ${{ fromJSON(inputs.environment != 'all' && format('["{0}"]', inputs.environment) || '["macos-native","linux-workstation","windows-native"]') }}
+    if: needs.classify.outputs.product_change == 'true' && contains(fromJSON(needs.classify.outputs.environments), 'linux-workstation')
     timeout-minutes: 30
     env:
       # PR runs scope suites to the affected range (scripts/ci-scope.mjs); main, tags and manual runs stay full.
       LATTICE_CI_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
-      PRODUCT_CI_MACOS_FULL: ${{ inputs.macos-full && '1' || '0' }}
-    runs-on: ${{ needs.classify.outputs.covered == 'true' && 'ubuntu-latest' || fromJSON(format('["self-hosted","factory","{0}"]', matrix.environment)) }}
+    runs-on: ${{ needs.classify.outputs.covered == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","factory","linux-workstation"]') }}
+    steps:
+      - name: covered by PR run
+        if: needs.classify.outputs.covered == 'true'
+        shell: bash
+        env:
+          REASON: ${{ needs.classify.outputs.covered_reason }}
+        run: |
+          printf 'Full gate not rerun on main: %s\n' "$REASON" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: checkout
+        if: needs.classify.outputs.covered != 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - name: repaired Linux Node in the product job
+        if: needs.classify.outputs.covered != 'true'
+        id: linux_runtime
+        shell: bash
+        run: bash scripts/ci-linux-node-runtime.sh "$RUNNER_TEMP/lattice-node-${{ github.run_id }}-${{ github.run_attempt }}"
+      - name: logical CPU parallelism
+        if: needs.classify.outputs.covered != 'true'
+        shell: bash
+        run: |
+          export PATH='${{ steps.linux_runtime.outputs.directory }}/bin':"$PATH"
+          node -p 'JSON.stringify({node:process.versions.node,execPath:process.execPath})'
+          jobs=$(node -p "require('node:os').availableParallelism()")
+          printf 'FACTORY_CI_JOBS=%s\n' "$jobs" >> "$GITHUB_ENV"
+      - name: dependency install
+        if: needs.classify.outputs.covered != 'true' && inputs.dependency-command != ''
+        shell: bash
+        run: |
+          export PATH='${{ steps.linux_runtime.outputs.directory }}/bin':"$PATH"
+          export npm_config_engine_strict=true
+          ${{ inputs.dependency-command }}
+      - name: product full test
+        if: needs.classify.outputs.covered != 'true'
+        shell: bash
+        run: |
+          export PATH='${{ steps.linux_runtime.outputs.directory }}/bin':"$PATH"
+          ${{ inputs.full-command }}
+
+  windows:
+    needs: classify
+    if: needs.classify.outputs.product_change == 'true' && contains(fromJSON(needs.classify.outputs.environments), 'windows-native')
+    timeout-minutes: 30
+    env:
+      LATTICE_CI_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+    runs-on: ${{ needs.classify.outputs.covered == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","factory","windows-native"]') }}
     steps:
       - name: covered by PR run
         if: needs.classify.outputs.covered == 'true'
@@ -148,70 +215,112 @@ jobs:
         with:
           fetch-depth: 0
       - name: repaired Windows Node in the product job
-        if: needs.classify.outputs.covered != 'true' && (matrix.environment == 'windows-native')
+        if: needs.classify.outputs.covered != 'true'
         id: windows_runtime
         shell: pwsh
         run: ./scripts/ci-windows-node-runtime.ps1 -Directory "$env:RUNNER_TEMP/lattice-node-${{ github.run_id }}-${{ github.run_attempt }}"
-      - name: repaired Linux Node in the product job
-        if: needs.classify.outputs.covered != 'true' && (matrix.environment == 'linux-workstation')
-        id: linux_runtime
-        shell: bash
-        run: bash scripts/ci-linux-node-runtime.sh "$RUNNER_TEMP/lattice-node-${{ github.run_id }}-${{ github.run_attempt }}"
-      - name: factory macOS Node (dotagents host copy)
-        if: needs.classify.outputs.covered != 'true' && (matrix.environment == 'macos-native')
-        id: macos_runtime
-        shell: bash
-        run: /usr/local/libexec/dotagents/factory-node-runtime.sh 24.24.0 a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14
       - name: logical CPU parallelism
-        if: needs.classify.outputs.covered != 'true' && (matrix.environment != 'windows-native')
-        shell: bash
-        run: |
-          if [[ '${{ matrix.environment }}' == linux-workstation ]]; then
-            export PATH='${{ steps.linux_runtime.outputs.directory }}/bin':"$PATH"
-          elif [[ '${{ matrix.environment }}' == macos-native ]]; then
-            export PATH='${{ steps.macos_runtime.outputs.directory }}/bin':"$PATH"
-          fi
-          node -p 'JSON.stringify({node:process.versions.node,execPath:process.execPath})'
-          jobs=$(node -p "require('node:os').availableParallelism()")
-          printf 'FACTORY_CI_JOBS=%s\n' "$jobs" >> "$GITHUB_ENV"
-      - name: logical CPU parallelism
-        if: needs.classify.outputs.covered != 'true' && (matrix.environment == 'windows-native')
+        if: needs.classify.outputs.covered != 'true'
         shell: pwsh
         run: |
           $env:PATH = '${{ steps.windows_runtime.outputs.directory }};' + $env:PATH
           $jobs = node -p "require('node:os').availableParallelism()"
           "FACTORY_CI_JOBS=$jobs" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: dependency install
-        if: needs.classify.outputs.covered != 'true' && (inputs.dependency-command != '' && matrix.environment != 'windows-native')
-        shell: bash
-        run: |
-          if [[ '${{ matrix.environment }}' == linux-workstation ]]; then
-            export PATH='${{ steps.linux_runtime.outputs.directory }}/bin':"$PATH"
-          elif [[ '${{ matrix.environment }}' == macos-native ]]; then
-            export PATH='${{ steps.macos_runtime.outputs.directory }}/bin':"$PATH"
-          fi
-          if [[ '${{ matrix.environment }}' == linux-workstation ]]; then export npm_config_engine_strict=true; fi
-          ${{ inputs.dependency-command }}
-      - name: dependency install
-        if: needs.classify.outputs.covered != 'true' && (inputs.dependency-command != '' && matrix.environment == 'windows-native')
+        if: needs.classify.outputs.covered != 'true' && inputs.dependency-command != ''
         shell: pwsh
         run: |
           $env:PATH = '${{ steps.windows_runtime.outputs.directory }};' + $env:PATH
           $env:npm_config_engine_strict = 'true'
           ${{ inputs.dependency-command }}
       - name: product full test
-        if: needs.classify.outputs.covered != 'true' && (matrix.environment != 'windows-native')
-        shell: bash
-        run: |
-          if [[ '${{ matrix.environment }}' == linux-workstation ]]; then
-            export PATH='${{ steps.linux_runtime.outputs.directory }}/bin':"$PATH"
-          elif [[ '${{ matrix.environment }}' == macos-native ]]; then
-            export PATH='${{ steps.macos_runtime.outputs.directory }}/bin':"$PATH"
-          fi
-          ${{ inputs.full-command }}
-      - name: product full test
-        if: needs.classify.outputs.covered != 'true' && (matrix.environment == 'windows-native')
+        if: needs.classify.outputs.covered != 'true'
         shell: pwsh
         run: |
           $env:PATH = '${{ steps.windows_runtime.outputs.directory }};' + $env:PATH
           ${{ inputs.full-command }}
+
+  # Linux-first gate: shared MacBook Air only starts after classify + linux succeed (or explicit workflow_dispatch environment=macos-native).
+  macos:
+    needs: [classify, linux]
+    if: >-
+      always() &&
+      needs.classify.result == 'success' &&
+      needs.classify.outputs.product_change == 'true' &&
+      needs.classify.outputs.mac_scope_verified == 'true' &&
+      contains(fromJSON(needs.classify.outputs.environments), 'macos-native') &&
+      (
+        needs.linux.result == 'success' ||
+        (needs.linux.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.environment == 'macos-native')
+      )
+    timeout-minutes: 30
+    env:
+      LATTICE_CI_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+      PRODUCT_CI_MACOS_FULL: ${{ inputs.macos_full && '1' || '0' }}
+      PRODUCT_CI_MAC_SCOPE_JSON: ${{ inputs.macos_full && '' || needs.classify.outputs.mac_scope_json }}
+    runs-on: ${{ needs.classify.outputs.covered == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","factory","macos-native"]') }}
+    steps:
+      - name: covered by PR run
+        if: needs.classify.outputs.covered == 'true'
+        shell: bash
+        env:
+          REASON: ${{ needs.classify.outputs.covered_reason }}
+        run: |
+          printf 'Full gate not rerun on main: %s\n' "$REASON" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: checkout
+        if: needs.classify.outputs.covered != 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - name: factory macOS Node (dotagents host copy)
+        if: needs.classify.outputs.covered != 'true'
+        id: macos_runtime
+        shell: bash
+        run: /usr/local/libexec/dotagents/factory-node-runtime.sh 24.24.0 a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14
+      - name: logical CPU parallelism
+        if: needs.classify.outputs.covered != 'true'
+        shell: bash
+        run: |
+          export PATH='${{ steps.macos_runtime.outputs.directory }}/bin':"$PATH"
+          node -p 'JSON.stringify({node:process.versions.node,execPath:process.execPath})'
+          jobs=$(node -p "require('node:os').availableParallelism()")
+          printf 'FACTORY_CI_JOBS=%s\n' "$jobs" >> "$GITHUB_ENV"
+      - name: dependency install
+        if: needs.classify.outputs.covered != 'true' && inputs.dependency-command != ''
+        shell: bash
+        run: |
+          export PATH='${{ steps.macos_runtime.outputs.directory }}/bin':"$PATH"
+          ${{ inputs.dependency-command }}
+      - name: product full test
+        if: needs.classify.outputs.covered != 'true'
+        shell: bash
+        run: |
+          export PATH='${{ steps.macos_runtime.outputs.directory }}/bin':"$PATH"
+          ${{ inputs.full-command }}
+
+  # Required Status Check on main: passes only when classify and every planned OS job succeeded.
+  gate:
+    needs: [classify, linux, windows, macos]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: verify planned environments
+        shell: bash
+        env:
+          CLASSIFY: ${{ needs.classify.result }}
+          PRODUCT_CHANGE: ${{ needs.classify.outputs.product_change }}
+          ENVIRONMENTS: ${{ needs.classify.outputs.environments }}
+          LINUX: ${{ needs.linux.result }}
+          WINDOWS: ${{ needs.windows.result }}
+          MACOS: ${{ needs.macos.result }}
+        run: |
+          [[ "$CLASSIFY" == success ]] || { echo "classify: $CLASSIFY"; exit 2; }
+          [[ "$PRODUCT_CHANGE" == true ]] || exit 0
+          failed=0
+          for pair in "linux-workstation=$LINUX" "windows-native=$WINDOWS" "macos-native=$MACOS"; do
+            [[ "$ENVIRONMENTS" == *"\"${pair%=*}\""* ]] || continue
+            echo "$pair"
+            [[ "${pair#*=}" == success ]] || failed=2
+          done
+          exit $failed

@@ -49,13 +49,22 @@ jobs:
             echo '外部actionは40桁のcommit SHAへ固定してください。' >&2
             exit 1
           fi
+      - name: macOS intake gate wiring
+        shell: bash
+        run: |
+          gate="${{ runner.temp }}/testgate"
+          rm -rf "$gate"
+          git init -q "$gate"
+          git -C "$gate" fetch -q --depth 1 https://github.com/kitepon/testgate.git 112c18568e6e62f8d1cdf4405dbaadb6d2b1d93e
+          git -C "$gate" checkout -q FETCH_HEAD
+          node "$gate/bin/testgate.mjs" check-mac-scope --workflows-only --gha-annotations
 
   full:
     # 製品側の検証契約を dotagents の将来変更から独立させる。
     uses: ./.github/workflows/product-full-ci.yml
     with:
       environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'all' }}
-      macos-full: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_full || false }}
+      macos_full: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_full || false }}
       dependency-command: npm ci
       documentation-command: npm ci --ignore-scripts --no-audit --no-fund && npm run check:docs
       full-command: npm run ci

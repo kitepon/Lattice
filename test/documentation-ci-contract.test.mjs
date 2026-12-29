@@ -52,8 +52,9 @@ test('windows-nativeの全commandはPowerShell 7だけで実行する', async ()
     path.join(repoRoot, '.github/workflows/product-full-ci.yml'),
     'utf8',
   );
-  const windowsSteps = [...reusable.matchAll(
-    /if:\s+[^\n]*matrix\.environment == 'windows-native'[\s\S]*?(?=\n      - name:|$)/gu,
+  const windowsJob = reusable.match(/\n  windows:\n[\s\S]*?(?=\n  # |\n  macos:|$)/u)?.[0] ?? '';
+  const windowsSteps = [...windowsJob.matchAll(
+    /      - name: (?:repaired Windows Node|logical CPU parallelism|dependency install|product full test)[\s\S]*?(?=\n      - name:|$)/gu,
   )];
 
   assert.equal(windowsSteps.length, 4);
@@ -100,4 +101,13 @@ test('macOS CIは工場のNode（dotagentsのhost copy）を版とSHAで受け�
   assert.match(workflow, new RegExp(`run: /usr/local/libexec/dotagents/factory-node-runtime\\.sh ${version.replaceAll('.', '\\.')} [0-9a-f]{64}\n`, 'u'));
   assert.equal((workflow.match(/steps\.macos_runtime\.outputs\.directory/gu) ?? []).length, 3);
   assert.doesNotMatch(workflow, /ci-macos-node-runtime|FACTORY_NODE_BASE/u);
+});
+
+test('CI intake gate verifies .testgate-mac.json before Linux/Mac and gates macos after linux', async () => {
+  const caller = await readFile(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8');
+  const reusable = await readFile(path.join(repoRoot, '.github/workflows/product-full-ci.yml'), 'utf8');
+  assert.match(caller, /check-mac-scope --workflows-only/u);
+  assert.match(reusable, /check-mac-scope --gha-annotations/u);
+  assert.match(reusable, /\n  macos:\n\s+needs:\s*\[classify,\s*linux\]/u);
+  assert.match(reusable, /\n  gate:\n\s+needs:\s*\[classify,\s*linux,\s*windows,\s*macos\]/u);
 });
