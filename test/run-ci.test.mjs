@@ -126,3 +126,83 @@ test('a main push skips its full gate only when a three-OS green PR run (scoped 
   assert.equal(decide(jobsFor().slice(1)).covered, false);
   assert.equal(decideCoverage({ pushedTree: tree }).covered, false);
 });
+
+test('macOS CI narrows to existing darwin-specific tests only unless PRODUCT_CI_MACOS_FULL=1, without reducing Linux/Windows', async () => {
+  const { access, readdir, readFile } = await import('node:fs/promises');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const { applyMacosNarrow, MACOS_PRODUCT_TESTS, MACOS_SENSOR_TESTS, scopedSteps } = await import('../scripts/run-ci.mjs');
+  const { collectTests, testRoot } = await import('../scripts/run-product-tests.mjs');
+  const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+  for (const rel of MACOS_PRODUCT_TESTS) {
+    await access(path.join(repoRoot, 'test', rel));
+  }
+  for (const rel of MACOS_SENSOR_TESTS) {
+    await access(path.join(repoRoot, 'sensor', rel));
+  }
+
+  // Every product/sensor test file carrying a darwin-only execution gate must stay listed so it never runs on 0 OSes.
+  const darwinProductGate = /process\.platform\s*===\s*['"]darwin['"]\s*\?\s*false/u;
+  for (const rel of await collectTests(testRoot)) {
+    const text = await readFile(path.join(testRoot, rel), 'utf8');
+    if (darwinProductGate.test(text)) {
+      assert.ok(MACOS_PRODUCT_TESTS.includes(rel), `darwin-only product suite missing from MACOS_PRODUCT_TESTS: ${rel}`);
+    }
+  }
+  const darwinSensorGate = /(?:skipIf\([^)]*platform\s*!==\s*['"]darwin['"]|runIf\([^)]*platform\s*===\s*['"]darwin['"])/u;
+  const sensorTestsDir = path.join(repoRoot, 'sensor', '__tests__');
+  for (const entry of await readdir(sensorTestsDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.test.ts')) continue;
+    const text = await readFile(path.join(sensorTestsDir, entry.name), 'utf8');
+    if (darwinSensorGate.test(text)) {
+      const rel = `__tests__/${entry.name}`;
+      assert.ok(MACOS_SENSOR_TESTS.includes(rel), `darwin-only sensor test missing from MACOS_SENSOR_TESTS: ${rel}`);
+    }
+  }
+
+  const fullScope = { full: true, reason: 'gate inputs changed', tests: ['todo-cli.test.mjs', ...MACOS_PRODUCT_TESTS], sensor: true };
+  // Linux & Windows keep full coverage untouched.
+  for (const platform of ['linux', 'win32']) {
+    const out = applyMacosNarrow(fullScope, { platform, env: {} });
+    assert.equal(out.full, true);
+    assert.equal(out.macosNarrowed, false);
+    assert.equal(out.sensorTests, null);
+    assert.deepEqual(out.tests, fullScope.tests);
+  }
+  // darwin narrows even when scope.full is true.
+  const macFull = applyMacosNarrow(fullScope, { platform: 'darwin', env: {} });
+  assert.equal(macFull.full, false);
+  assert.equal(macFull.macosNarrowed, true);
+  assert.deepEqual(macFull.tests, [...MACOS_PRODUCT_TESTS]);
+  assert.deepEqual(macFull.sensorTests, [...MACOS_SENSOR_TESTS]);
+  assert.equal(macFull.buildSensor, true);
+  assert.ok(scopedSteps(ciSteps, macFull).includes('test:sensor'));
+
+  // darwin scoped PR with no macOS tests skips test & sensor steps cleanly.
+  const macScopedEmpty = applyMacosNarrow(
+    { full: false, reason: 'scoped', tests: ['todo-cli.test.mjs'], sensor: false, buildSensor: false },
+    { platform: 'darwin', env: {} },
+  );
+  assert.deepEqual(macScopedEmpty.tests, []);
+  assert.equal(macScopedEmpty.sensorTests, null);
+  assert.equal(scopedSteps(ciSteps, macScopedEmpty).includes('test'), false);
+  assert.equal(scopedSteps(ciSteps, macScopedEmpty).includes('test:sensor'), false);
+
+  // Explicit opt-in override restores full suite on darwin.
+  const macOverride = applyMacosNarrow(fullScope, { platform: 'darwin', env: { PRODUCT_CI_MACOS_FULL: '1' } });
+  assert.equal(macOverride.full, true);
+  assert.equal(macOverride.macosNarrowed, false);
+  assert.equal(macOverride.sensorTests, null);
+
+  // On darwin, live-daemon suites (runtime-conflict-cli + integration/*.integration.mjs) split into a serial pass so daemons do not starve each other.
+  const { partitionProductTestRuns } = await import('../scripts/run-product-tests.mjs');
+  const mixed = ['bridge-daemon.test.mjs', 'runtime-conflict-cli.test.mjs', 'integration/hold-resume.integration.mjs', 'store-lock.test.mjs'];
+  assert.deepEqual(partitionProductTestRuns(mixed, { platform: 'linux', concurrency: 4 }), [
+    { suites: mixed, concurrency: 4 },
+  ]);
+  assert.deepEqual(partitionProductTestRuns(mixed, { platform: 'darwin', concurrency: 4 }), [
+    { suites: ['bridge-daemon.test.mjs', 'store-lock.test.mjs'], concurrency: 4 },
+    { suites: ['runtime-conflict-cli.test.mjs', 'integration/hold-resume.integration.mjs'], concurrency: 1 },
+  ]);
+});
