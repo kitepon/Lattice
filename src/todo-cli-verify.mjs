@@ -8,7 +8,7 @@ import { todoLegacyReconciliationDigest } from './todo-revision.mjs';
 import { readTodoNoteEvents } from './todo-note-store.mjs';
 import { repairTodoStoreWorktreeEol } from './todo-store-worktree-eol.mjs';
 import { selectMembers } from './todo-cli-input.mjs';
-import { readTodoArchiveLookup } from './todo-archive-lookup.mjs';
+import { TODO_PLAN_NOT_HERE, readTodoArchiveLookup } from './todo-archive-lookup.mjs';
 
 /**
  * `written`: a store write has just succeeded, and its own strict read proved the Store readable, so the
@@ -68,10 +68,21 @@ export async function verify({ repoRoot, requestedPlanKey, archive = false }) {
   // Archived plans are read only on request; without --archive the result says how many it did not check.
   const index = await readTodoArchiveLookup(repoRoot);
   const archived = [];
+  const inStore = (planKey) => store.members.some(({ plan }) => plan.plan_key === planKey);
+  // The plan asked for by name answers with the typed code when its files are not here.
+  if (requestedPlanKey !== null && !inStore(requestedPlanKey) && index.plans.has(requestedPlanKey)) {
+    await readTodoArchivedPlan({ repoRoot, planKey: requestedPlanKey, now: new Date() });
+  }
+  let notHere = 0;
   if (archive) {
     for (const planKey of index.plans.keys()) {
-      if (store.members.some(({ plan }) => plan.plan_key === planKey)) continue; // mid-move: the working store wins
-      archived.push(...(await readTodoArchivedPlan({ repoRoot, planKey, now: new Date() }))?.members ?? []);
+      if (inStore(planKey)) continue; // mid-move: the working store wins
+      try {
+        archived.push(...(await readTodoArchivedPlan({ repoRoot, planKey, now: new Date() }))?.members ?? []);
+      } catch (error) {
+        if (!Object.hasOwn(TODO_PLAN_NOT_HERE, error?.code)) throw error;
+        notHere += 1;
+      }
     }
   }
   const archivedKeys = new Set(archived.map(({ plan }) => plan.plan_key));
@@ -166,6 +177,7 @@ export async function verify({ repoRoot, requestedPlanKey, archive = false }) {
     // shortcut: constant [] so v4 readers keep working; drop the key with the next verify schema bump.
     uncommitted_evidence: [],
     ...(!archive && unchecked > 0 ? { archived_unchecked: unchecked } : {}),
+    ...(notHere > 0 ? { archived_not_here: notHere } : {}),
     ...(index.unread ? { archive_state: 'unread' } : {}),
     result_digest: '',
   };

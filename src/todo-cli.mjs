@@ -11,7 +11,7 @@ import { compactTodoVersions, createTodoStoreWriter, TodoStoreError, readTodoSto
 import { runTodoWaits, updateWaitGraphAfterCommit } from './todo-wait-graph.mjs';
 import { reorganizeNotSplit, splitDoneGate, verifySplit } from './todo-function-split.mjs';
 import { commitTodoStoreMutation } from './todo-store-git-transaction.mjs';
-import { archiveAfterFinish, archivedRefusal, finishesWork, todoArchive } from './todo-cli-archive.mjs';
+import { archiveAfterFinish, archivedRefusal, finishesWork, offloadAction, todoArchive } from './todo-cli-archive.mjs';
 import { addsLink, changesChart, revisesPlan, settleRelations, writesTodoStore } from './todo-cli-classify.mjs';
 import { TODO_SCHEMA_COMMANDS, atomicStoreCommitUnsupported, guidanceContext, internalFailure, resolveRepoRoot, runTodoSchemaCommand, supportsAtomicStoreCommit, typedArgumentFailure, typedFailure } from './todo-cli-core.mjs';
 import { connectCondition, dependencyConnect, dependencyDisconnect, parseConditionTarget, parsePredecessorTarget, predecessorChange, retiredDependencyCommand, updateTask } from './todo-cli-dependency.mjs';
@@ -194,6 +194,8 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     }
   } else if (argv[0] === 'archive' && (argv.length === 1 || (argv.length === 2 && argv[1] === '--json'))) {
     action = (repoRoot) => todoArchive({ repoRoot });
+  } else if (argv[0] === 'archive' && offloadAction(argv, { cwd }) !== null) {
+    action = offloadAction(argv, { cwd });
   } else if (argv[0] === 'blockers' && matchFlagCommand(argv, ['blockers'], TODO_FLAG_SPECS.blockers) !== null) {
     action = (repoRoot) => blockerList({ repoRoot });
   } else if (argv[0] === 'waits' && matchFlagCommand(argv, ['waits'], TODO_FLAG_SPECS.waits) !== null) {

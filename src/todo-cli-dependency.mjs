@@ -4,7 +4,7 @@ import { resolveTodoActor } from './todo-authoring-input.mjs';
 import { isTodoIdentifier, todoSelfDigest, todoTaskPin } from './todo-contracts.mjs';
 import { appendTodoEvent, createTodoStoreWriter, TodoStoreError, projectTodoCrossPlanDependencies, readTodoStore } from './todo-store.mjs';
 import { externalCycle, readTodoExternalChart, TODO_CHARTS_ROOT_ENV } from './todo-external.mjs';
-import { readTodoArchivedPlanOfChart } from './todo-archive-lookup.mjs';
+import { TODO_PLAN_NOT_HERE, readTodoArchivedPlanOfChart } from './todo-archive-lookup.mjs';
 import { dependencyNoteBody, todoUpdateNoteBody } from './todo-revision-note.mjs';
 import { proposeFromText } from './todo-declaration.mjs';
 import { readTodoStoreForReadiness } from './todo-cli-display.mjs';
@@ -274,7 +274,11 @@ async function dependencyConnectExternal({
   // A predecessor in an archived plan is finished; only that plan is read, for its pin and cycle walk.
   if (!other.members.some(({ plan }) => plan.plan_key === fromPlanKey)) {
     const past = await readTodoArchivedPlanOfChart({ root: env[TODO_CHARTS_ROOT_ENV], projectId: fromProjectId,
-      planKey: fromPlanKey }).catch(() => null);
+      planKey: fromPlanKey }).catch((error) => {
+      // its pin and cycle walk need the files: the typed answer, never "no such plan"
+      if (Object.hasOwn(TODO_PLAN_NOT_HERE, error?.code)) throw error;
+      return null;
+    });
     if (past !== null) other = { ...other, members: [...other.members, ...past.members] };
   }
   const source = other.members.find(({ plan }) => plan.plan_key === fromPlanKey);

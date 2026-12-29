@@ -1,4 +1,4 @@
-import { readTodoArchiveLookup } from './todo-archive-lookup.mjs';
+import { TODO_PLAN_NOT_HERE, readTodoArchiveLookup } from './todo-archive-lookup.mjs';
 import { createTodoReadiness } from './todo-readiness.mjs';
 import { matchFlagCommand } from './todo-authoring-input.mjs';
 import { readTodoArchivedPlan, readTodoArchiveSummary, readTodoStore, readTodoPlanCreatedBy, readTodoTaskAdded, readTodoStoreForDisplay } from './todo-store.mjs';
@@ -89,16 +89,21 @@ export async function displayHistory(repoRoot, { limit, before }) {
     ...page, tasks: await archivedDetails(repoRoot, page.tasks) };
 }
 
-/** The full rows of the page's archived tasks; an unreadable plan leaves its index row. */
+/** The full rows of the page's archived tasks; an unreadable plan leaves its index row, one not here says `stored`. */
 async function archivedDetails(repoRoot, rows) {
   const plans = new Map();
+  const notHere = new Map();
   for (const { plan_key: planKey, archived } of rows) {
     if (archived !== true || plans.has(planKey)) continue;
-    const view = await readTodoArchivedPlan({ repoRoot, planKey, now: new Date() }).catch(() => null);
+    const view = await readTodoArchivedPlan({ repoRoot, planKey, now: new Date() }).catch((error) => {
+      if (Object.hasOwn(TODO_PLAN_NOT_HERE, error?.code)) notHere.set(planKey, TODO_PLAN_NOT_HERE[error.code]);
+      return null;
+    });
     plans.set(planKey, view === null ? [] : closedDisplayHistory({ store: view, trees: projectTodoTrees(view) },
       { limit: Number.MAX_SAFE_INTEGER }).tasks);
   }
   return rows.map((row) => {
+    if (row.archived === true && notHere.has(row.plan_key)) return { ...row, stored: notHere.get(row.plan_key) };
     const full = row.archived === true ? plans.get(row.plan_key).find(({ task_id: id }) => id === row.task_id) : undefined;
     return full === undefined ? row : { ...full, tree_id: row.tree_id, finished_at: row.finished_at, archived: true };
   });

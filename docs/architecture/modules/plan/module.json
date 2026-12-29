@@ -14,6 +14,10 @@
   "uses": [
     {
       "module": "store",
+      "port": "offload of archived plans: listTodoArchivedPlans, exportTodoArchivedPlan, removeTodoArchivedPlan and restoreTodoArchivedPlan"
+    },
+    {
+      "module": "store",
       "port": "admitTodoOperation, finishTodoOperation and readTodoOperation"
     },
     {

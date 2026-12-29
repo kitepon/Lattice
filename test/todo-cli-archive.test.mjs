@@ -51,6 +51,103 @@ test('a plan in both the index and the working store is listed once by history',
   assert.deepEqual([page.closed, page.tasks.length], [{ trees: 1, tasks: 1 }, 1]);
 });
 
+const refusedWith = (result, code, label) => {
+  assert.notEqual(result.status, 0, label);
+  assert.match(result.stderr, new RegExp(`"code":"${code}"`, 'u'), label);
+};
+const FUTURE = '2099-01-01T00:00:00+09:00';
+const PAST = '2000-01-01T00:00:00+09:00';
+const stored = (history) => history.tasks.map(({ plan_key: key, title, stored: where }) => [key, title, where]);
+
+test('offload flags: each wrong form says the next call and changes nothing', async (context) => {
+  const { run } = await charts(context);
+  for (const [args, pattern] of [
+    [['remove', '--plan', 'done'], /either --digest/u],
+    [['remove', '--plan', 'done', '--delete'], /either --digest/u],
+    [['remove', '--plan', 'done', '--digest', `sha256:${'a'.repeat(64)}`, '--before', PAST], /either --digest/u],
+    [['remove', '--plan', 'done', '--digest', 'abc'], /sha256:<64 hex>/u],
+    [['remove', '--plan', 'done', '--delete', '--before', '2026-01-01'], /ISO 8601/u],
+    [['list', '--before', 'yesterday'], /ISO 8601/u],
+  ]) {
+    const result = run('alpha', 'todo', 'archive', ...args);
+    refusedWith(result, 'INPUT_INVALID', args.join(' '));
+    assert.match(result.stderr, pattern, args.join(' '));
+  }
+  refusedWith(run('alpha', 'todo', 'archive', 'export', '--plan', 'done'), 'INVALID_ARGUMENTS', 'export without --to');
+});
+
+/** alpha/done finished with a note (so archived) and beta/b already waiting on it. */
+async function archived(context) {
+  const fixture = await charts(context);
+  fixture.ok('alpha', 'todo', 'note', '--plan', 'done', '--message', 'kept note');
+  fixture.finish('done');
+  fixture.ok('beta', 'todo', 'connect', 'condition', 'add', '--plan', 'b', '--task', 'T', '--to', 'task:alpha/done/T', '--reason', 'uses it');
+  await fixture.create('beta', 'late');
+  return fixture;
+}
+const READERS = [['show', 'alpha', 'todo', 'show', '--plan', 'done', '--task', 'T', '--json'],
+  ['plan show', 'alpha', 'plan', 'show', 'done', '--json'],
+  ['note list', 'alpha', 'todo', 'note', 'list', '--plan', 'done', '--json'],
+  ['verify --plan', 'alpha', 'todo', 'verify', '--plan', 'done', '--json'],
+  ['new 接続', 'beta', 'todo', 'connect', 'condition', 'add', '--plan', 'late', '--task', 'T', '--to', 'task:alpha/done/T', '--reason', 'r']];
+const waitsOf = (ok) => ok('beta', 'todo', 'show', '--plan', 'b', '--task', 'T', '--json').prerequisites.connections
+  .map(({ state, state_reason: why }) => [state, why]);
+
+test('a plan stored elsewhere: every reader says where it is, and restore brings the same answers back', async (context) => {
+  const { root, run, ok } = await archived(context);
+  const read = () => [ok('alpha', 'todo', 'show', '--plan', 'done', '--task', 'T', '--json'),
+    ok('alpha', 'todo', 'note', 'list', '--plan', 'done', '--json'), ok('alpha', 'todo', 'display', 'history', '--json').tasks];
+  const before = read();
+  const listed = ok('alpha', 'todo', 'archive', 'list', '--json');
+  assert.deepEqual([listed.schema, listed.plans.map(({ plan_key: key }) => key)], ['lattice.todo_archive_list_result.v1', ['done']]);
+  const kept = path.join(root, 'kept');
+  const exported = ok('alpha', 'todo', 'archive', 'export', '--plan', 'done', '--to', kept);
+  refusedWith(run('alpha', 'todo', 'archive', 'export', '--plan', 'done', '--to', kept), 'ARCHIVE_EXPORT_TARGET_NOT_EMPTY', 'export twice');
+  assert.equal(ok('alpha', 'todo', 'archive', 'remove', '--plan', 'done', '--digest', `sha256:${'0'.repeat(64)}`).outcome, 'changed');
+  const removed = ok('alpha', 'todo', 'archive', 'remove', '--plan', 'done', '--digest', exported.digest, '--json');
+  assert.deepEqual([removed.schema, removed.project_id, removed.outcome], ['lattice.todo_archive_remove_result.v1', 'alpha', 'removed']);
+  assert.equal(ok('alpha', 'todo', 'archive', 'remove', '--plan', 'done', '--digest', exported.digest).outcome, 'gone');
+
+  for (const [label, chart, ...args] of READERS) refusedWith(run(chart, ...args), 'PLAN_STORED_ELSEWHERE', label);
+  refusedWith(run('alpha', 'todo', 'archive', 'export', '--plan', 'done', '--to', path.join(root, 'again')), 'PLAN_STORED_ELSEWHERE', 'export');
+  assert.deepEqual(stored(ok('alpha', 'todo', 'display', 'history', '--json')), [['done', 'title of done', 'elsewhere']]);
+  assert.equal(ok('alpha', 'todo', 'verify', '--archive', '--json').archived_not_here, 1);
+  assert.equal(ok('alpha', 'todo', 'verify', '--json').archived_unchecked, 1);
+  assert.deepEqual(waitsOf(ok), [['settled', 'target_done']], 'an existing 接続 is answered from the index');
+
+  refusedWith(run('alpha', 'todo', 'archive', 'restore', '--plan', 'done', '--from', path.join(root, 'nothing')), 'ARCHIVE_RESTORE_MISMATCH', 'restore');
+  assert.equal(ok('alpha', 'todo', 'archive', 'restore', '--plan', 'done', '--from', kept).outcome, 'restored');
+  assert.equal(ok('alpha', 'todo', 'archive', 'restore', '--plan', 'done', '--from', kept).outcome, 'present');
+  assert.deepEqual(read(), before);
+});
+
+test('a deleted plan: readers say so, and it cannot come back', async (context) => {
+  const { root, run, ok } = await archived(context);
+  assert.equal(ok('alpha', 'todo', 'archive', 'remove', '--plan', 'done', '--delete', '--before', PAST).outcome, 'changed');
+  assert.equal(ok('alpha', 'todo', 'archive', 'remove', '--plan', 'done', '--delete', '--before', FUTURE).outcome, 'removed');
+  for (const [label, chart, ...args] of READERS) refusedWith(run(chart, ...args), 'PLAN_DELETED', label);
+  assert.deepEqual(stored(ok('alpha', 'todo', 'display', 'history', '--json')), [['done', 'title of done', 'deleted']]);
+  assert.equal(ok('alpha', 'todo', 'verify', '--archive', '--json').archived_not_here, 1);
+  refusedWith(run('alpha', 'todo', 'archive', 'restore', '--plan', 'done', '--from', root), 'PLAN_DELETED', 'restore deleted');
+});
+
+test('offload refusals for a plan that is not archived, and --commit-store leaves a clean tree', async (context) => {
+  const { root, run, ok } = await archived(context);
+  refusedWith(run('alpha', 'todo', 'archive', 'export', '--plan', 'open', '--to', path.join(root, 'x')), 'PLAN_NOT_ARCHIVED', 'working plan');
+  refusedWith(run('alpha', 'todo', 'archive', 'remove', '--plan', 'nope', '--delete', '--before', FUTURE), 'PLAN_NOT_FOUND', 'unknown plan');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args],
+    { cwd: path.join(root, 'alpha'), encoding: 'utf8', stdio: 'pipe' });
+  git('config', 'user.name', 't');
+  git('config', 'user.email', 't@example.com');
+  git('add', '-A'); git('commit', '-q', '-m', 'store');
+  assert.equal(ok('alpha', 'todo', 'archive', 'list').plans[0].in_git, true);
+  const kept = path.join(root, 'kept');
+  const { digest } = ok('alpha', 'todo', 'archive', 'export', '--plan', 'done', '--to', kept);
+  ok('alpha', 'todo', 'archive', 'remove', '--plan', 'done', '--digest', digest, '--commit-store');
+  assert.equal(git('status', '--porcelain'), '');
+  ok('alpha', 'todo', 'archive', 'restore', '--plan', 'done', '--from', kept, '--commit-store');
+  assert.equal(git('status', '--porcelain'), '');
+});
 const keys = (status) => status.member_heads.map(({ plan_key: key }) => key).sort();
 
 test('the command that finishes a plan archives it; show, lists, connections and writes answer from the archive', async (context) => {
