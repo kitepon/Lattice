@@ -1,6 +1,6 @@
 # Offload port for archived plans
 
-Status: AUDITED design (Eternity, CONDITIONAL_PASS @e5ba76b0; conditions O1-O7 are folded in; plan `store-offload-port-20261230`). Nothing here is implemented.
+Status: AUDITED design (Eternity, CONDITIONAL_PASS @e5ba76b0; conditions O1-O7 are folded in; plan `store-offload-port-20261230`). Only the port names and shapes exist; they throw.
 Owners: Store, files and state (Ludmilla `bot-d93014d1`); Plan, commands and answers (Alice `bot-97f2d937`).
 Consumer: BellTeam data retention (Molly `bot-39be7047`), through the CLI only.
 
@@ -81,6 +81,10 @@ Store publishes these from `src/todo-store.mjs`; Plan uses them for the commands
 | `listTodoArchivedPlans`, `exportTodoArchivedPlan`, `removeTodoArchivedPlan`, `restoreTodoArchivedPlan` | the four commands, with the results and codes above |
 | `readTodoArchivedPlan` | as today for a plan that is here; for state `offloaded` or `deleted` it throws `TodoStoreError` `PLAN_STORED_ELSEWHERE` or `PLAN_DELETED`, never null: null means "not archived" and would be shown as `plan_not_active` |
 | `readTodoArchiveIndex`, `readTodoArchiveSummary`, `assertTodoPlanNotArchived` | unchanged; the index does not say where a plan's files are |
+
+Inputs, result objects, error `detail` and the `export.json` / `archive.json` v2 shapes are fixed in
+[`src/todo-store-offload.mjs`](../../src/todo-store-offload.mjs). The ports return no `schema` or `project_id`
+(Plan adds them), and `--commit-store` stays in the CLI.
 
 ## Data flow
 
