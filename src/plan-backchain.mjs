@@ -10,6 +10,7 @@ import {
 import {
   appendAuthoredTodoPlan, applyPhaseTodoRevision, buildTodoPlan, createTodoStoreWriter,
   readTodoStore, TodoStoreError,
+  todoPlanFolderRef,
 } from './todo-store.mjs';
 import { gitSync } from './git-process.mjs';
 import { findingHandoff, planEditAdvice } from './plan-edit-advice.mjs';
@@ -322,7 +323,8 @@ export function attachBackchainMemos(chain, authoring, { previousChain = null } 
 }
 
 export async function readPlanBackchainBinding({ repoRoot, plan }) {
-  const ref = `.lattice/todo/plans/${plan.plan_key}/${plan.plan_version}/backchain.json`;
+  // An archived plan's folder is under archive/.
+  const ref = `${await todoPlanFolderRef(repoRoot, plan.plan_key)}/${plan.plan_version}/backchain.json`;
   const absolute = path.resolve(repoRoot, ref);
   let bytes;
   try {
