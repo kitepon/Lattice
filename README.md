@@ -19,8 +19,8 @@
 > **Stop serializing work that only looks like it conflicts.**
 > Lattice is a schedulability compiler for multi-agent development. It observes the real
 > boundaries of your codebase, proves which tasks can run in parallel, and — when two tasks
-> genuinely collide — **refactors the seam between them and recompiles the plan** so they can
-> run in parallel after all.
+> genuinely collide — **adds a step to split the shared function, checks the cut, and updates the
+> plan** so they can run in parallel after all.
 
 Built and maintained by [Quo](https://x.com/QLyun35332) at [kitepon.dev](https://kitepon.dev/en).
 
@@ -37,9 +37,10 @@ Both failures come from the same gap: *nobody actually measured the boundary.* D
 arrows in a task list are a claim about intent, not evidence about code.
 
 Lattice closes that gap with a different move. It does not just **detect** the conflict — it
-**removes** it. When two tasks contend for one file, Lattice derives a cut, applies it in an
-isolated worktree, verifies the transform against five acceptance conditions, and recompiles the
-plan against the transformed source. The conflict edge disappears because the shared surface
+helps **remove** it. Tasks that declare different functions of one file can already run together.
+When two tasks need to change the same function, Lattice holds the later one and adds a split task.
+An agent makes the cut on a branch, Lattice verifies it against five acceptance conditions, and once
+it is merged each task owns its own function. The conflict disappears because the shared function
 stopped being shared.
 
 ## What it actually does
@@ -47,23 +48,25 @@ stopped being shared.
 ```mermaid
 flowchart LR
   A["Boundary declarations"] --> B["lattice-code-graph AST check"]
-  B -->|"conflict_count = 0"| C["Parallel group"]
-  B -->|"missing / non-severable"| S["Keep serial (report unknown)"]
-  B -->|"code_seam conflict"| D["Isolated worktree seam cut"]
+  B -->|"no overlap"| C["Parallel group"]
+  B -->|"not declared / stale"| U["Report unknown"]
+  B -->|"same function"| D["Split task: an agent makes the cut"]
   D --> E["5-condition verify"]
-  E -->|"all 5 pass"| F["Land and recompile"]
+  D -->|"declined"| S["Later task waits"]
+  E -->|"all 5 pass"| F["Merge, each task owns its function"]
   E -->|"any fail (reject)"| S
   F --> C
 ```
 
-**A real example, from this repository.** Two tasks both needed to change
-`src/seam-commit.mjs`. Lattice compiled the declarations, reported `conflict_count: 1` with
+**A real example, from this repository** (July 2026, with the earlier file-level cut). Two tasks both
+needed to change `src/seam-commit.mjs`. Lattice compiled the declarations, reported `conflict_count: 1` with
 `severability: code_seam`, proposed a cut, and applied it in an isolated worktree. After all
 five acceptance conditions passed, the file was split into one owned surface per task plus a
 shared and a residual surface. Recompiling reported `conflict_count: 0` and placed both tasks in
 the same parallel group.
 
-Nobody hand-refactored that file. The product cut it so the work could parallelize.
+Nobody hand-refactored that file. Today conflicts are judged by function, and the cut is made by the
+agent through the split task shown in [Quick start](#quick-start).
 
 ### Task memory travels with the task
 
@@ -133,6 +136,8 @@ A transform is adopted only when **all five** hold. One missing condition reject
 | `sensor_fresh` | The structure index was rebuilt and covers the new surfaces |
 | `overlap_reduced` | The target conflict is gone **and** plan-wide conflict pairs did not increase |
 | `parallelism_improved` | The number of execution waves went down |
+
+`todo function-split verify` reports the same five as `behaviour`, `tests`, `fresh`, `overlap` and `parallel`.
 
 ### Runtime, not just planning
 
@@ -227,12 +232,26 @@ lattice todo independence compile --plan <key> --input .lattice/todo/witness/<ke
 lattice todo independence --plan <key> --json
 ```
 
-If the verdict reports a conflict with `severability: code_seam`, ask for a cut and apply it:
+To declare one task by function, use `witness declare`. Tasks on different functions of one file do not
+conflict:
 
 ```bash
-lattice todo seam-proposal compile --plan <key>
-lattice todo seam-proposal apply   --plan <key>               # isolated worktree, five conditions
-lattice todo seam-proposal land    --plan <key> --names names.json
+lattice todo independence witness declare --plan <key> --task <id> --owns src/a.mjs#foo
+```
+
+If two tasks in different lanes write the same function, the plan uses `witness` or `enforced` mode
+(`lattice todo independence mode`), and one of them is in progress, `todo start` on the other holds it and
+adds a split task. Start the split task, cut the function on a branch, and have Lattice check the commit:
+
+```bash
+lattice todo start --plan <key> --task <split-id>              # returns the guide for the cut
+lattice todo function-split verify --plan <key> --task <split-id> --commit <sha> \
+  --map <task>=<path#function>,<task>=<path#function>          # five conditions
+# accepted: merge the cut, then
+lattice sensor sync .
+lattice todo done --plan <key> --task <split-id> --message "<what was merged>"
+# or make no cut; the later task then waits for the first
+lattice todo function-split decline --plan <key> --task <split-id> --reason "<why>"
 ```
 
 `lattice todo status --json` exposes `dispatch_frontier`: every ready task is the default
