@@ -18,9 +18,9 @@ successor write (applyTodoRevision / applyPhaseTodoRevision / ... / createSucces
       write N/compact.json.gz (atomic)  ->  rm N/{plan,revision,snapshot}.json  ->  journal/active.jsonl -> active.jsonl.gz
     any failure is swallowed: the version keeps its full files and the next write retries
 
-lattice todo compact [--plan <key>] [--limit <n>]                    sweep: whole predecessor chain, newest first, bounded
-  same function, `sweep: true`: also walks through compacted versions (rebuilding the anchor), finishes a compaction
-  cut short after compact.json.gz (removes the leftover files), returns {compacted, stopped, next_version}
+lattice todo compact [--plan <key>] [--limit <n>]                    sweep: working and archived plans, bounded
+  predecessor chain, newest first, then the journal pack of every compacted version
+  (see "Sealed segments and archived plans")
 ```
 
 ## What a compacted version keeps
@@ -28,10 +28,10 @@ lattice todo compact [--plan <key>] [--limit <n>]                    sweep: whol
 | File | Content | Rebuild |
 |---|---|---|
 | `compact.json.gz` | `lattice.todo_version_compact.v1`: plan_key/version/digest, predecessor digest and version, topology digest, anchor (the successor) version and digest, `plan_patch` (successor plan -> this plan), `revision` (this version's revision without the `desired_plan` it repeats; null for a genesis version), `compact_digest`; canonical JSON, gzip | `reconstructPlan(record, anchorPlan)` equals the original canonical plan (checked against `plan_digest`/`plan_version` and `validateTodoPlan`); `reconstructRevision(record, plan)` equals the original revision |
-| `journal/active.jsonl.gz` | the version's journal segment, same bytes | `readJournal` falls back to it when `active.jsonl` is absent |
+| `journal/active.jsonl.gz`, `journal/sealed/<segment>.gz` | the version's journal segments, same bytes | `readSegmentBytes` falls back to them when the plain file is absent |
 | removed: `plan.json`, `revision.json`, `snapshot.json` | repeated plan, repeated plan, derived cache | plan/revision from the record; snapshot is replay output (`snapshot --rebuild`) and was only ever read for the active version |
 
-Immutable parts are not touched: the event hash chain, `plan-scoped.jsonl` and its sealed segments, notes, evidence, `backchain.json`,
+Immutable content does not change: the event hash chain, `plan-scoped.jsonl` and its sealed segments, notes, evidence, `backchain.json`,
 revision ids (the version directory name and `plan_version` stay; other records keep pointing at them).
 
 ## Readers (all in Store or the note store, read-only)
@@ -70,21 +70,18 @@ Unchanged: the active version, `manifest.json`, `status`/`session-context`/`disp
 
 ## Failure and exit
 
-- Round trip not exact, retained version unreadable, anchor mismatch: the walk stops, the version keeps its full files, the sweep result says
-  `stopped` and `next_version`; nothing is deleted before `compact.json.gz` is durable. Exit: fix the cause and rerun; no guard blocks a write.
-- A corrupt `compact.json.gz`: readers skip the version as unreadable (same as an unreadable `plan.json`); the sweep refuses with
-  `STORE_INCONSISTENT/compact_record_invalid`.
+- Round trip not exact, retained version unreadable, anchor mismatch: the walk stops, the version keeps its full files, the plan's entry says
+  `stopped` and `next_version`; nothing is deleted before `compact.json.gz` is durable. Exit: fix the cause and rerun with `--plan`; no guard blocks a write.
+- A corrupt `compact.json.gz`: readers skip the version as unreadable (same as an unreadable `plan.json`); the sweep reports
+  `compact_record_invalid` on that plan and goes on.
 - Old CLIs (before this change) read the active version unchanged. They see a compacted version's plan as missing, so coordination
   inheritance from, and cross-plan rebinding through, a compacted older version degrade as for any unreadable version. Roll the release
   out to every seat before running `todo compact` on a shared chart.
-- The sweep holds the Store lock; `--limit` (default 40 versions, about 5 s) bounds how long. Rerun until `compacted` is 0.
+- The sweep takes the Store lock per write; `--limit` (default 40 versions per call) bounds a call. Rerun while `more` is true.
 
 ## Sealed segments and archived plans (archived-plan-compact-20261230)
 
-Status: AUDITED (Eternity, CONDITIONAL_PASS on 681ea75c; conditions C1-C4 and L1-L2 are folded in below, ruled by Snow White). Owner: Store (Ludmilla). Where this section differs from the text
-above (which versions the sweep walks, what `--limit` bounds, "sealed segments are not touched" for the lifecycle journal), it replaces it
-once implemented.
-
+Status: IMPLEMENTED; audited (Eternity, CONDITIONAL_PASS on 681ea75c; conditions C1-C4 and L1-L2 are folded in below, ruled by Snow White). Owner: Store (Ludmilla).
 ### Measured (live charts, 2026-12-30 00:36 JST, read-only)
 
 `bellteam-dev-added`, archived, 5,272 MB (the next plan is 71 MB):
@@ -183,7 +180,8 @@ The name, and so the digest, range and link checks, stay those of the plain byte
   A version that cannot be done (`stopped` other than `limit`) does not set `more`, so the loop ends.
 - Each plan entry gains `packed` (versions whose journal was packed) and, for an archived plan, `archived: true`. An archived plan with
   nothing done and nothing stopped is not listed.
-- The time per call for 40 versions of 1.8 MB segments is not measured yet; the implementation measures it on a copy.
+- Measured on synthetic segments (40 of 1.8 MB, local disk, idle): 2.0 s per call, longest lock hold 4 ms. Real segments and the live disk
+  are measured by the release task.
 
 ### State x event: one superseded version directory
 
@@ -215,7 +213,9 @@ next `todo compact` retries. A reader that runs without the lock sees `X` or a d
   As in ADR 0202, release to every seat before running `todo compact` on a shared chart. Rolling back degrades the same way; nothing is lost.
 - `--commit-store`: `todo compact` has no such flag today and gains none.
 
-### Checks to add
+### Checks
+
+`test/todo-store-archive-compact.test.mjs`:
 
 - A version with a sealed oversize genesis: hook and sweep pack it; unpacked bytes equal the originals; added-by, created-at and carried
   blocks read the same before and after.
