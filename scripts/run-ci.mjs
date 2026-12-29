@@ -17,6 +17,7 @@ export const MACOS_PRODUCT_TESTS = Object.freeze([
   'bridge-listen-rebind.test.mjs',
   'git-process.test.mjs',
   'hooks-cli-platform.test.mjs',
+  'runtime-conflict-cli.test.mjs',
   'runtime-direct-os-observer.test.mjs',
   'runtime-os-observation.test.mjs',
   'runtime-lifecycle-lock.test.mjs',
@@ -25,6 +26,14 @@ export const MACOS_PRODUCT_TESTS = Object.freeze([
   'runtime-errors-platform.test.mjs',
   'store-lock.test.mjs',
   'lattice-sensor-runtime.test.mjs',
+  'integration/aishell-runtime-conflict-dogfood.integration.mjs',
+  'integration/controller-listen-race.integration.mjs',
+  'integration/hold-resume.integration.mjs',
+  'integration/hold-transform-resume.integration.mjs',
+  'integration/io-sentinel-live-run.integration.mjs',
+  'integration/prediction-excess-is-not-a-conflict.integration.mjs',
+  'integration/runtime-adapter-cli.integration.mjs',
+  'integration/runtime-driver-state.integration.mjs',
 ]);
 
 export const MACOS_SENSOR_TESTS = Object.freeze([
@@ -34,7 +43,10 @@ export const MACOS_SENSOR_TESTS = Object.freeze([
   '__tests__/daemon-socket-fallback.test.ts',
   '__tests__/daemon-pid-reuse.test.ts',
   '__tests__/kernel-swift-parity.test.ts',
+  '__tests__/readonly-project.test.ts',
+  '__tests__/resolver-pool-sizing.test.ts',
   '__tests__/swift-objc-bridge.test.ts',
+  '__tests__/watcher.test.ts',
 ]);
 
 export function isMacosNarrow(platform = process.platform, env = process.env) {

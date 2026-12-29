@@ -128,10 +128,11 @@ test('a main push skips its full gate only when a three-OS green PR run (scoped 
 });
 
 test('macOS CI narrows to existing darwin-specific tests only unless PRODUCT_CI_MACOS_FULL=1, without reducing Linux/Windows', async () => {
-  const { access } = await import('node:fs/promises');
+  const { access, readdir, readFile } = await import('node:fs/promises');
   const path = await import('node:path');
   const { fileURLToPath } = await import('node:url');
   const { applyMacosNarrow, MACOS_PRODUCT_TESTS, MACOS_SENSOR_TESTS, scopedSteps } = await import('../scripts/run-ci.mjs');
+  const { collectTests, testRoot } = await import('../scripts/run-product-tests.mjs');
   const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
   for (const rel of MACOS_PRODUCT_TESTS) {
@@ -139,6 +140,25 @@ test('macOS CI narrows to existing darwin-specific tests only unless PRODUCT_CI_
   }
   for (const rel of MACOS_SENSOR_TESTS) {
     await access(path.join(repoRoot, 'sensor', rel));
+  }
+
+  // Every product/sensor test file carrying a darwin-only execution gate must stay listed so it never runs on 0 OSes.
+  const darwinProductGate = /process\.platform\s*===\s*['"]darwin['"]\s*\?\s*false/u;
+  for (const rel of await collectTests(testRoot)) {
+    const text = await readFile(path.join(testRoot, rel), 'utf8');
+    if (darwinProductGate.test(text)) {
+      assert.ok(MACOS_PRODUCT_TESTS.includes(rel), `darwin-only product suite missing from MACOS_PRODUCT_TESTS: ${rel}`);
+    }
+  }
+  const darwinSensorGate = /(?:skipIf\([^)]*platform\s*!==\s*['"]darwin['"]|runIf\([^)]*platform\s*===\s*['"]darwin['"])/u;
+  const sensorTestsDir = path.join(repoRoot, 'sensor', '__tests__');
+  for (const entry of await readdir(sensorTestsDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.test.ts')) continue;
+    const text = await readFile(path.join(sensorTestsDir, entry.name), 'utf8');
+    if (darwinSensorGate.test(text)) {
+      const rel = `__tests__/${entry.name}`;
+      assert.ok(MACOS_SENSOR_TESTS.includes(rel), `darwin-only sensor test missing from MACOS_SENSOR_TESTS: ${rel}`);
+    }
   }
 
   const fullScope = { full: true, reason: 'gate inputs changed', tests: ['todo-cli.test.mjs', ...MACOS_PRODUCT_TESTS], sensor: true };
