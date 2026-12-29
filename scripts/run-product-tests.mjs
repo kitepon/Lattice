@@ -85,11 +85,12 @@ export function productTestConcurrency(parallelism = availableParallelism()) {
  */
 export function partitionProductTestRuns(productTests, { platform = process.platform, concurrency = productTestConcurrency() } = {}) {
   if (platform !== 'darwin') return [{ suites: productTests, concurrency }];
-  const regular = productTests.filter((relative) => !relative.startsWith('integration/'));
-  const integration = productTests.filter((relative) => relative.startsWith('integration/'));
+  const isSerialDarwin = (relative) => relative === 'runtime-conflict-cli.test.mjs' || relative.startsWith('integration/');
+  const regular = productTests.filter((relative) => !isSerialDarwin(relative));
+  const serial = productTests.filter(isSerialDarwin);
   const runs = [];
   if (regular.length > 0) runs.push({ suites: regular, concurrency });
-  if (integration.length > 0) runs.push({ suites: integration, concurrency: 1 });
+  if (serial.length > 0) runs.push({ suites: serial, concurrency: 1 });
   return runs;
 }
 
