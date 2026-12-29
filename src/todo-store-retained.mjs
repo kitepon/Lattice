@@ -7,12 +7,12 @@ import { validatePhaseTodoRevision, validateTodoRevision } from './todo-revision
 import { normalizeCheckoutEol } from './todo-store-view.mjs';
 import { TODO_VERSION_COMPACT_FILE, buildVersionCompact, packVersionCompact, readVersionCompact, reconstructPlan, reconstructRevision } from './todo-version-compact.mjs';
 import { memoByFileIdentity } from './todo-version-memo.mjs';
-import { readFile, readdir, rm } from 'node:fs/promises';
+import { lstat, readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { STORE_LOCK_HELD, STORE_ROOT_REF, atomicWrite, canonicalRepoRoot, ensureGeneratedDirectory, exactFileOrNull, fail, requireWriter, todoPlanFolderRef } from './todo-store-base.mjs';
-import { pathState, planScopedJournalRef, readArtifact, readJournal, readPlanScopedJournal } from './todo-store-journal.mjs';
-import { readTodoStoreLocked } from './todo-store-read.mjs';
+import { ARCHIVE_PLANS_REF, STORE_LOCK_HELD, STORE_ROOT_REF, atomicWrite, canonicalRepoRoot, ensureGeneratedDirectory, exactFileOrNull, fail, requireWriter, todoPlanFolderRef } from './todo-store-base.mjs';
+import { listTodoArchivedPlanKeys, readTodoArchiveRecord } from './todo-store-archive.mjs';
+import { isStoreTemporaryName, planScopedJournalRef, readArtifact, readJournal, readManifest, readPlanScopedJournal, readSegmentBytes } from './todo-store-journal.mjs';
 import { CARRY_STATE_POLICIES, projectTodoCoordination } from './todo-store-replay.mjs';
 import { withLock } from './todo-store-write.mjs';
 
@@ -75,72 +75,260 @@ export async function readRetainedVersion(repoRoot, base, version, active, cache
   return result;
 }
 
-/** b10: keep a retained version's active journal segment as gzip (`active.jsonl.gz`); it is read back byte for byte. */
-async function packRetainedJournal(plain) {
-  const bytes = await exactFileOrNull(plain);
-  if (bytes === null) return;
-  await atomicWrite(`${plain}.gz`, gzipSync(bytes, { level: 9 }));
-  await rm(plain);
-  await fsyncDirectory(path.dirname(plain));
+/** A lock holder runs its own writes; the sweep instead takes the lock around each one. */
+const HELD = (write) => write();
+const ORIGINAL_FILES = ['plan.json', 'revision.json', 'snapshot.json'];
+const SEALED_SEGMENT = /^\d{12}-\d{12}-[0-9a-f]{64}-([0-9a-f]{64})\.jsonl$/u;
+const SKIP_DIRECTORY = '.lattice/generated/store-compact-skip';
+const SKIP_SCHEMA = 'lattice.todo_compact_skip.v1';
+
+const present = (file) => lstat(file).then(() => true, (error) => {
+  if (error.code === 'ENOENT') return false;
+  throw error;
+});
+const entries = (directory) => readdir(directory).catch((error) => {
+  if (error.code === 'ENOENT') return [];
+  throw error;
+});
+/** The reason a failure is reported under: the Store's own, else a file system refusal. */
+const stopReason = (error) => error.detail?.reason ?? 'io_error';
+
+/** What a fully compacted version still has to do: plain segments to pack, leftover originals and temporary files to remove. */
+async function packWork(directory) {
+  const journal = path.join(directory, 'journal');
+  const segments = [];
+  const leftovers = [];
+  for (const name of await entries(directory)) {
+    if (ORIGINAL_FILES.includes(name) || isStoreTemporaryName(name)) leftovers.push(path.join(directory, name));
+  }
+  for (const name of await entries(journal)) {
+    if (name === 'active.jsonl') segments.push({ file: path.join(journal, name), digest: null });
+    else if (isStoreTemporaryName(name)) leftovers.push(path.join(journal, name));
+  }
+  for (const name of await entries(path.join(journal, 'sealed'))) {
+    const match = SEALED_SEGMENT.exec(name);
+    if (match !== null) segments.push({ file: path.join(journal, 'sealed', name), digest: match[1] });
+    else if (isStoreTemporaryName(name)) leftovers.push(path.join(journal, 'sealed', name));
+  }
+  return { segments, leftovers };
 }
 
 /**
- * b10: replace the plan.json, revision.json and snapshot.json of the versions a member's active version superseded with one
- * compact.json each (reverse patch to its successor; the journal segment is gzip-packed). `hook` compacts only the direct predecessor (after every successor write);
- * `sweep` walks the whole predecessor chain, also finishing a half-done compaction. Lock held by the caller. Returns the versions
- * compacted and, when the walk could not continue, why. History stays: the three digests, the revision and the exact plan rebuild.
+ * Keep a superseded version's journal as gzip (`<name>.gz`), read back byte for byte. Reading and packing need no lock (the files
+ * are immutable); `hold` covers each swap. A plain file is removed only once its `.gz` unpacks to the bytes read (and, for a
+ * sealed segment, to the digest in its name) and is durable. Returns `{packed, stopped}`.
  */
-export async function compactSupersededVersions(repoRoot, member, { sweep = false, limit = Infinity } = {}) {
-  const base = `${STORE_ROOT_REF}/plans/${member.plan.plan_key}`;
-  const compacted = [];
-  let anchor = member.plan;
-  let version = member.revision?.predecessor?.plan_version ?? null;
-  while (version !== null) {
-    const directory = path.resolve(repoRoot, base, version);
-    const originals = ['plan.json', 'revision.json', 'snapshot.json'].map((name) => path.join(directory, name));
-    const removeOriginals = async () => {
-      for (const file of originals) await rm(file, { force: true });
-      await packRetainedJournal(path.join(directory, 'journal', 'active.jsonl'));
-      await fsyncDirectory(directory);
-    };
-    const record = await readCompactRecord(repoRoot, base, version);
-    if (record !== null) {
-      if (await exactFileOrNull(originals[0]) !== null) await removeOriginals(); // a compaction cut short after compact.json.gz
-      else if (!sweep) break;
-      try { anchor = reconstructPlan(record, anchor); } catch { return { compacted, stopped: 'compact_anchor_mismatch', version }; }
-      version = record.predecessor_plan_version;
-    } else {
-      const retained = await readRetainedVersion(repoRoot, base, version, member.plan).catch(() => null);
-      if (retained === null) return { compacted, stopped: 'version_unreadable', version };
-      const built = buildVersionCompact({ retained: retained.plan, anchor, revision: retained.revision });
-      if (built === null) return { compacted, stopped: 'round_trip_mismatch', version };
-      await atomicWrite(path.join(directory, TODO_VERSION_COMPACT_FILE), packVersionCompact(built));
-      await removeOriginals();
-      compacted.push(version);
-      anchor = retained.plan;
-      version = built.predecessor_plan_version;
-    }
-    if (!sweep) break;
-    if (compacted.length >= limit && version !== null) return { compacted, stopped: 'limit', version };
+async function packRetained(directory, hold, onProtocolStage = null) {
+  const { segments, leftovers } = await packWork(directory);
+  let packed = false;
+  let stopped = null;
+  for (const { file, digest } of segments) {
+    const read = await exactFileOrNull(file);
+    if (read === null) continue;
+    const bytes = normalizeCheckoutEol(read);
+    if (digest !== null && sha256Bytes(bytes) !== digest) { stopped = 'segment_digest_mismatch'; continue; }
+    const gzipped = gzipSync(bytes, { level: 9 });
+    if (!gunzipSync(gzipped).equals(bytes)) { stopped = 'segment_gzip_mismatch'; continue; }
+    await hold(async () => {
+      if (!await present(file)) return; // another compaction or an archive move got here first
+      await atomicWrite(`${file}.gz`, gzipped);
+      if (onProtocolStage) await onProtocolStage('compact_segment_written');
+      await rm(file);
+      await fsyncDirectory(path.dirname(file));
+      packed = true;
+    });
   }
-  return { compacted, stopped: null, version: null };
+  if (leftovers.length > 0) await hold(async () => {
+    for (const file of leftovers) if (await present(file)) { await rm(file, { force: true }); packed = true; }
+  });
+  return { packed, stopped };
 }
 
-/** b10: `lattice todo compact`: compact the retained versions of every member (or `planKey`), at most `limit` per call. */
+/**
+ * b10: replace one superseded version's plan.json, revision.json and snapshot.json with one compact.json (reverse patch to its
+ * successor `anchor`) and pack its journal; also finishes a compaction cut short after compact.json.gz. Returns
+ * `{plan, previous, compacted, stopped}`: the version's own plan (the next anchor), its predecessor version, and why not.
+ */
+async function compactVersion(repoRoot, base, version, anchor, hold, onProtocolStage = null) {
+  const directory = path.resolve(repoRoot, base, version);
+  const planFile = path.join(directory, 'plan.json');
+  const finish = async () => {
+    await hold(async () => {
+      if (!await present(directory)) return;
+      for (const name of ORIGINAL_FILES) await rm(path.join(directory, name), { force: true });
+      await fsyncDirectory(directory);
+    });
+    return (await packRetained(directory, hold, onProtocolStage)).stopped;
+  };
+  const record = await readCompactRecord(repoRoot, base, version);
+  if (record !== null) {
+    let plan;
+    try { plan = reconstructPlan(record, anchor); } catch { return { stopped: 'compact_anchor_mismatch' }; }
+    const stopped = await present(planFile) ? await finish() : null;
+    return { plan, previous: record.predecessor_plan_version, compacted: false, stopped };
+  }
+  const retained = await readRetainedVersion(repoRoot, base, version, anchor).catch(() => null);
+  if (retained === null) return { stopped: 'version_unreadable' };
+  const built = buildVersionCompact({ retained: retained.plan, anchor, revision: retained.revision });
+  if (built === null) return { stopped: 'round_trip_mismatch' };
+  const bytes = packVersionCompact(built);
+  let written = false;
+  await hold(async () => {
+    if (!await present(planFile)) return;
+    await atomicWrite(path.join(directory, TODO_VERSION_COMPACT_FILE), bytes);
+    written = true;
+  });
+  const stopped = written ? await finish() : null;
+  return { plan: retained.plan, previous: built.predecessor_plan_version, compacted: written, stopped };
+}
+
+/**
+ * The hook after every successor write: compacts and packs only the direct predecessor the write superseded. Lock held by the
+ * caller. History stays: the three digests, the revision and the exact plan and journal rebuild.
+ */
+export async function compactSupersededVersions(repoRoot, member) {
+  const version = member.revision?.predecessor?.plan_version ?? null;
+  if (version === null) return;
+  const base = `${STORE_ROOT_REF}/plans/${member.plan.plan_key}`;
+  // Already compacted and nothing cut short: nothing to do.
+  if (await present(path.resolve(repoRoot, base, version, TODO_VERSION_COMPACT_FILE))
+    && !await present(path.resolve(repoRoot, base, version, 'plan.json'))) return;
+  await compactVersion(repoRoot, base, version, member.plan, HELD);
+}
+
+/**
+ * One plan's folder, its active plan, that plan's predecessor version and the other version folders, without reading its journal;
+ * null when a working plan has left the manifest (archived meanwhile: the next call walks it there). A working plan is read under
+ * one hold, so a revision landing during the sweep neither removes the active plan read here nor shows up as a superseded folder.
+ */
+async function sweepTarget(repoRoot, planKey, archived) {
+  const working = `${STORE_ROOT_REF}/plans/${planKey}`;
+  const base = archived ? `${ARCHIVE_PLANS_REF}/${planKey}` : working;
+  const descriptor = archived ? (await readTodoArchiveRecord(repoRoot, base)).descriptor
+    : (await readManifest(repoRoot)).members.find(({ plan_key: key }) => key === planKey);
+  if (descriptor === undefined) return null;
+  const planRef = `${base}${descriptor.plan_ref.slice(working.length)}`;
+  const active = await readArtifact(repoRoot, planRef, { code: 'STORE_INCONSISTENT', validate: validateTodoPlan });
+  const revision = await readArtifact(repoRoot, `${path.posix.dirname(planRef)}/revision.json`, {
+    code: 'STORE_INCONSISTENT', missing: true, validate: (value) => validateTodoRevision(value) || validatePhaseTodoRevision(value),
+  });
+  const versions = (await readdir(path.resolve(repoRoot, base), { withFileTypes: true }))
+    .filter((item) => item.isDirectory() && item.name !== active.plan_version && isTodoIdentifier(item.name))
+    .map(({ name }) => name).sort();
+  return { base, active, versions, previous: revision?.predecessor?.plan_version ?? null };
+}
+
+/**
+ * The sweep of one plan: the chain walk for versions that still hold plan.json (without the lock; `hold` covers each write), then
+ * the journal pack of every fully compacted version. A version the walk cannot compact is marked so that later calls report it
+ * without walking again; `retry` ignores the marks.
+ */
+async function sweepPlan(repoRoot, planKey, { base, active, versions, previous }, { hold, budget, retry, onProtocolStage }) {
+  const entry = { plan_key: planKey, compacted: 0, packed: 0, stopped: null, next_version: null };
+  const stop = (reason, version) => { if (entry.stopped === null) Object.assign(entry, { stopped: reason, next_version: version }); };
+  const directory = (version) => path.resolve(repoRoot, base, version);
+  const pending = new Set();
+  for (const version of versions) if (await present(path.join(directory(version), 'plan.json'))) pending.add(version);
+  const marked = (await readDerivedPlanCache(repoRoot, SKIP_DIRECTORY, SKIP_SCHEMA, planKey))?.versions ?? {};
+  const skipped = {};
+  if (!retry) for (const [version, reason] of Object.entries(marked)) {
+    if (pending.delete(version)) { skipped[version] = reason; stop(reason, version); }
+  }
+
+  let anchor = active;
+  let version = previous;
+  let failure = 'outside_chain';
+  let walkedOut = true;
+  for (let steps = 0; pending.size > 0 && version !== null && steps <= versions.length; steps += 1) {
+    if (pending.has(version) && budget.left <= 0) { budget.more = true; stop('limit', version); walkedOut = false; break; }
+    let result;
+    try { result = await compactVersion(repoRoot, base, version, anchor, hold, onProtocolStage); } catch (error) {
+      if (error.code === 'STORE_WRITE_CONFLICT') throw error;
+      // A broken record is a property of the version; a refused write or remove is not, so it is not marked.
+      if (stopReason(error) !== 'compact_record_invalid') { stop(stopReason(error), version); walkedOut = false; break; }
+      result = { stopped: 'compact_record_invalid' };
+    }
+    if (result.plan === undefined) {
+      // The plan was archived mid-walk: its folder moved, which says nothing about the version.
+      if (!await present(path.resolve(repoRoot, base))) walkedOut = false;
+      else { failure = result.stopped; stop(failure, version); }
+      break;
+    }
+    if (result.stopped !== null) stop(result.stopped, version);
+    if (result.compacted) { entry.compacted += 1; budget.left -= 1; }
+    pending.delete(version);
+    anchor = result.plan;
+    version = result.previous;
+  }
+  if (walkedOut) {
+    for (const unreached of pending) { skipped[unreached] = failure; stop(failure, unreached); }
+    if (JSON.stringify(skipped) !== JSON.stringify(marked)) {
+      await publishDerivedPlanCache(repoRoot, SKIP_DIRECTORY, { schema: SKIP_SCHEMA, plan_key: planKey, versions: skipped })
+        .catch(() => {}); // derived: a lost mark is one more walk
+    }
+  }
+
+  for (const retained of versions) {
+    try {
+      const at = directory(retained);
+      if (!await present(path.join(at, TODO_VERSION_COMPACT_FILE)) || await present(path.join(at, 'plan.json'))) continue;
+      const { segments, leftovers } = await packWork(at);
+      if (segments.length === 0 && leftovers.length === 0) continue;
+      if (budget.left <= 0) { budget.more = true; stop('limit', retained); break; }
+      const result = await packRetained(at, hold, onProtocolStage);
+      if (result.packed) { entry.packed += 1; budget.left -= 1; }
+      if (result.stopped !== null) stop(result.stopped, retained);
+    } catch (error) {
+      if (error.code === 'STORE_WRITE_CONFLICT') throw error;
+      stop(stopReason(error), retained);
+    }
+  }
+  return entry;
+}
+
+/**
+ * b10: `lattice todo compact`: compact and pack the superseded versions of every plan (or `planKey`), working and archived, at most
+ * `limit` versions per call. The Store lock is taken once to list the plans, once per working plan to read it and then once per write, so a hold does not grow with
+ * the number of versions. `more` says the limit ended the call.
+ */
 export async function compactTodoVersions(options = {}) {
   requireWriter(options.writer, 'g5-authoring');
-  const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
-  return withLock(repoRoot, async () => {
-    const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now });
-    const plans = [];
-    for (const member of store.members) {
-      if (options.planKey !== undefined && member.plan.plan_key !== options.planKey) continue;
-      const result = await compactSupersededVersions(repoRoot, member, { sweep: true, limit: options.limit });
-      plans.push({ plan_key: member.plan.plan_key, compacted: result.compacted.length, stopped: result.stopped,
-        next_version: result.version });
+  const repoRoot = await canonicalRepoRoot(path.resolve(options.repoRoot ?? process.cwd()));
+  const hold = async (write) => {
+    let started;
+    try {
+      return await withLock(repoRoot, async () => { started = Date.now(); return write(); }, { lockCapability: options[STORE_LOCK_HELD] });
+    } finally { if (options.onLockHold && started !== undefined) options.onLockHold(Date.now() - started); }
+  };
+  const { manifest, archived } = await hold(async () => ({ manifest: await readManifest(repoRoot),
+    archived: await listTodoArchivedPlanKeys(repoRoot) }));
+  const working = manifest.members.map(({ plan_key: key }) => key);
+  const targets = [...working.map((planKey) => ({ planKey, archived: false })),
+    ...archived.filter((key) => !working.includes(key)).map((planKey) => ({ planKey, archived: true }))]
+    .filter(({ planKey }) => options.planKey === undefined || planKey === options.planKey);
+  const budget = { left: options.limit ?? Infinity, more: false };
+  const plans = [];
+  for (const target of targets) {
+    if (budget.more) break;
+    let entry;
+    try {
+      const read = () => sweepTarget(repoRoot, target.planKey, target.archived);
+      // Nothing publishes a version into an archived plan, so only a working one needs the lock.
+      const found = target.archived ? await read() : await hold(read);
+      if (found === null) continue;
+      entry = await sweepPlan(repoRoot, target.planKey, found,
+        { hold, budget, retry: options.planKey !== undefined, onProtocolStage: options.onProtocolStage });
+    } catch (error) {
+      if (error.code === 'STORE_WRITE_CONFLICT') throw error;
+      entry = { plan_key: target.planKey, compacted: 0, packed: 0, stopped: stopReason(error), next_version: null };
     }
-    return { schema: 'lattice.todo_compact_result.v1', project_id: store.project_id, plans };
-  }, { lockCapability: options[STORE_LOCK_HELD] });
+    if (target.archived) {
+      if (entry.compacted === 0 && entry.packed === 0 && entry.stopped === null) continue;
+      entry.archived = true;
+    }
+    plans.push(entry);
+  }
+  return { schema: 'lattice.todo_compact_result.v1', project_id: manifest.project_id, plans, more: budget.more };
 }
 
 async function retainedVersionNames(repoRoot, base, activePlan) {
@@ -231,13 +419,9 @@ export async function readTodoCarriedBlocks({ repoRoot = process.cwd(), member, 
  */
 async function readRetainedFirstEvent(repoRoot, journalRef) {
   const directory = path.posix.dirname(journalRef);
-  const sealed = (await readdir(path.resolve(repoRoot, directory, 'sealed')).catch(() => [])).sort()[0];
-  let bytes;
-  if (sealed !== undefined) bytes = normalizeCheckoutEol(await readFile((await pathState(repoRoot, path.posix.join(directory, 'sealed', sealed), 'STORE_CORRUPT')).absolute));
-  else {
-    const plain = await pathState(repoRoot, journalRef, 'STORE_CORRUPT', { missing: true });
-    bytes = plain === null ? gunzipSync(await readFile((await pathState(repoRoot, `${journalRef}.gz`, 'STORE_CORRUPT')).absolute)) : normalizeCheckoutEol(await readFile(plain.absolute));
-  }
+  const sealed = (await readdir(path.resolve(repoRoot, directory, 'sealed')).catch(() => []))
+    .filter((name) => !isStoreTemporaryName(name)).map((name) => name.replace(/\.gz$/u, '')).sort()[0];
+  const bytes = await readSegmentBytes(repoRoot, sealed === undefined ? journalRef : path.posix.join(directory, 'sealed', sealed));
   // The line's weight is `state_migration` (one state per task); canonical keys put it after everything this needs, so cut it off unparsed.
   const end = bytes.indexOf('\n');
   const cut = bytes.indexOf(',"state_migration":', 0, 'utf8');

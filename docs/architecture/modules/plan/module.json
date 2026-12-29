@@ -175,6 +175,7 @@
     "test/cli-stdout-epipe.test.mjs",
     "test/todo-phase-revision-v3.test.mjs",
     "test/todo-split.test.mjs",
+    "test/todo-function-split.test.mjs",
     "test/todo-revision-set.test.mjs"
   ]
 }

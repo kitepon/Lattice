@@ -130,8 +130,8 @@ test('every revision after the first keeps only a compact record; history rebuil
   }
   assert.equal(run(['todo', 'verify', '--json']).schema, 'lattice.todo_verify_result.v4');
   const swept = run(['todo', 'compact', '--json']);
-  assert.deepEqual(swept.plans, [{ plan_key: 'big', compacted: 4, stopped: null, next_version: null }]);
-  assert.deepEqual(run(['todo', 'compact', '--json']).plans, [{ plan_key: 'big', compacted: 0, stopped: null, next_version: null }]);
+  assert.deepEqual(swept.plans, [{ plan_key: 'big', compacted: 4, packed: 0, stopped: null, next_version: null }]);
+  assert.deepEqual(run(['todo', 'compact', '--json']).plans, [{ plan_key: 'big', compacted: 0, packed: 0, stopped: null, next_version: null }]);
   await verifyHistory('sweep');
 
   // Bounded sweep: --limit stops early and a rerun finishes.

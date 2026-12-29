@@ -190,6 +190,16 @@ test('macOS CI narrows to existing darwin-specific tests only unless PRODUCT_CI_
   assert.equal(scopedSteps(ciSteps, macScopedEmpty).includes('test'), false);
   assert.equal(scopedSteps(ciSteps, macScopedEmpty).includes('test:sensor'), false);
 
+  // A scoped PR that selects macOS suites builds the bundled sensor even when the Sensor role is untouched.
+  const macScoped = applyMacosNarrow(
+    { full: false, reason: 'scoped', tests: ['integration/hold-resume.integration.mjs', 'todo-cli.test.mjs'], sensor: false, buildSensor: true },
+    { platform: 'darwin', env: {} },
+  );
+  assert.deepEqual(macScoped.tests, ['integration/hold-resume.integration.mjs']);
+  assert.ok(scopedSteps(ciSteps, macScoped).includes('build:sensor'));
+  assert.equal(scopedSteps(ciSteps, macScoped).includes('test:sensor'), false);
+  assert.equal(scopedSteps(ciSteps, macScopedEmpty).includes('build:sensor'), false);
+
   // Explicit opt-in override restores full suite on darwin (both env flag and classify override-full JSON).
   const macOverride = applyMacosNarrow(fullScope, { platform: 'darwin', env: { PRODUCT_CI_MACOS_FULL: '1' } });
   assert.equal(macOverride.full, true);

@@ -151,6 +151,23 @@ function parseJournalSegment(bytes, ref = null, { canonical: checkCanonical = tr
   return events;
 }
 
+const SEGMENT_NAME = /^(\d{12})-(\d{12})-([0-9a-f]{64})-([0-9a-f]{64})\.jsonl$/u;
+/** A leftover of `atomicWrite` cut short: never a segment (it also sorts before every segment name). */
+export const isStoreTemporaryName = (name) => name.startsWith('.') && name.endsWith('.tmp');
+
+/**
+ * One journal segment's plain bytes, from `ref` or, when that is not there, from `ref.gz` (a superseded version). The packed file
+ * is durable before the plain one is removed, so a reader without the lock finds one of the two at every point.
+ */
+export async function readSegmentBytes(repoRoot, ref, { rootIsCanonical = false } = {}) {
+  try {
+    const plain = await pathState(repoRoot, ref, 'STORE_CORRUPT', { missing: true, rootIsCanonical });
+    if (plain !== null) return normalizeCheckoutEol(await readFile(plain.absolute));
+  } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+  const packed = await pathState(repoRoot, `${ref}.gz`, 'STORE_CORRUPT', { rootIsCanonical });
+  try { return gunzipSync(await readFile(packed.absolute)); } catch { fail('STORE_CORRUPT', 'journal_gzip_invalid', { ref: `${ref}.gz` }); }
+}
+
 /** Sealed segments of one chain, in order, each checked for name, digest, range and link. */
 async function readSealedSegments(repoRoot, journalRef, directoryName, { canonical = true, kinds = null, rootIsCanonical = false } = {}) {
   const sealedDirectory = path.resolve(repoRoot, path.dirname(journalRef), directoryName);
@@ -158,17 +175,14 @@ async function readSealedSegments(repoRoot, journalRef, directoryName, { canonic
   try {
     const sealedStats = await lstat(sealedDirectory);
     if (sealedStats.isSymbolicLink() || !sealedStats.isDirectory()) fail('STORE_CORRUPT', 'unsafe_sealed_directory');
-    const names = (await readdir(sealedDirectory)).sort();
+    // Only the lifecycle segments are ever packed; a packed and a plain file of one segment are one segment.
+    const names = [...new Set((await readdir(sealedDirectory)).filter((name) => !isStoreTemporaryName(name))
+      .map((name) => (directoryName === 'sealed' ? name.replace(/\.jsonl\.gz$/u, '.jsonl') : name)))].sort();
     for (const name of names) {
-      if (!/^\d{12}-\d{12}-[0-9a-f]{64}-[0-9a-f]{64}\.jsonl$/u.test(name)) {
-        fail('STORE_CORRUPT', 'sealed_segment_name_invalid', { name });
-      }
+      if (!SEGMENT_NAME.test(name)) fail('STORE_CORRUPT', 'sealed_segment_name_invalid', { name });
       const ref = path.posix.join(path.posix.dirname(journalRef), directoryName, name);
-      const sealed = await pathState(repoRoot, ref, 'STORE_CORRUPT', { rootIsCanonical });
-      const bytes = normalizeCheckoutEol(await readFile(sealed.absolute));
-      const [, startText, endText, previousDigest, segmentDigest] = name.match(
-        /^(\d{12})-(\d{12})-([0-9a-f]{64})-([0-9a-f]{64})\.jsonl$/u,
-      );
+      const bytes = await readSegmentBytes(repoRoot, ref, { rootIsCanonical });
+      const [, startText, endText, previousDigest, segmentDigest] = name.match(SEGMENT_NAME);
       const events = parseJournalSegment(bytes, ref, { canonical, kinds });
       if (sha256Bytes(bytes) !== segmentDigest) fail('STORE_CORRUPT', 'sealed_segment_digest_mismatch');
       if (events[0].sequence !== Number(startText) || events.at(-1).sequence !== Number(endText)) {
@@ -191,15 +205,9 @@ async function readSealedSegments(repoRoot, journalRef, directoryName, { canonic
  * recomputed every event's digest on every operation and protected nothing named). `verify` stays true for `todo verify`.
  */
 export async function readJournal(repoRoot, journalRef, { verify = true, rootIsCanonical = false } = {}) {
-  // b10: a retained version's active segment may be kept gzip-packed as `active.jsonl.gz` (same bytes once unpacked).
-  const state = await pathState(repoRoot, journalRef, 'STORE_CORRUPT', { missing: true, rootIsCanonical });
-  const packed = state === null ? await pathState(repoRoot, `${journalRef}.gz`, 'STORE_CORRUPT', { rootIsCanonical }) : null;
   const segments = await readSealedSegments(repoRoot, journalRef, 'sealed', { canonical: verify, rootIsCanonical });
-  let activeBytes;
-  try {
-    activeBytes = state === null ? gunzipSync(await readFile(packed.absolute))
-      : normalizeCheckoutEol(await readFile(state.absolute));
-  } catch { fail('STORE_CORRUPT', 'journal_gzip_invalid', { ref: `${journalRef}.gz` }); }
+  // b10: a retained version's active segment may be kept gzip-packed as `active.jsonl.gz` (same bytes once unpacked).
+  const activeBytes = await readSegmentBytes(repoRoot, journalRef, { rootIsCanonical });
   const duplicateActive = segments.at(-1)?.bytes.equals(activeBytes) === true;
   if (!duplicateActive) {
     segments.push({ ref: journalRef, bytes: activeBytes, events: parseJournalSegment(activeBytes, journalRef, { canonical: verify }) });
