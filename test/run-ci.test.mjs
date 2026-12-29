@@ -126,3 +126,52 @@ test('a main push skips its full gate only when a three-OS green PR run (scoped 
   assert.equal(decide(jobsFor().slice(1)).covered, false);
   assert.equal(decideCoverage({ pushedTree: tree }).covered, false);
 });
+
+test('macOS CI narrows to existing darwin-specific tests only unless PRODUCT_CI_MACOS_FULL=1, without reducing Linux/Windows', async () => {
+  const { access } = await import('node:fs/promises');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const { applyMacosNarrow, MACOS_PRODUCT_TESTS, MACOS_SENSOR_TESTS, scopedSteps } = await import('../scripts/run-ci.mjs');
+  const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+  for (const rel of MACOS_PRODUCT_TESTS) {
+    await access(path.join(repoRoot, 'test', rel));
+  }
+  for (const rel of MACOS_SENSOR_TESTS) {
+    await access(path.join(repoRoot, 'sensor', rel));
+  }
+
+  const fullScope = { full: true, reason: 'gate inputs changed', tests: ['todo-cli.test.mjs', ...MACOS_PRODUCT_TESTS], sensor: true };
+  // Linux & Windows keep full coverage untouched.
+  for (const platform of ['linux', 'win32']) {
+    const out = applyMacosNarrow(fullScope, { platform, env: {} });
+    assert.equal(out.full, true);
+    assert.equal(out.macosNarrowed, false);
+    assert.equal(out.sensorTests, null);
+    assert.deepEqual(out.tests, fullScope.tests);
+  }
+  // darwin narrows even when scope.full is true.
+  const macFull = applyMacosNarrow(fullScope, { platform: 'darwin', env: {} });
+  assert.equal(macFull.full, false);
+  assert.equal(macFull.macosNarrowed, true);
+  assert.deepEqual(macFull.tests, [...MACOS_PRODUCT_TESTS]);
+  assert.deepEqual(macFull.sensorTests, [...MACOS_SENSOR_TESTS]);
+  assert.equal(macFull.buildSensor, true);
+  assert.ok(scopedSteps(ciSteps, macFull).includes('test:sensor'));
+
+  // darwin scoped PR with no macOS tests skips test & sensor steps cleanly.
+  const macScopedEmpty = applyMacosNarrow(
+    { full: false, reason: 'scoped', tests: ['todo-cli.test.mjs'], sensor: false, buildSensor: false },
+    { platform: 'darwin', env: {} },
+  );
+  assert.deepEqual(macScopedEmpty.tests, []);
+  assert.equal(macScopedEmpty.sensorTests, null);
+  assert.equal(scopedSteps(ciSteps, macScopedEmpty).includes('test'), false);
+  assert.equal(scopedSteps(ciSteps, macScopedEmpty).includes('test:sensor'), false);
+
+  // Explicit opt-in override restores full suite on darwin.
+  const macOverride = applyMacosNarrow(fullScope, { platform: 'darwin', env: { PRODUCT_CI_MACOS_FULL: '1' } });
+  assert.equal(macOverride.full, true);
+  assert.equal(macOverride.macosNarrowed, false);
+  assert.equal(macOverride.sensorTests, null);
+});
