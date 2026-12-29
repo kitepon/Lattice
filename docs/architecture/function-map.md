@@ -16,6 +16,8 @@ memoization, cross-process derived closed-member caching, and Plan CLI single-co
 Store read reuse.
 The [archive flow](dfd-store-archive.md) (audited) owns moving finished trees out of
 the working Store, and the archive index.
+The [offload flow](dfd-store-offload.md) (audited) owns listing, exporting, removing and
+restoring one archived plan, and what each reader answers while its files are away.
 The [runtime flow](dfd-runtime-hold-resume.md) owns hold/source-commit/limited
 refactor/affected recompile/resume, claim-7–10 traces, Runtime lock recovery
 transitions and the proposed supervisor service boundary. Current behavior and

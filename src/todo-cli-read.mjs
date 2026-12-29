@@ -6,7 +6,7 @@ import { todoSelfDigest } from './todo-contracts.mjs';
 import { adoptTodoDashboardActivity } from './todo-dashboard-registry.mjs';
 import { resolveProjectIdentity } from './project-identity.mjs';
 import { TodoStoreError, isUninitializedTodoStore, readTodoStore, readTodoTaskAdded, readTodoStoreStable } from './todo-store.mjs';
-import { todoStoreForPlan } from './todo-archive-lookup.mjs';
+import { confirmTodoPlanStillHere, todoStoreForPlan } from './todo-archive-lookup.mjs';
 import { readTodoStructureFinalizationsForStatus } from './todo-structure-store.mjs';
 import { buildTodoGraph, projectTodoStatus, todoStartedSession } from './todo-status.mjs';
 import { readWaitAlerts } from './todo-wait-graph.mjs';
@@ -89,6 +89,7 @@ export async function todoDetail({ repoRoot, env, planKey, taskId }) {
   const splitRecord = task.function_split ? await readTodoSplit({ repoRoot, planKey, taskId: task.task_id })
     .catch((error) => ({ unreadable: error?.detail?.reason ?? error?.code ?? 'split_record_unreadable' })) : undefined;
   const briefings = await taskBriefings({ repoRoot, store, planKey, taskId: task.task_id });
+  await confirmTodoPlanStillHere({ repoRoot, store, planKey });
   const result = {
     schema: featureContext === null ? 'lattice.todo_detail_result.v3' : 'lattice.todo_detail_result.v4',
     project_id: store.project_id,
@@ -220,6 +221,7 @@ export async function listNotes({ repoRoot, planKey, taskId }) {
     notes = projected.history.filter(({ scope }) => scope === 'task');
     archived = projected.archived;
   }
+  await confirmTodoPlanStillHere({ repoRoot, store, planKey });
   const result = {
     schema: 'lattice.todo_note_list_result.v2',
     project_id: store.project_id,

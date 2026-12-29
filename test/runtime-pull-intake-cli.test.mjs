@@ -680,6 +680,16 @@ test('監査を閉じてplanがarchiveされた後も、intake済みtaskの再in
 
   const intake = () => parsed(runCli(root, ['run', 'intake', '--run', '.lattice/runs/pull-run', '--task', 'A']));
   assert.equal(intake().already_intaked, true);
+  // A plan stored elsewhere answers the re-intake with its typed code, and restore brings the answer back.
+  const kept = path.join(root, 'kept');
+  const exported = parsed(runCli(root, ['todo', 'archive', 'export', '--plan', PLAN_KEY, '--to', kept]));
+  assert.equal(parsed(runCli(root, ['todo', 'archive', 'remove', '--plan', PLAN_KEY, '--digest', exported.digest])).outcome,
+    'removed');
+  assert.equal(parsed(runCli(root, ['run', 'intake', '--run', '.lattice/runs/pull-run', '--task', 'A']), 1).code,
+    'PLAN_STORED_ELSEWHERE');
+  assert.equal(parsed(runCli(root, ['todo', 'archive', 'restore', '--plan', PLAN_KEY, '--from', kept])).outcome,
+    'restored');
+  assert.equal(intake().already_intaked, true);
   const accepted = parsed(runCli(root, ['run', 'intake', 'accept', '--run', '.lattice/runs/pull-run', '--task', 'A']));
   assert.equal(accepted.done_event_digest, done.event.event_digest);
   assert.equal(intake().already_intaked, true);

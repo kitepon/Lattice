@@ -3,6 +3,17 @@ import path from 'node:path';
 
 import { readTodoArchiveIndex, readTodoArchivedPlan } from './todo-store.mjs';
 
+/** The refusals of a reader whose plan's files are no longer here (docs/architecture/dfd-store-offload.md "Readers"), by `stored`. */
+export const TODO_PLAN_NOT_HERE = Object.freeze({ PLAN_STORED_ELSEWHERE: 'elsewhere', PLAN_DELETED: 'deleted' });
+
+/**
+ * A missing notes folder reads as "no notes": a reader of an archived plan asks again after reading them, so a removal
+ * in between answers by its code and never shows the plan without its notes.
+ */
+export async function confirmTodoPlanStillHere({ repoRoot, store, planKey }) {
+  if (store.archived === true) await readTodoArchivedPlan({ repoRoot, planKey, now: new Date() });
+}
+
 /** One chart's archive index. `unread` is never "not archived": a caller keeps waiting and never says gone. */
 export async function readTodoArchiveLookup(repoRoot) {
   let index;
