@@ -16,7 +16,7 @@ import { readTodoTaskRelations } from './todo-relation-store.mjs';
 import { planSplitHold, splitGuide } from './todo-split-start.mjs';
 import { cutCost } from './function-split-verify.mjs';
 import { taskBriefings } from './todo-join-briefing.mjs';
-import { readTodoStoreForReadiness } from './todo-cli-display.mjs';
+import { readTodoStoreForReadiness, toReadinessView } from './todo-cli-display.mjs';
 import { changedPathsSince, currentHeadSha } from './todo-cli-git.mjs';
 import { externalValidator } from './todo-cli-guidance.mjs';
 import { mutate, retireTask, unchangedTransition } from './todo-cli-mutate.mjs';
@@ -182,9 +182,9 @@ async function startAdvisory({ repoRoot, store, projection, planKey, taskId }) {
 }
 
 export async function startTask({
-  repoRoot, env, planKey, taskId, overrideReason,
+  repoRoot, env, planKey, taskId, overrideReason, store: preWrite = null,
 }) {
-  const store = await readTodoStoreForReadiness({ repoRoot, env });
+  const store = preWrite ?? await readTodoStoreForReadiness({ repoRoot, env });
   // startはready判定にしかprojectionを使わず、resultを出力しない。
   const projection = projectTodoStatus(store, TODO_STATUS_DISPATCH_ONLY);
   const readyTask = projection.next_ready.find((task) => (
@@ -259,16 +259,18 @@ export async function startTask({
     process.emitWarning(`todo start: backchain not used (${error.detail?.reason ?? error.message}: ${error.detail?.pointer ?? ''})`,
       { code: 'LATTICE_START_BACKCHAIN_UNUSABLE' });
   }
-  const started = await mutate({ repoRoot, env, planKey, taskId: resolvedTaskId, kind: 'start',
+  let post = null;
+  const readAfter = () => post ??= readTodoStore({ repoRoot });
+  const started = await mutate({ repoRoot, readAfter, env, planKey, taskId: resolvedTaskId, kind: 'start',
     payload: { override_reason: overrideReason }, advisory, noteContext,
     structureContext, featureContext, externalTasks: store.external_tasks ?? [] });
-  return withJoinBriefing({ repoRoot, env, planKey, taskId: resolvedTaskId, started: await withSplitGuide({ repoRoot, member, planKey, taskId: resolvedTaskId, started }) });
+  return withJoinBriefing({ repoRoot, env, readAfter, planKey, taskId: resolvedTaskId, started: await withSplitGuide({ repoRoot, member, planKey, taskId: resolvedTaskId, started }) });
 }
 
 /** j3: a join-point / goal task gets its fail-open briefing on start (advice only: nothing here can refuse the start). */
-async function withJoinBriefing({ repoRoot, env, planKey, taskId, started }) {
+async function withJoinBriefing({ repoRoot, env, readAfter, planKey, taskId, started }) {
   if (started.kind !== 'start') return started;
-  const store = await readTodoStoreForReadiness({ repoRoot, env }).catch(() => null);
+  const store = await readAfter().then((after) => toReadinessView(after, { repoRoot, env })).catch(() => null);
   const briefings = store === null ? {} : await taskBriefings({ repoRoot, store, planKey, taskId, goal: true });
   if (Object.keys(briefings).length === 0) return started;
   const { result_digest: _digest, ...rest } = started;
@@ -474,8 +476,8 @@ export async function rebindCarriedStarts({ repoRoot, env, store, planKey, tasks
   }
 }
 
-export async function retractStart({ repoRoot, env, planKey, taskId, reason }) {
-  const store = await readTodoStore({ repoRoot });
+export async function retractStart({ repoRoot, env, planKey, taskId, reason, store: preWrite = null }) {
+  const store = preWrite ?? await readTodoStore({ repoRoot });
   const binding = resolveTodoStartRetractionBinding(store, { planKey, taskId });
   return withStartRetractionGuard({
     repoRoot,

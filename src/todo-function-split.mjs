@@ -217,9 +217,8 @@ export async function reorganizeNotSplit({ repoRoot, env, planKey, taskId, reaso
  * write anchor on F becomes its mapped function through the ADR 0204 declaration path (resolved at the repository's HEAD, so
  * relations are judged again and close where the overlap is gone). A row without the anchor is skipped: the rewrite is idempotent.
  */
-export async function splitDoneGate({ repoRoot, planKey, taskId, deps }) {
-  // shortcut: one more Store read on every `todo done` to learn whether the task is a split task; read the mark from the done's own read if that cost shows.
-  const member = (await readTodoStore({ repoRoot })).members.find(({ descriptor }) => descriptor.plan_key === planKey);
+export async function splitDoneGate({ repoRoot, planKey, taskId, deps, store = null }) {
+  const member = (store ?? await readTodoStore({ repoRoot })).members.find(({ descriptor }) => descriptor.plan_key === planKey);
   const mark = member?.plan.tasks.find(({ task_id: id }) => id === taskId)?.function_split;
   if (!mark) return;
   const record = await readTodoSplit({ repoRoot, planKey, taskId });
