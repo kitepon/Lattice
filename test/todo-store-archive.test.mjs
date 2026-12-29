@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -53,12 +53,19 @@ const archive = (root) => archiveFinishedTodoTrees({ repoRoot: root, heldPlanKey
 const workingKeys = async (root) => (await readTodoStore({ repoRoot: root, now: NOW })).members
   .map(({ plan }) => plan.plan_key);
 
+async function finish(root, planKey) {
+  await start(root, planKey);
+  await append(root, planKey, { kind: 'done', task_id: 'T1',
+    payload: { done_mode: 'authored', imported: false, message: 'finished' } });
+  await append(root, planKey, { kind: 'phase_close_unaudited', phase_id: 'terminal-audit', payload: { reason: 'test' } });
+}
+
 /** 'done' is finished, audited and has a note; 'open' is not started. */
-async function chart(context) {
+async function chart(context, planKeys = ['done', 'open']) {
   const root = await mkdtemp(path.join(tmpdir(), 'lattice-archive-'));
   context.after(() => rm(root, { recursive: true, force: true }));
   execFileSync('git', ['init', '--quiet'], { cwd: root });
-  const plans = ['done', 'open'].map((planKey) => ({
+  const plans = planKeys.map((planKey) => ({
     plan: { schema: 'lattice.todo_plan.v1', project_id: 'project-1', plan_key: planKey, plan_version: 'v1',
       predecessor_plan_digest: null, hard_dependencies: [], joins: [],
       tasks: [{ task_id: 'T1', title: 'T1', lane: 'main', narrative_ref: null, compile_binding: null }] },
@@ -66,10 +73,7 @@ async function chart(context) {
   }));
   await initializeTodoStore({ repoRoot: root, writer: createTodoStoreWriter({ caller: 'g4-migration' }),
     projectId: 'project-1', repositories: [{ repo_id: 'self', path: '.' }], plans, now: NOW });
-  await start(root, 'done');
-  await append(root, 'done', { kind: 'done', task_id: 'T1',
-    payload: { done_mode: 'authored', imported: false, message: 'finished' } });
-  await append(root, 'done', { kind: 'phase_close_unaudited', phase_id: 'terminal-audit', payload: { reason: 'test' } });
+  await finish(root, 'done');
   await note(root, 'done', 'kept');
   resetTodoStoreReadCache();
   return root;
@@ -157,6 +161,49 @@ test('a rename cut between the plan folder and its notes is finished by the next
   assert.deepEqual((await readTodoNoteEvents({ repoRoot: root, planKey: 'done' })).events.map(({ body }) => body), ['kept']);
   await start(root, 'open');
   await assertArchived(root);
+});
+
+// A directory without write permission cannot be moved to another parent (Windows and root ignore the mode).
+const noRefusal = process.platform === 'win32' || process.getuid?.() === 0;
+
+/** Archive with the rename of 'done' refused; returns the release. */
+async function archiveStuck(context, root) {
+  const folder = path.join(root, '.lattice/todo/plans/done');
+  const release = () => chmod(folder, 0o755).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+  context.after(release);
+  const result = await archiveFinishedTodoTrees({ repoRoot: root, heldPlanKeys: async () => [], now: NOW,
+    onProtocolStage: async (name) => { if (name === 'archive_published') await chmod(folder, 0o500); } });
+  assert.deepEqual(result, { archived: ['done'], skipped: [{ plan_key: 'done', reason: 'rename_refused' }] });
+  resetTodoStoreReadCache();
+  return release;
+}
+const indexKeys = async (root) => (await readTodoArchiveIndex({ repoRoot: root })).plans?.map(({ plan_key: key }) => key);
+
+test('a plan whose rename is refused stays in a rebuilt index', { skip: noRefusal }, async (context) => {
+  const root = await chart(context);
+  const release = await archiveStuck(context, root);
+  await rm(path.join(root, '.lattice/todo/archive/index.json'));
+  // Not yet rebuilt: never reported as an empty archive.
+  assert.equal((await readTodoArchiveIndex({ repoRoot: root })).state, 'unread');
+  await start(root, 'open');
+  assert.deepEqual(await indexKeys(root), ['done']);
+  await release();
+  await append(root, 'open', { kind: 'done', task_id: 'T1',
+    payload: { done_mode: 'authored', imported: false, message: 'next lock holder' } });
+  await assertArchived(root);
+});
+
+test('a later batch keeps the plan whose rename was refused, and it moves afterwards', { skip: noRefusal }, async (context) => {
+  const root = await chart(context, ['done', 'next', 'open']);
+  const release = await archiveStuck(context, root);
+  await finish(root, 'next');
+  assert.deepEqual(await archive(root), { archived: ['next'], skipped: [] });
+  assert.deepEqual(await indexKeys(root), ['done', 'next']);
+  await release();
+  await start(root, 'open');
+  assert.equal(await exists(root, '.lattice/todo/plans/done'), false);
+  assert.equal(await exists(root, '.lattice/todo/archive/plans/done'), true);
+  assert.equal(await exists(root, '.lattice/todo/archive/pending.json'), false);
 });
 
 test('a reader looping while the move runs never fails', async (context) => {
