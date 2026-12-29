@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.137.1 — 2026-12-29
+
+Store read performance and Plan CLI single-command store reuse fix per Eternity-audited design [dfd-store-read-perf.md](docs/architecture/dfd-store-read-perf.md). Zero Store schema bump; zero CLI schema or exit-code changes.
+
+- **Store read caching & validation scaling (`src/todo-store-read.mjs`, `src/todo-store-read-cache.mjs`, `src/todo-store-journal.mjs`, `src/todo-verified-receipts.mjs`, `src/todo-store-write.mjs`, `src/todo-store-import.mjs`, `src/todo-store-init.mjs`, `src/todo-store-revision.mjs`, `src/todo-store-phase-revision.mjs`):**
+  - Raised `AcceptedKeys` receipts cap (`MAX_KEYS` `1,024` -> `16,384`, `MAX_FILE_BYTES` `1 MiB` -> `4 MiB`) and updated `VALIDATOR_MODULES` to hash the split Store implementation modules, eliminating 0%-hit LRU thrashing on charts with hundreds of plans.
+  - Propagated `canonical: verifyHistory` to `readSnapshotArtifact`, resolved `canonicalRepoRoot` once per `readTodoStoreView`, and bounded-parallelized member loading (concurrency 16).
+  - Added an in-process member memo (LRU cap `2,048`, live `manifest.members[i]` descriptor rebinding, isolated envelopes, invalidated on Store writes) and a fail-open cross-process derived closed-member cache (`.lattice/generated/store-read-cache/closed.json.gz`, `256 KiB`/member & `16 MiB` total caps, full `lstat` invalidation including `revision.json` and sealed segments, bypassed on `verifyHistory: true` and target write `bypassCachePlanKeys`, read-only on `persistReceipts: false`, buffer-safe `plan_scoped` hydration before writes).
+- **Plan CLI single-command Store reuse (`src/todo-cli.mjs`, `src/todo-cli-mutate.mjs`, `src/todo-cli-notices.mjs`, `src/todo-cli-start.mjs`, `src/todo-cli-waiters.mjs`, `src/todo-wait-graph.mjs`, `src/todo-function-split.mjs`, `src/todo-cli-display.mjs`):**
+  - Passed pre-write `store` from `openNoticeView` into pre-write helpers (`mutateUnlessUnchanged`, `checkDoneNote`, `splitDoneGate`, `mutate` external check, `retireTask`, `startTask`) without crossing the write boundary.
+  - Consolidated post-write reads across `mutate` (`purposeChain` + `causeFields`), `startTask -> withJoinBriefing`, `withNotices` (capturing `observeChartWaitToken` before `openNoticeView`), `updateWaitGraphAfterCommit`, and `withWaiters`.
+- **810-plan (787 closed, 23 open, 9,720 tasks) A/B benchmark (`0.137.0` -> `0.137.1`):** `todo start` `49,475 ms` -> `1,309 ms` (37.8x), `todo retract` `50,005 ms` -> `1,185 ms` (42.2x), `todo done` `7,456 ms` -> `1,288 ms` (5.8x), `todo note` `3,086 ms` -> `388 ms` (8.0x), `todo show` (warm) `2,296 ms` -> `404 ms` (5.7x), `session-context` `3,290 ms` -> `820 ms` (4.0x).
+
 ## 0.137.0 — 2026-12-28
 
 Active `started_session` / `started.session` projection and status-surface active-conflict projection (`lattice.todo_status_result.v14`) per audited design [dfd-started-session-and-status-conflicts.md](docs/architecture/dfd-started-session-and-status-conflicts.md). Zero Store schema bump.
