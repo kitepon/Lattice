@@ -154,6 +154,10 @@ async function readDerived(repoRoot, ref, schema) {
   }
 }
 
+const readPending = (repoRoot) => readArtifact(repoRoot, PENDING_REF, { code: 'STORE_INCONSISTENT', missing: true,
+  validate: (value) => value?.schema === PENDING_SCHEMA && Array.isArray(value.plan_keys) });
+const writePending = (repoRoot, planKeys) => writeJson(repoRoot, PENDING_REF, { schema: PENDING_SCHEMA, plan_keys: planKeys });
+
 const folderNames = async (repoRoot, ref) => (await readdir(path.resolve(repoRoot, ref), { withFileTypes: true })
   .catch((error) => { if (error.code === 'ENOENT') return []; throw error; }))
   .filter((entry) => entry.isDirectory()).map(({ name }) => name).sort();
@@ -165,7 +169,7 @@ async function writeSummary(repoRoot, plans) {
     last_activity_at: plans.map(({ finished_at: at }) => at).sort().at(-1) ?? null });
 }
 
-/** The index from the archive folders alone (it is missing or unreadable). */
+/** The index from the plan folders alone (it is missing or unreadable). */
 async function rebuildEntries(repoRoot, manifest, planKeys) {
   const members = [];
   const group = new Map();
@@ -182,8 +186,10 @@ async function rebuildEntries(repoRoot, manifest, planKeys) {
 async function writeIndex(repoRoot, manifest, entries, drop = new Set()) {
   const index = await readDerived(repoRoot, INDEX_REF, INDEX_SCHEMA);
   const replaced = new Set([...drop, ...entries.map(({ plan_key: key }) => key)]);
+  // pending.json also names the plans a refused rename left in the working folder.
   const kept = index?.plans ?? await rebuildEntries(repoRoot, manifest,
-    (await folderNames(repoRoot, ARCHIVE_PLANS_REF)).filter((key) => !replaced.has(key)));
+    [...new Set([...await folderNames(repoRoot, ARCHIVE_PLANS_REF), ...(await readPending(repoRoot))?.plan_keys ?? []])]
+      .filter((key) => !replaced.has(key)));
   const plans = [...kept.filter(({ plan_key: key }) => !replaced.has(key)), ...entries].sort(byPlanKey);
   await writeJson(repoRoot, INDEX_REF, { schema: INDEX_SCHEMA, plans });
   return plans;
@@ -206,7 +212,7 @@ async function moveFolder(repoRoot, fromRef, toRef) {
 
 /**
  * Finish the renames of plans that left the manifest, and drop the archive.json of the ones still in it. Both
- * locks held. Returns the keys whose rename the file system refused; pending.json then stays for the next holder.
+ * locks held. Returns the keys whose rename the file system refused; pending.json then keeps them for the next holder.
  */
 async function settleMove(repoRoot, planKeys, stage = () => {}) {
   const manifest = await readManifest(repoRoot);
@@ -231,11 +237,9 @@ async function settleMove(repoRoot, planKeys, stage = () => {}) {
   await stage('archive_renamed');
   await writeSummary(repoRoot, await writeIndex(repoRoot, manifest, [], undone));
   if (stuck.length === 0) await rm(path.resolve(repoRoot, PENDING_REF), { force: true });
+  else await writePending(repoRoot, stuck);
   return stuck;
 }
-
-const readPending = (repoRoot) => readArtifact(repoRoot, PENDING_REF, { code: 'STORE_INCONSISTENT', missing: true,
-  validate: (value) => value?.schema === PENDING_SCHEMA && Array.isArray(value.plan_keys) });
 
 /** Store lock holders call this: repair an interrupted move, or rebuild a missing index. */
 export async function recoverTodoArchive(repoRoot) {
@@ -280,7 +284,9 @@ export async function archiveFinishedTodoTrees({ repoRoot, heldPlanKeys, now, on
     const members = store.members.filter(({ descriptor }) => group.has(descriptor.plan_key));
     await assertHeld();
     await mkdir(path.resolve(root, ARCHIVE_ROOT_REF), { recursive: true });
-    await writeJson(root, PENDING_REF, { schema: PENDING_SCHEMA, plan_keys: planKeys });
+    // A plan an earlier move left behind stays named until it has moved.
+    const moving = [...new Set([...(await readPending(root))?.plan_keys ?? [], ...planKeys])].sort();
+    await writePending(root, moving);
     for (const { descriptor } of members) {
       await writeJson(root, `${PLANS_REF}/${descriptor.plan_key}/archive.json`, { schema: PLAN_SCHEMA,
         project_id: store.project_id, plan_key: descriptor.plan_key, state: 'moving', descriptor,
@@ -295,13 +301,25 @@ export async function archiveFinishedTodoTrees({ repoRoot, heldPlanKeys, now, on
     await assertNotesHeld();
     await writeJson(root, MANIFEST_REF, manifest);
     await stage('archive_published');
-    const stuck = await settleMove(root, planKeys, stage);
-    skipped.push(...stuck.map((planKey) => ({ plan_key: planKey, reason: 'rename_refused' })));
+    const stuck = await settleMove(root, moving, stage);
+    skipped.push(...stuck.filter((planKey) => group.has(planKey)).map((planKey) => ({ plan_key: planKey, reason: 'rename_refused' })));
     return { archived: planKeys, skipped };
   }));
 }
 
-const hasArchivedPlans = async (repoRoot) => (await folderNames(repoRoot, ARCHIVE_PLANS_REF)).length > 0;
+const hasArchivedPlans = async (repoRoot) => await todoPathExists(path.resolve(repoRoot, PENDING_REF))
+  || (await folderNames(repoRoot, ARCHIVE_PLANS_REF)).length > 0;
+
+/** The plans whose folder is in the archive, sorted (for the compaction sweep). */
+export const listTodoArchivedPlanKeys = async (repoRoot) => (await folderNames(repoRoot, ARCHIVE_PLANS_REF)).filter(isTodoIdentifier);
+
+/** An archived plan folder's `archive.json`; throws when it is missing or unreadable. */
+export async function readTodoArchiveRecord(repoRoot, folderRef) {
+  const record = await readRecord(repoRoot, folderRef);
+  if (record === null) throw new TodoStoreError('STORE_INCONSISTENT', 'artifact_missing', `${folderRef}/archive.json is missing`,
+    { reason: 'artifact_missing', ref: `${folderRef}/archive.json` });
+  return record;
+}
 
 /**
  * Reads only the index; never an archived plan. `{state: 'unread', reason}` when missing or unreadable while

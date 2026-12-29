@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.139.0 — 2026-12-30
+
+Lossless compaction reaches archived plans and the sealed journal files it used to leave plain. No Store schema or exit-code change. Upgrade every seat to 0.139.0 before writing new revisions or running `todo compact` on a shared chart: the 0.139.0 successor-write hook also packs sealed segments, and 0.138 reads added-by, created-at, created-by, carried-block reasons and rebinds through a packed sealed segment as unknown (and fails old-version operation receipt checks) while reading active versions unchanged.
+
+- **Store (`src/todo-store-retained.mjs`, `src/todo-store-journal.mjs`):**
+  - `lattice todo compact` also packs `journal/sealed/` of superseded versions and walks archived plans. On the live charts one archived plan held 4.5 of its 5.3 GB in such files. A plain file is removed only after its `.gz` unpacks to the same bytes.
+  - The Store lock is taken once to list plans, once per working plan to read its active plan and version folders together, and per write/segment swap instead of for the whole call, so other commands are not held up and concurrent archive/revision writes do not cause false skips or failures.
+  - One unreadable plan or version is reported on its own entry and no longer stops the others.
+  - `--limit` now counts versions over the whole call (default 40), not per plan. The result gains `packed`, `archived` and `more`; rerun while `more` is true.
+  - A new revision packs the version it replaces, sealed files included.
+- **Store (`src/todo-store-archive.mjs`):** a finished plan whose move to the archive was held up (an open file on Windows) stays in the archive index when that is rebuilt, and a later batch no longer makes Lattice forget to finish the move.
+- **Live-root copy A/B measurement (251 charts):** total `7.47 GB` -> `3.64 GB` (saved `3.83 GB` / `51.3%`); `bellteam` `6.37 GB` -> `2.91 GB` (saved `3.46 GB` / `54.3%`); `bellteam-dev-added` `5.27 GB` -> `1.83 GB` (saved `3.45 GB` / `65.4%`, `2,444` sealed segments packed to `1,053.8 MB`, `1` active-version segment untouched). Zero `stopped` entries; 0 diffs across `2,994` archived plans (active-version bytes and `readTodoArchivedPlan`), all `251` charts (`todo display history` excluding `verified_at`/`repository_identity`, `todo verify --archive` 251/251 pass), and `245` sampled CLI plans (`todo show`, `todo note list`). Fresh `bellteam` sweep (`--limit 40`, measured on `489250de` before adding the per-working-plan read hold): `64` calls in `193.2 s` (`107` compacted, `2,442` packed); per-call wall time min `1,140 ms`, median `2,540 ms`, p95 `5,014 ms`, max `21,379 ms`; Store lock hold (`2,829` holds) min `0 ms`, median `2 ms`, p95 `17 ms`, max `506 ms`.
+
 ## 0.138.1 — 2026-12-30
 
 Fix for splitting a contested function into other files. No Store, CLI schema or exit-code change.
