@@ -22,6 +22,11 @@ on:
         required: false
         default: all
         type: string
+      macos-full:
+        description: Run full test suite on macos-native
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -127,6 +132,7 @@ jobs:
     env:
       # PR runs scope suites to the affected range (scripts/ci-scope.mjs); main, tags and manual runs stay full.
       LATTICE_CI_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+      PRODUCT_CI_MACOS_FULL: ${{ inputs.macos-full && '1' || '0' }}
     runs-on: ${{ needs.classify.outputs.covered == 'true' && 'ubuntu-latest' || fromJSON(format('["self-hosted","factory","{0}"]', matrix.environment)) }}
     steps:
       - name: covered by PR run

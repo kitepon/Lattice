@@ -12,6 +12,10 @@ on:
         type: choice
         default: all
         options: [all, macos-native, linux-workstation, windows-native]
+      macos_full:
+        description: Run full test suite on macos-native
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,6 +55,7 @@ jobs:
     uses: ./.github/workflows/product-full-ci.yml
     with:
       environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'all' }}
+      macos-full: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_full || false }}
       dependency-command: npm ci
       documentation-command: npm ci --ignore-scripts --no-audit --no-fund && npm run check:docs
       full-command: npm run ci
