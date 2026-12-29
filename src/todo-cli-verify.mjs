@@ -70,11 +70,13 @@ export async function verify({ repoRoot, requestedPlanKey, archive = false }) {
   const archived = [];
   if (archive) {
     for (const planKey of index.plans.keys()) {
+      if (store.members.some(({ plan }) => plan.plan_key === planKey)) continue; // mid-move: the working store wins
       archived.push(...(await readTodoArchivedPlan({ repoRoot, planKey, now: new Date() }))?.members ?? []);
     }
   }
   const archivedKeys = new Set(archived.map(({ plan }) => plan.plan_key));
   const members = selectMembers({ ...store, members: [...store.members, ...archived] }, requestedPlanKey);
+  const unchecked = [...index.plans.keys()].filter((key) => !store.members.some(({ plan }) => plan.plan_key === key)).length;
   // note chainはlifecycle storeと独立だが、verifyは両方を検査する。破損を空扱いしない。
   for (const member of members) {
     await readTodoNoteEvents({ repoRoot, planKey: member.plan.plan_key });
@@ -163,7 +165,7 @@ export async function verify({ repoRoot, requestedPlanKey, archive = false }) {
     snapshot_stale: verifiedMembers.some((member) => member.snapshot_stale),
     // shortcut: constant [] so v4 readers keep working; drop the key with the next verify schema bump.
     uncommitted_evidence: [],
-    ...(!archive && index.plans.size > 0 ? { archived_unchecked: index.plans.size } : {}),
+    ...(!archive && unchecked > 0 ? { archived_unchecked: unchecked } : {}),
     ...(index.unread ? { archive_state: 'unread' } : {}),
     result_digest: '',
   };

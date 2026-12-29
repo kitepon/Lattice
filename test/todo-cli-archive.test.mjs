@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { closedDisplayHistory } from '../src/todo-store-view.mjs';
+
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 
 /** alpha: plans done (finished, audited), later and open. beta: plan b, whose R waits on alpha/done/T. */
@@ -40,6 +42,14 @@ async function charts(context) {
   await create('beta', 'b');
   return { root, run, ok, create, finish };
 }
+
+test('a plan in both the index and the working store is listed once by history', () => {
+  const store = { members: [{ plan: { plan_key: 'x', tasks: [{ task_id: 'T' }] }, tasks: [{ task_id: 'T', status: 'done' }] }] };
+  const trees = [{ tree_id: 'x/T', finished: 1, total: 1, tasks: [{ plan_key: 'x', task_id: 'T' }] }];
+  const archivedRows = [{ tree_id: 'x/T', plan_key: 'x', task_id: 'T', finished_at: null }];
+  const page = closedDisplayHistory({ store, trees, archivedRows }, { limit: 10 });
+  assert.deepEqual([page.closed, page.tasks.length], [{ trees: 1, tasks: 1 }, 1]);
+});
 
 const keys = (status) => status.member_heads.map(({ plan_key: key }) => key).sort();
 

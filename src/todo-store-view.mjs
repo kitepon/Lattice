@@ -223,10 +223,12 @@ export function closedDisplayHistory({ store, trees, archivedRows = [] }, { limi
       finished_at: state?.status === 'done' && state.done_at ? state.done_at : activity?.changed_at ?? null,
       activity: { changed_at: activity?.changed_at ?? null, started: activity?.started ?? null } };
   }));
-  const rows = [...working, ...archivedRows].sort(compareHistory);
+  // Mid-move (or after a crash) a plan is in the index and still in the working store: the working store wins.
+  const moved = archivedRows.filter(({ plan_key: planKey }) => !members.has(planKey));
+  const rows = [...working, ...moved].sort(compareHistory);
   const rest = before === null ? rows : rows.filter((row) => compareHistory(row, before) > 0);
   const page = rest.slice(0, limit);
-  const archivedTrees = new Set(archivedRows.map((row) => row.tree_id));
+  const archivedTrees = new Set(moved.map((row) => row.tree_id));
   return { closed: { trees: closedTrees.length + archivedTrees.size, tasks: rows.length }, tasks: page,
     next_cursor: rest.length > page.length ? encodeHistoryCursor(page.at(-1)) : null };
 }
