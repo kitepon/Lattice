@@ -148,7 +148,7 @@ test('the CLI keeps the Store upgrade next_action', async (context) => {
 
 // Registration guard: the newest version each validator accepts equals the reader table.
 test('NEWEST_KNOWN_TODO_SCHEMA matches the newest schema the validators know', async () => {
-  const contracts = (await Promise.all(['todo-contracts.mjs', 'todo-independence-contracts.mjs']
+  const contracts = (await Promise.all(['todo-contracts.mjs', 'todo-independence-contracts.mjs', 'todo-store-base.mjs']
     .map((name) => readFile(path.join(ROOT, 'src', name), 'utf8')))).join('\n');
   for (const [family, newest] of Object.entries(NEWEST_KNOWN_TODO_SCHEMA)) {
     const versions = [...contracts.matchAll(new RegExp(`lattice\\.${family}\\.v(\\d+)'`, 'gu'))].map(([, n]) => Number(n));

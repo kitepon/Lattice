@@ -11,6 +11,7 @@ import { mergedTaskKey, structuralEvidenceVerifier, structuralImportSourceVerifi
 import { crossPlanDependencyTask, validateMergedGraph } from './todo-store-graph.mjs';
 import { PLAN_SCOPED_SEALED_DIRECTORY, canonicalLine, ensurePlanScopedBuffers, planScopedJournalRef } from './todo-store-journal.mjs';
 import { appendTodoNote } from './todo-note-store.mjs';
+import { assertTodoPlanNotArchived, recoverTodoArchive } from './todo-store-archive.mjs';
 import { invalidateTodoStoreMemo } from './todo-store-read-cache.mjs';
 import { publishTodoOperation, settleTodoOperation, withTodoOperation } from './todo-store-operation.mjs';
 import { readTodoStoreLocked, readTodoStoreView, repairCrossPlanBindings } from './todo-store-read.mjs';
@@ -139,6 +140,7 @@ export async function withLock(repoRoot, callback, {
         ? () => onProtocolStage('cross_plan_lock_recovery_mutex_acquired') : null,
     }, async (assertHeld) => {
       await settleTodoOperation(repoRoot, 'todo');
+      await recoverTodoArchive(repoRoot);
       return run(assertHeld);
     });
   } catch (error) {
@@ -405,7 +407,10 @@ async function appendTodoEventUnderOperation(options) {
         recordedAt: options.event.recorded_at ?? new Date().toISOString() },
     });
     const member = store.members.find(({ descriptor }) => descriptor.plan_key === options.planKey);
-    if (!member) fail('STORE_INCONSISTENT', 'plan_not_active');
+    if (!member) {
+      await assertTodoPlanNotArchived({ repoRoot, planKey: options.planKey });
+      fail('STORE_INCONSISTENT', 'plan_not_active');
+    }
     // planへ帰属するeventは別chainへ積む。task状態もPhase状態も直接は動かさないので、
     // replay・snapshot・manifestへは触れない——lifecycle journalのheadを進めるのは
     // 「作業が進んだ」の意味であり、方式選択や依存接続でそこを動かすと意味がずれる。

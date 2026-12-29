@@ -78,9 +78,15 @@ Store publishes these from `src/todo-store.mjs`; names and shapes are in `src/to
 | `readTodoArchiveIndex`, `readTodoArchiveSummary` | connections, history, `plan create`; `display read` totals |
 | `readTodoArchivedPlan({repoRoot, planKey, now})` | show, note list, history page |
 | `assertTodoPlanNotArchived`, `todoPlanArchivedError` | the answer to a write aimed at an archived plan (`PLAN_ARCHIVED`) |
+| `todoPlanFolderRef(repoRoot, planKey)` | by-key readers of a plan folder (the purpose chain's `backchain.json`) |
 | `isOpenTree` | the one open/closed judgment, with Plan's `projectTodoTrees` |
 
 A plan has no title or goal field, so the index carries none; a reader that shows them reads the plan.
+
+In the move, `archive/pending.json` names the plans being moved, so a lock holder finds an interrupted move without
+opening the archive. The index is written with step 1, before the manifest changes, so a plan missing from the
+working store is always in the index; step 4 marks `archive.json` archived and writes the summary. A reader that
+loses a plan under it sees that the manifest was published and reads again.
 
 ## Data flow
 

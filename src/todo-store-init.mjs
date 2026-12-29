@@ -7,7 +7,7 @@ import { normalizeCheckoutEol } from './todo-store-view.mjs';
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, rename, rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
-import { CROSS_PLAN_IMPORT_TRANSACTIONS_REF, MANIFEST_REF, NOTICE_ACK_RESIDUE, STORE_ROOT_REF, TodoStoreError, atomicWrite, ensureSafeStoreDirectory, fail, protocolStage, rejectNewerTodoSchema, requireWriter, sameDirectoryIdentity, transientStoreDirectory, uninitializedStoreLayout } from './todo-store-base.mjs';
+import { CROSS_PLAN_IMPORT_TRANSACTIONS_REF, MANIFEST_REF, NOTICE_ACK_RESIDUE, STORE_ROOT_REF, TodoStoreError, atomicWrite, ensureSafeStoreDirectory, fail, protocolStage, rejectNewerTodoSchema, requireWriter, sameDirectoryIdentity, transientStoreDirectory, uninitializedStoreLayout, ARCHIVE_PLANS_REF, todoPathExists } from './todo-store-base.mjs';
 import { verifyPlanNarrativeAnchors } from './todo-store-evidence.mjs';
 import { validateMergedGraph } from './todo-store-graph.mjs';
 import { assertUnpublishedPlanFiles, boundPlanBackchain, buildPlanGenesis, buildTodoPlan, ensureDependencyTargetBuffers, ensureLatticeEolProtection, importedCrossPlanTransaction, importedPlanTransactionDigest, prepareAuthoredArtifacts, prepareImportedArtifacts, prepareImportedCrossPlanDependencies, recoverCrossPlanImports, recoveredImportedPlanResult } from './todo-store-import.mjs';
@@ -37,6 +37,9 @@ export async function appendPlanMembership(repoRoot, options, authored) {
     if (existing) {
       const imported = !authored && existing.journal.events[0]?.payload.historical_import === true;
       fail('STORE_WRITE_CONFLICT', imported ? 'plan_key_already_imported' : 'plan_key_already_exists');
+    }
+    if (await todoPathExists(path.resolve(repoRoot, ARCHIVE_PLANS_REF, String(options.plan?.plan_key)))) {
+      fail('STORE_WRITE_CONFLICT', 'plan_key_already_exists');
     }
     await protocolStage(options, 'plan_key_absent');
 
