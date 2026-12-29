@@ -239,9 +239,10 @@ conflict:
 lattice todo independence witness declare --plan <key> --task <id> --owns src/a.mjs#foo
 ```
 
-If two tasks in different lanes write the same function, the plan uses `witness` or `enforced` mode
-(`lattice todo independence mode`), and one of them is in progress, `todo start` on the other holds it and
-adds a split task. Start the split task, cut the function on a branch, and have Lattice check the commit:
+If two tasks in different lanes write the same function and one of them is in progress, `todo start` on the
+other holds it and adds a split task, unless the plan has chosen `conversation` mode
+(`lattice todo independence mode`). Start the split task, cut the function on a branch, and have Lattice
+check the commit:
 
 ```bash
 lattice todo start --plan <key> --task <split-id>              # returns the guide for the cut

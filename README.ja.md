@@ -63,8 +63,8 @@ flowchart LR
 
 ### 同じ関数でぶつかった時の手順
 
-planが`witness`か`enforced`の方式（`lattice todo independence mode`）で、別laneの2工程が同じ関数を書き、
-片方が作業中の時、もう片方の`todo start`は着手を止めて分割の工程を足します。
+別laneの2工程が同じ関数を書き、片方が作業中の時、もう片方の`todo start`は着手を止めて分割の工程を足します。
+ただし、planが`conversation`方式（`lattice todo independence mode`）を選んでいる時は足しません。
 
 ```bash
 lattice todo independence witness declare --plan <key> --task <id> --owns src/a.mjs#foo   # 関数で宣言する

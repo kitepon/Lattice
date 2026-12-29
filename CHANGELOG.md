@@ -6,6 +6,7 @@ Fix for splitting a contested function into other files. No Store, CLI schema or
 
 - **Plan/lifecycle (`src/todo-function-split.mjs`):** `todo function-split verify` no longer rejects a correct cut that moves the functions to other files. A declared row lists each owned path in `writes` too; `moveAnchor` removed the emptied old path from `owns` only, so both tasks were read as claiming the whole old file (`still write the same lines`). The old path now leaves both lists, in `verify` and in the rewrite at `todo done`.
 - **README (English and Japanese):** replaced the `todo seam-proposal` steps with the current flow for two tasks that change the same function: `todo start` adds a split task, an agent makes the cut, `todo function-split verify` checks five conditions, then merge and `todo done`. Tasks that declare different functions of one file already run in parallel.
+- **CI (`scripts/run-ci.mjs`):** a scoped macOS run builds the bundled sensor whenever it selects a product suite. The macOS narrowing replaced the scope's own `buildSensor` with a check for a suite that is not on the macOS list, so suites that reach the sensor through the CLI started without `sensor/dist`.
 
 ## 0.138.0 — 2026-12-29
 
