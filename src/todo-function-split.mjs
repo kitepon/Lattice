@@ -66,10 +66,12 @@ export function moveAnchor(row, from, to) {
     : groups.map((entry) => (entry === target ? { ...entry, symbols: [...new Set([...entry.symbols, to.symbol])].sort() } : entry));
   const concern = moved.filter(({ symbols }) => symbols.length > 0);
   const kept = new Set(concern.map(({ within }) => within.target));
+  // a file left with no anchor must not become a whole-file claim, through owns or writes
+  const stays = (where) => where !== from.path || kept.has(where);
   return { ...row,
     concern_anchors: concern,
-    // a file left with no anchor must not become a whole-file claim
-    owns: [...row.owns.filter(({ target: where }) => where !== from.path || kept.has(where)),
+    writes: row.writes.filter(stays),
+    owns: [...row.owns.filter(({ target: where }) => stays(where)),
       ...(row.owns.some(({ target: where }) => where === to.path) ? [] : [{ kind: 'path', target: to.path }])] };
 }
 

@@ -1,6 +1,6 @@
 # Archive of finished trees
 
-Status: AUDITED (Eternity, CONDITIONAL_PASS @17355055; conditions A1-A8 are folded in below; A9 and the restore parts of the others fell away with the restore; plan `bug-lattice-live-write-cpu-20261229`). Owner ruling 2026-12-29: finished trees leave the working store. What to do about the size of the archived data (compaction, deletion, retention) is out of scope; BellTeam handles it as a whole later. Restoring an archived plan is out of scope too (Owner, 2026-12-29): nothing is deleted, so it can be added when it is needed. This replaces the withdrawn L1-L4 cache amendment.
+Status: AUDITED (Eternity, CONDITIONAL_PASS @17355055; conditions A1-A8 are folded in below; A9 and the restore parts of the others fell away with the restore; plan `bug-lattice-live-write-cpu-20261229`). Owner ruling 2026-12-29: finished trees leave the working store. What to do about the size of the archived data (compaction, deletion, retention) was out of scope of that plan; lossless compaction of superseded versions, archived plans included, is designed in [version compaction](dfd-store-version-compact.md#sealed-segments-and-archived-plans-archived-plan-compact-20261230) (plan `archived-plan-compact-20261230`). The move itself deletes nothing. Removing an archived plan's files and restoring them, only on a host's call, is the [offload port](dfd-store-offload.md). This replaces the withdrawn L1-L4 cache amendment.
 
 Owners: Store, the archive and its move (Ludmilla `bot-d93014d1`); Plan, commands and projections (Alice `bot-97f2d937`). BellTeam consumes unchanged commands (Flora `bot-7e777fe5`).
 
@@ -38,7 +38,7 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 
 ## Where (A6, A7)
 
-- `.lattice/todo/archive/plans/<plan_key>/` (the whole plan folder with its retained versions) and `.lattice/todo/archive/notes/<plan_key>/`, moved by rename on the same file system. This is inside the commit, rollback and path-check scope of `--commit-store`. Nothing is deleted or rewritten.
+- `.lattice/todo/archive/plans/<plan_key>/` (the whole plan folder with its retained versions) and `.lattice/todo/archive/notes/<plan_key>/`, moved by rename on the same file system. This is inside the commit, rollback and path-check scope of `--commit-store`. The move deletes and rewrites nothing.
 - `archive.json` in the plan's own folder holds the manifest descriptor and the move state. It is the source of truth and travels with the rename.
 - `.lattice/todo/archive/index.json` is derived from those files and the plans. Per plan: title, goal, finish time; per task: state, title, content digest, last event, `tree_id`, and the connections it waits on.
 - `.lattice/todo/archive/summary.json` is derived too: closed tree and task totals and the last activity, so `display read` need not parse the index.
@@ -66,6 +66,7 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 | `todo verify` | only with `--archive`; without it the result says how many plans it did not check |
 | any write to an archived plan (`reopen`, `phase reopen`, `plan revise`, `todo add`, a note, a new edge on a waiting task) | index only; nothing is written, and the answer says the plan is archived and that follow-up work goes into a new plan |
 | `plan create` with an archived key | index only; refused as an existing key, as today |
+| `todo compact` | every archived plan: superseded versions only, under the Store lock ([version compaction](dfd-store-version-compact.md#sealed-segments-and-archived-plans-archived-plan-compact-20261230)) |
 
 An index that is missing or unreadable answers `unread`, never `missing`: missing reads as gone and would stop blocking. The next lock holder rebuilds it. Command names and exit codes stay the same. A result gains `archived: true` where it shows an archived plan. `display read` of a chart with archived work adds `archive: {state: 'read', closed, last_activity_at}` (or `{state: 'unread'}`, with `closed` then counting the working store only). An unread index of another chart reads as the existing `chart_unreadable`. `todo verify` without `--archive` adds `archived_unchecked`.
 
@@ -87,7 +88,7 @@ Store publishes these from `src/todo-store.mjs`; names and shapes are in `src/to
 
 A plan has no title or goal field, so the index carries none; a reader that shows them reads the plan.
 
-In the move, `archive/pending.json` names the plans being moved, so a lock holder finds an interrupted move without
+In the move, `archive/pending.json` names the plans being moved or still to be moved, so a lock holder finds an interrupted move without
 opening the archive. The index is written with step 1, before the manifest changes, so a plan missing from the
 working store is always in the index; step 4 marks `archive.json` archived and writes the summary. A reader that
 loses a plan under it sees that the manifest was published and reads again.
@@ -114,9 +115,10 @@ Every repair is done by the next lock holder.
 | working | its group finishes, or `todo archive`, and no target folder exists | moving | `archive.json` is on disk before the manifest changes |
 | working | a target folder already exists | working | nothing changes; the result names the plan |
 | moving, still in the manifest | crash | working | `archive.json` is removed; nothing had moved |
-| moving, out of the manifest | crash, or a rename fails (open file on Windows) | archived | readers find the plan where it still is; the lock holder repeats the rename, each skipped if already done |
+| moving, out of the manifest | crash, or a rename fails (open file on Windows) | archived | readers find the plan where it still is; `pending.json` keeps naming it, and each lock holder repeats the rename, each skipped if already done |
+| moving, out of the manifest | a later batch moves | archived | the batch is added to `pending.json`, never replaces it |
 | archived | `show`, `history`, connection | archived | read only |
-| any | index or summary missing or unreadable | rebuilt | from the `archive.json` files and the plans |
+| any | index or summary missing or unreadable | rebuilt | from the `archive.json` files and the plans, in the archive folder or named by `pending.json`; until then a read answers `unread` |
 
 ## Named protections
 

@@ -143,6 +143,29 @@ test('an accepted cut: done S refuses until the map is on main, then rewrites bo
   assert.equal(success(root, ['todo', 'start', '--plan', 'dev', '--task', 'T']).status, 'in-progress');
 });
 
+test('a cut into two other files is accepted: the old path leaves both rows, writes included', async (context) => {
+  const { root, git, splitId, commitOn } = await split(context);
+  const rowsNow = async () => (await readTodoWitnessSet({ repoRoot: root, planKey: 'dev' })).manual_witness;
+  assert.deepEqual((await rowsNow()).U.writes, ['src/lib.mjs'], 'a declared row carries the owned path in writes too');
+  success(root, ['todo', 'start', '--plan', 'dev', '--task', splitId]);
+  const commit = await commitOn('cut', {
+    'src/a.mjs': 'export function stepA(x) {\n  return x + 1;\n}\n',
+    'src/b.mjs': 'export function stepB(a) {\n  return a * 2 - 1;\n}\n',
+    'src/lib.mjs': "import { stepA } from './a.mjs';\nimport { stepB } from './b.mjs';\nexport function work(x) {\n  return stepB(stepA(x));\n}\n",
+  });
+  const verified = success(root, ['todo', 'function-split', 'verify', '--plan', 'dev', '--task', splitId, '--commit', commit,
+    '--map', 'U=src/a.mjs#stepA,T=src/b.mjs#stepB']);
+  assert.equal(verified.outcome, 'accepted', JSON.stringify(verified.conditions));
+  git('merge', '--ff-only', 'cut');
+  success(root, ['sensor', 'sync', '.', '--json']);
+  success(root, ['todo', 'done', '--plan', 'dev', '--task', splitId, '--message', 'merged the cut']);
+  const rows = await rowsNow();
+  for (const [id, file] of [['U', 'src/a.mjs'], ['T', 'src/b.mjs']]) {
+    assert.deepEqual([rows[id].owns.map(({ target }) => target), rows[id].writes], [[file], [file]]);
+  }
+  assert.equal(success(root, ['todo', 'start', '--plan', 'dev', '--task', 'T']).status, 'in-progress');
+});
+
 test('a cut that breaks behaviour is rejected, recorded and reorganized as not split', async (context) => {
   const { root, splitId, commitOn } = await split(context);
   const commit = await commitOn('bad', { 'src/lib.mjs': BROKEN });

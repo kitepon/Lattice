@@ -61,7 +61,8 @@ export function applyMacosNarrow(scope, { platform = process.platform, env = pro
     ? [...macScope.productTests]
     : scope.tests.filter((relative) => macSet.has(relative));
   const sensor = Boolean(scope.sensor);
-  const buildSensor = sensor || tests.includes('lattice-sensor-runtime.test.mjs');
+  // Product suites reach the bundled sensor through the CLI, which no import shows: any selected suite needs the build.
+  const buildSensor = sensor || tests.length > 0;
   return {
     ...scope,
     full: false,

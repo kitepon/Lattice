@@ -364,6 +364,28 @@ function receipt({ operationResult, commitSha, headBefore, changed, message }) {
 }
 
 /**
+ * The plan keys any commit of the chart's repository holds a file of, under the working or the archived folders
+ * (`archive.json` alone does not count). Empty outside a Git repository.
+ */
+export async function committedTodoPlanKeys(repoRoot, { env = process.env } = {}) {
+  const refs = ['plans', 'notes', 'archive/plans', 'archive/notes'].map((name) => `${STORE_REF}/${name}`);
+  let listed;
+  try {
+    listed = await git(repoRoot, ['log', '--all', '--no-renames', '--relative', '--name-only', '--format=', '-z', '--', ...refs],
+      { env: { ...repositoryGitEnvironment(env), LC_ALL: 'C' } });
+  } catch (error) {
+    if (/not a git repository/u.test(`${error.detail?.stderr ?? ''}${error.stderr ?? ''}${error.message}`)) return new Set();
+    throw error;
+  }
+  const keys = new Set();
+  for (const name of fields(listed.stdout)) {
+    const match = /^\n*\.lattice\/todo\/(?:archive\/)?(?:plans|notes)\/([^/]+)\/(.+)$/u.exec(name);
+    if (match !== null && match[2] !== 'archive.json') keys.add(match[1]);
+  }
+  return keys;
+}
+
+/**
  * Todo store mutationをcommon Git-dir lockの内側で実行し、store pathだけをcommitする。
  * sourceのworking treeと、store以外の共有index entryには触れない。
  */

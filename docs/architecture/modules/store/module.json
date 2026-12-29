@@ -15,7 +15,7 @@
     "witness and task-relation artifacts",
     "readWaitGraphIndex, observeChartWaitToken, listChartsUnderRoot, swapWaitGraphChartSlice and replaceWaitGraphSlices (lattice.wait_graph.v1 index)",
     "archive of finished plans: finishedTodoArchivePlanKeys, archiveFinishedTodoTrees, readTodoArchiveIndex, readTodoArchiveSummary, readTodoArchivedPlan, assertTodoPlanNotArchived and isOpenTree",
-    "offload of archived plans (names and shapes only, not implemented): listTodoArchivedPlans, exportTodoArchivedPlan, removeTodoArchivedPlan and restoreTodoArchivedPlan"
+    "offload of archived plans: listTodoArchivedPlans, exportTodoArchivedPlan, removeTodoArchivedPlan and restoreTodoArchivedPlan"
   ],
   "uses": [
     {
@@ -68,6 +68,8 @@
     "test/todo-newer-value.test.mjs",
     "test/todo-purpose-store.test.mjs",
     "test/todo-store-archive.test.mjs",
+    "test/todo-store-archive-compact.test.mjs",
+    "test/todo-store-offload.test.mjs",
     "test/todo-store-display-read.test.mjs",
     "test/todo-store-plan-created-at.test.mjs",
     "test/todo-store-done-note.test.mjs",

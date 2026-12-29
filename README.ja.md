@@ -20,8 +20,8 @@
 
 > **見かけだけの競合で、作業を直列化しない。**
 > Latticeはmulti-agent開発のためのschedulability compilerです。codebaseの実際の境界を観測して
-> どのtaskが並列に走れるかを裏付け、本当に衝突している場合は**その境界をrefactorして
-> planを再コンパイルし、並列に走れる形へ変えます**。
+> どのtaskが並列に走れるかを裏付け、本当に衝突している場合は**共有している関数を分ける工程を足し、
+> 切り分けを検証してplanを更新し、並列に走れる形へ変えます**。
 
 ## なぜ要るのか
 
@@ -34,30 +34,49 @@
 どちらも原因は同じで、**誰も境界を実測していない**ことです。task listの依存線は意図の主張であって、
 codeについての証拠ではありません。
 
-Latticeはここを違う手で塞ぎます。競合を**検出する**だけでなく**取り除く**。2つのtaskが1つのfileを
-奪い合っているなら、切り方を導出し、隔離worktreeで適用し、五条件で検証し、変換後のsourceに対して
-planを再コンパイルします。共有面が共有でなくなるので、競合辺そのものが消えます。
+Latticeはここを違う手で塞ぎます。競合を**検出する**だけでなく、**取り除く**ところまで進めます。同じfileでも、
+別々の関数を宣言したtaskは最初から同時に走れます。2つのtaskが同じ関数を変える時は、後から始める方を
+止めて分割の工程を足します。AIがbranchで関数を切り分け、Latticeが五条件で検証します。mergeすると
+各taskが自分の関数を持ち、共有していた関数が共有でなくなるので、競合が消えます。
 
 ```mermaid
 flowchart LR
   A["境界宣言"] --> B["lattice-code-graph AST検査"]
-  B -->|"競合なし"| C["並列グループで実行"]
-  B -->|"未知 / 分割不可"| S["直列維持（unknownを報告）"]
-  B -->|"code_seam競合"| D["隔離worktreeでseam分割"]
+  B -->|"重なりなし"| C["並列グループで実行"]
+  B -->|"未宣言 / 失効"| U["unknownを報告"]
+  B -->|"同じ関数"| D["分割の工程：AIが切り分ける"]
   D --> E["五条件検証"]
-  E -->|"全5条件を満たす"| F["反映・再コンパイル"]
+  D -->|"分けない"| S["後の工程が待つ"]
+  E -->|"全5条件を満たす"| F["merge、各工程が自分の関数を持つ"]
   E -->|"1つでも不成立（棄却）"| S
   F --> C
 ```
 
 ### 実例（このrepo自身）
 
-2つの工程がどちらも`src/seam-commit.mjs`を変更する必要がありました。Latticeは宣言をcompileして
+2026年7月、file単位で切っていた頃の例です。2つの工程がどちらも`src/seam-commit.mjs`を変更する必要がありました。Latticeは宣言をcompileして
 `conflict_count: 1`・`severability: code_seam`と判定し、切り方を提案し、隔離worktreeで適用。
 五条件をすべて満たしたので、fileは工程ごとの所有面＋共有面＋残余面へ分割されました。
 再コンパイルは`conflict_count: 0`を返し、両工程は同じparallel groupに入りました。
 
-人が手で切ったのではありません。**工程を並列化するために製品が切りました。**
+人が手で切ったのではありません。今は競合を関数単位で判定し、切り分けは次の分割の工程でAIが行います。
+
+### 同じ関数でぶつかった時の手順
+
+別laneの2工程が同じ関数を書き、片方が作業中の時、もう片方の`todo start`は着手を止めて分割の工程を足します。
+ただし、planが`conversation`方式（`lattice todo independence mode`）を選んでいる時は足しません。
+
+```bash
+lattice todo independence witness declare --plan <key> --task <id> --owns src/a.mjs#foo   # 関数で宣言する
+lattice todo start --plan <key> --task <split-id>              # 切り分けの案内が返る
+lattice todo function-split verify --plan <key> --task <split-id> --commit <sha> \
+  --map <task>=<path#function>,<task>=<path#function>          # 五条件で検証する
+# 合格したら切り分けをmergeしてから
+lattice sensor sync .
+lattice todo done --plan <key> --task <split-id> --message "<mergeした内容>"
+# 分けない場合。後の工程は先の工程を待つ
+lattice todo function-split decline --plan <key> --task <split-id> --reason "<理由>"
+```
 
 ### 設計メモと作業記憶はToDoと一緒に渡る
 
@@ -124,6 +143,8 @@ lifecycleとdashboardには、このgateも構造panelも追加されません�
 | `sensor_fresh` | 構造索引を取り直し、新しい面を収載している |
 | `overlap_reduced` | 対象の競合が消え、**かつ**plan全体の競合対が増えていない |
 | `parallelism_improved` | 実行段階数が減っている |
+
+`todo function-split verify`は、同じ五条件を`behaviour`・`tests`・`fresh`・`overlap`・`parallel`の名前で返します。
 
 ### 実行段階の二段構え
 

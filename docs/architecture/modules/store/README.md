@@ -9,7 +9,7 @@ Diagrams and contracts (canonical, one per role):
 | Module layout of the Store facade | [dfd-store-modules.md](../../dfd-store-modules.md) |
 | Read performance: member memo and closed-member cache | [dfd-store-read-perf.md](../../dfd-store-read-perf.md) |
 | Archive of finished plans | [dfd-store-archive.md](../../dfd-store-archive.md) |
-| Offload port for archived plans (design) | [dfd-store-offload.md](../../dfd-store-offload.md) |
+| Offload port for archived plans | [dfd-store-offload.md](../../dfd-store-offload.md) |
 | Display reads and verified-read receipts | [dfd-store-display-read.md](../../dfd-store-display-read.md) |
 | Operations | [dfd-store-operation.md](../../dfd-store-operation.md) |
 | Phase revisions | [dfd-store-phase-revision.md](../../dfd-store-phase-revision.md) |

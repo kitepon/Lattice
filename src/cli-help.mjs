@@ -122,7 +122,7 @@ Write commands:
   archive export --plan <key> --to <dir> [--json]  # 1件を空か新しい<dir>へ書き出す（Storeは変えない）
   archive remove --plan <key> (--digest <digest> | --delete --before <time>) [--json]  # 書庫のファイルを消す（--digest: 写しを別に保管した / --delete: 写し無し）
   archive restore --plan <key> --from <dir> [--json]  # 書き出した写しから戻す
-  compact [--plan <key>] [--limit <n>] [--json]  # 退避済みの版のplan.json・revision.json・snapshot.jsonを、後継との差分(compact.json)だけに置き換える（既定40版まで。続きは再実行）
+  compact [--plan <key>] [--limit <n>] [--json]  # 古い版を中身を失わずに縮める。plan.json・revision.json・snapshot.jsonは後継との差分(compact.json)に、記録(journal)はgzipにする。保管庫へ移した計画も含む（1回の呼び出しで合計40版まで。moreがtrueの間は再実行）
   repair-eol --json  # Git checkoutでCRLF化された既存storeをcanonical LFへ戻し、EOL保護を追加する
   dashboard adopt --json  # 衝突したproject_idの配信元rootを現在repoへ明示的に移す
   dashboard ensure --json  # daemon生存保証の冪等入口（launchd等の周期実行向け）
@@ -362,7 +362,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
   'todo archive export': 'todo archive export --plan <key> --to <dir> [--json]  # lattice.todo_archive_export_result.v1 {plan_key, files, bytes, digest}; <dir> is empty or new',
   'todo archive remove': 'todo archive remove --plan <key> (--digest <digest> | --delete --before <time>) [--json]  # lattice.todo_archive_remove_result.v1 {outcome: removed|gone|changed}',
   'todo archive restore': 'todo archive restore --plan <key> --from <dir> [--json]  # lattice.todo_archive_restore_result.v1 {outcome: restored|present, plan_key}',
-  'todo compact': 'todo compact [--plan <key>] [--limit <n>] [--json]  # lattice.todo_compact_result.v1 {plans: [{plan_key, compacted, stopped, next_version}]}',
+  'todo compact': 'todo compact [--plan <key>] [--limit <n>] [--json]  # lattice.todo_compact_result.v1 {plans: [{plan_key, compacted, packed, stopped, next_version, archived?}], more}。--limitは1回の合計。moreがtrueの間は再実行',
   'todo waiters': 'todo waiters [--plan <key>] [--task <id>] [--open] [--json]  # lattice.todo_waiters_result.v1 {tasks: [{plan_key, task_id, waiters: [{project_id, plan_key, task_id, kind, state, state_reason, reason, since, event_digest}]}], unread: [{project_id, reason}]}; project/plan/task name the WAITING task',
   'todo waits': 'todo waits [--plan <key>] [--task <id>] [--all-charts] [--json]  # lattice.todo_waits_result.v1 {waiting: [{task_ref, status, lane, title, direct_waits, root_causes}], deadlocks: [{id, cycle, edges, affected_downstream, charts_involved}], broken_waits, unread_charts}',
   'todo blockers': 'todo blockers [--json]  # lattice.todo_blockers_result.v1 {blockers: [{plan_key, task_id, title, lane, reason, blocked_at, blocked_by, unblock_action}]}',
