@@ -1,6 +1,6 @@
 # Archive of finished trees
 
-Status: AUDITED (Eternity, CONDITIONAL_PASS @17355055; conditions A1-A9 are folded in below; plan `bug-lattice-live-write-cpu-20261229`). Owner ruling 2026-12-29: finished trees leave the working store. What to do about the size of the archived data (compaction, deletion, retention) is out of scope; BellTeam handles it as a whole later. This replaces the withdrawn L1-L4 cache amendment.
+Status: AUDITED (Eternity, CONDITIONAL_PASS @17355055; conditions A1-A8 are folded in below; A9 and the restore parts of the others fell away with the restore; plan `bug-lattice-live-write-cpu-20261229`). Owner ruling 2026-12-29: finished trees leave the working store. What to do about the size of the archived data (compaction, deletion, retention) is out of scope; BellTeam handles it as a whole later. Restoring an archived plan is out of scope too (Owner, 2026-12-29): nothing is deleted, so it can be added when it is needed. This replaces the withdrawn L1-L4 cache amendment.
 
 Owners: Store, the archive and its move (Ludmilla `bot-d93014d1`); Plan, commands and projections (Alice `bot-97f2d937`). BellTeam consumes unchanged commands (Flora `bot-7e777fe5`).
 
@@ -28,11 +28,10 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 - If every group of a chart is finished, the group finished last stays: a manifest needs at least one plan.
 - There is no age or size condition.
 
-## When (A3, A9)
+## When (A3)
 
 - Archiving is the last step of a command that finished a group, after its views, notices, pushes, relations and notes. It takes the lock again by itself, settles the pending operation receipt first, and judges the group again under the lock.
 - `lattice todo archive [--json]` moves everything already finished and publishes one manifest for the whole batch. BellTeam needs it once per chart.
-- A command that restored a group and leaves it finished archives it again as its last step.
 - A failed move never fails the command: the group is tried again by the next such command or `todo archive`.
 
 ## Where (A6, A7)
@@ -45,8 +44,8 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 
 ## Locks (A4, A5)
 
-- The move and the restore hold the Store lock, then the notes lock (the order of the git transaction), and settle the notes receipt before moving.
-- The note writer checks inside its lock that the plan is in the working store; if not, it releases, restores the group and tries again.
+- The move holds the Store lock, then the notes lock (the order of the git transaction), and settles the notes receipt before moving.
+- The note writer checks inside its lock that the plan is in the working store; if not, it answers that the plan is archived.
 - A reader without the lock that misses a file reads the manifest again and retries if its digest changed. Only an unchanged manifest makes a missing file an error.
 - A reader never finishes a rename. It looks for the plan in both places; only a lock holder repairs.
 
@@ -62,7 +61,7 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 | `display history` | index, then the plans of the page asked for |
 | Gantt and the full `display read` lists | working store only; archived work is in `display history` |
 | `todo verify` | only with `--archive`; without it the result says how many plans it did not check |
-| `reopen`, `phase reopen`, `plan revise`, a new edge or note on an archived plan | restores the group first, then runs |
+| any write to an archived plan (`reopen`, `phase reopen`, `plan revise`, `todo add`, a note, a new edge on a waiting task) | index only; nothing is written, and the answer says the plan is archived and that follow-up work goes into a new plan |
 | `plan create` with an archived key | index only; refused as an existing key, as today |
 
 An index that is missing or unreadable answers `unread`, never `missing`: missing reads as gone and would stop blocking. The next lock holder rebuilds it. Command names and exit codes stay the same. A result gains `archived: true` where it shows an archived plan.
@@ -78,7 +77,6 @@ flowchart LR
   Daily["daily commands"] --> Work[("working store")]
   Look["show / history / connections"] --> Work
   Look --> Index[("archive index")] --> Arch[("archived plan")]
-  Re["reopen / revise / note / edge"] --> Restore["restore the group"] --> Work
 ```
 
 ## State table (per plan)
@@ -91,29 +89,25 @@ Every repair is done by the next lock holder.
 | working | a target folder already exists | working | nothing changes; the result names the plan |
 | moving, still in the manifest | crash | working | `archive.json` is removed; nothing had moved |
 | moving, out of the manifest | crash, or a rename fails (open file on Windows) | archived | readers find the plan where it still is; the lock holder repeats the rename, each skipped if already done |
-| archived | `reopen`, `revise`, new edge or note | restoring | `archive.json` says restoring, folders renamed back, manifest published, `archive.json` removed |
-| restoring, not in the manifest | crash or a failed rename | working | the restore is finished from `archive.json` |
-| restoring, already in the manifest | crash | working | only `archive.json` is removed |
-| archived | restore while the working store has the same key (an older version created it) | archived | neither is overwritten; the command answers that the key exists twice |
 | archived | `show`, `history`, connection | archived | read only |
 | any | index or summary missing or unreadable | rebuilt | from the `archive.json` files and the plans |
 
 ## Named protections
 
 - Data loss: rename only, never delete; the descriptor precedes the manifest change; the Store and notes locks cover all four steps.
-- Overwriting: an existing target folder stops that group's move, and a duplicate key stops a restore. Both leave every plan readable, and a later command tries again.
+- Overwriting: an existing target folder stops that group's move; the plans stay readable in the working store.
 
 ## Compatibility
 
-0.137.1 reads and writes the working store of an archived chart but cannot show archived plans, and reads a connection to one as gone. `lattice todo archive --restore-all` puts everything back before a rollback.
+0.137.1 reads and writes the working store of an archived chart but cannot show archived plans, and reads a connection to one as gone.
 
 ## Acceptance
 
 - On a copy of the live charts root: `todo archive` completes on every chart; start, done, retract, declare and note each finish under 5 s with 8 concurrent readers.
 - `status` and `display read --open` give the same open tasks, startable tasks, waits and closed totals before and after; every surface that prints connections and `cross_plan_findings` give the same answers.
-- An archived task can be shown and reopened, and history lists the same finished tasks as before.
+- An archived task can be shown, a write to it changes nothing and says it is archived, and history lists the same finished tasks as before.
 - A chart whose plans are all finished; a chart where a finished plan references a finished task of an open plan (A1).
 - Readers looping during `todo archive` never fail; a note written during a move is kept.
 - `--commit-store` followed by a fresh clone keeps the archive.
 - 0.137.1 runs status, start and done on an archived chart.
-- A process killed after each step of the move and of the restore recovers on the next write with no plan lost.
+- A process killed after each step of the move recovers on the next write with no plan lost.

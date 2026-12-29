@@ -15,7 +15,7 @@ The [read performance flow](dfd-store-read-perf.md) owns Store per-process membe
 memoization, cross-process derived closed-member caching, and Plan CLI single-command
 Store read reuse.
 The [archive flow](dfd-store-archive.md) (audited, not yet implemented) owns moving finished trees out of
-the working Store, the archive index, and restoring them.
+the working Store, and the archive index.
 The [runtime flow](dfd-runtime-hold-resume.md) owns hold/source-commit/limited
 refactor/affected recompile/resume, claim-7–10 traces, Runtime lock recovery
 transitions and the proposed supervisor service boundary. Current behavior and
