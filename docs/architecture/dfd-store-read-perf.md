@@ -123,6 +123,62 @@ flowchart LR
 | `Loaded` | End of `readTodoStoreView` + (`!dirty` or `persistReceipts === false`) | `Loaded` | No disk write |
 | Any | Store write commits (`appendTodoEvent`, revision, plan-scoped append, etc.) | `Invalidated` | Clear/evict `repoRoot` in-process member memo; next read observes fresh `manifest.json` + `lstat` identities |
 
+## Amendment 2026-12-29: live write cost after 0.137.1
+
+Status: PROPOSED (plan `bug-lattice-live-write-cpu-20261229`). Where this section differs from the text above, this section wins once audited; the implementing change folds it into the sections above.
+
+### Evidence (copy of the live `bellteam` chart: 821 plans, 794 closed; BellTeam module env; CPU profile and per-read trace)
+
+| Command | Wall alone | Wall with 8 concurrent readers | CPU-s alone -> with readers |
+|---|---|---|---|
+| `todo start` | 6.9-10.3 s | 12.8 s | 9.2 -> 13.6 |
+| `todo retract` | 6.4 s | 19.9 s | 8.8 -> 18.4 |
+| `todo done` | 9.5 s | not measured | 12.2 |
+| `witness declare` | 6.5 s | not measured | 8.7 |
+| `todo note` | 1.7-2.1 s | 3.3 s | 3.0 -> 3.9 |
+
+1. Closed members serialize to 67 MB (16 MB of it is `revision`, whose `desired_plan` repeats `plan`). Under the 16 MiB total cap only 613 of 794 fit, so 208 members (181 closed, 27 open) are read in full by every process, and the 181 are stringified in each pass only to be rejected.
+2. Every own write drops the whole in-process memo, so the post-write read repeats the same 208 full reads (about 0.9 s).
+3. `readTodoExternalTasks` reads every chart named by any external edge. The live chart has 172 edges to 27 charts, but only 3 edges (1 chart) lead to an unfinished task. Each chart is read twice (stable read), 54 reads per view, 1.1-1.7 s.
+4. One command builds the readiness graph 6-9 times and the status graph and notices 2-3 times; the wait-graph update parses its 6 MB index twice (0.6-1.0 s).
+
+Control: caps widened and the memo kept, nothing else changed: `note` 1.72 -> 0.96 s, `retract` 6.4 -> 4.2 s. The 0.137.1 benchmark missed all four: its synthetic plans were small, had no revisions and no external edges.
+
+### Changes
+
+| Id | Owner | Change | Kept invariant |
+|---|---|---|---|
+| L1 | Store | Closed-cache caps: member 16 MiB, total 128 MiB uncompressed, file 32 MiB. An entry omits `revision.desired_plan` when it equals `plan` and hydration restores it. Lines stay as bytes and are decoded only on a hit. A member over a cap leaves a small `too large` entry (plan key, identity), so an unchanged one is not serialized again. | Identity check, fingerprint, fail-open and size bounds as above. A cap is a miss, never a refusal. `verifyHistory` bypasses everything. |
+| L2 | Store | A write drops only the memo entries of the plans it wrote; a write that cannot name them drops all, as today. | Every memo hit already re-observes the member identity (descriptor plus `lstat` of every file), so another process's write still misses. The target of a write is still read through `bypassCachePlanKeys`. |
+| L3 | Plan | A readiness view reads only the charts of external edges whose waiting (`to`) task is unfinished. A command that shows one task's prerequisites also reads the charts of that task. `todo verify` and the chart audit keep reading all edges. | A finished task has no readiness to compute. After `reopen` the post-write view sees the task unfinished and reads its charts. An unread edge is never reported as missing or unreadable. |
+| L4 | Plan | One command computes readiness, status graph and notices once per Store view and passes them on (join briefing, notices, push, wait slice). The wait-graph update answers alerts from the index it just wrote. | SW-4: nothing computed before the write is used after it. The index swap stays under the leaf lock. |
+
+### Data flow of one write
+
+```mermaid
+flowchart LR
+  Pre["pre-write view (1 Store read)"] --> ExtA["external charts of unfinished edges only (L3)"] --> ProjA["readiness + status + notices, once (L4)"]
+  ProjA --> W["locked write; target plan read in full"]
+  W --> Evict["drop memo of written plans only (L2)"]
+  Evict --> Post["post-write view: unchanged members from memo after identity check"]
+  Post --> ProjB["readiness + status + notices, once (L4)"] --> Push["push to waiters"] --> WG["wait graph: swap own slice, answer from the written index"]
+```
+
+### State table (deltas)
+
+| State | Event | Next | Guarantee |
+|---|---|---|---|
+| `Loaded` | closed member over a cap | `Loaded` + `too large` entry | Read in full, not serialized again until its identity changes |
+| `Loaded` | `too large` entry with another identity | `CacheMiss` | Judged again from the start |
+| Memo filled | own write names its plans | those entries dropped | The others are served only after an identity match |
+| Memo filled | own write cannot name its plans | memo empty | As 0.137.1 |
+| any | process ends or restarts | `Cold` | The cache file is derived; deleting it costs one slow read |
+
+### Acceptance (on a copy of the live store, never a synthetic one)
+
+- `start`, `done`, `retract`, `declare` and `note` each finish under 5 s wall with 8 concurrent readers (`charts source` x2, `charts list` x2, `todo display read` x2, `session-context`, `todo show`).
+- Results equal 0.137.1 on the same copy apart from times, event digests and result digests.
+
 ## Guards Check (`SECTION guards`)
 
 - **Zero new refusals or stops**: Every cache check, size cap, fingerprint check, or I/O error fails open to the existing full Store read.
