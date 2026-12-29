@@ -1,88 +1,118 @@
 # Archive of finished trees
 
-Status: PROPOSED (plan `bug-lattice-live-write-cpu-20261229`). Owner ruling 2026-12-29: finished trees leave the working store. This replaces the withdrawn L1-L4 cache amendment.
+Status: AUDITED (Eternity, CONDITIONAL_PASS @17355055; conditions A1-A9 are folded in below; plan `bug-lattice-live-write-cpu-20261229`). Owner ruling 2026-12-29: finished trees leave the working store. What to do about the size of the archived data (compaction, deletion, retention) is out of scope; BellTeam handles it as a whole later. This replaces the withdrawn L1-L4 cache amendment.
 
 Owners: Store, the archive and its move (Ludmilla `bot-d93014d1`); Plan, commands and projections (Alice `bot-97f2d937`). BellTeam consumes unchanged commands (Flora `bot-7e777fe5`).
 
 ## Evidence
 
-Copy of the live charts root (251 charts, 3,300 plans, 6.4 GB). The `bellteam` chart has 821 plans, 794 of them closed; 5.1 GB is one closed plan's old versions. Every command reads all 821 plans, and every readiness view reads 27 other charts in full.
+Copy of the live charts root (251 charts, 3,300 plans, 6.4 GB). The `bellteam` chart has 821 plans, 794 of them closed; 5.1 GB is one closed plan's old versions. Every command reads all 821 plans, and every readiness view reads 27 other charts in full. Earlier narrowing did not reach the Store: `display read --open` (0.113.0) limits what is returned, and the closed-member cache (0.137.1) makes finished plans cheaper to read. Both still read every plan.
 
-Earlier narrowing did not reach the Store: `display read --open` (0.113.0) limits what is returned to open trees, and the closed-member cache (0.137.1) makes finished plans cheaper to read. Both still read every plan.
-
-Prototype: the same copy with finished plans removed from the manifests and folders, product code unchanged (0.137.1). 30 plans stay in `bellteam`; the root shrinks to 329 MB.
+Prototype: the same copy with the groups defined below removed from the manifests and folders, product code unchanged (0.137.1). `bellteam` keeps 84 plans, the whole root 409, and the root shrinks to 335 MB.
 
 | Command | 0.137.1, alone | 0.137.1, 8 readers | Archived, 8 readers |
 |---|---|---|---|
-| `todo start` | 6.9-10.3 s | 12.8 s | 0.8-1.3 s |
-| `todo done` | 9.5 s | not measured | 0.9 s |
+| `todo start` | 6.9-10.3 s | 12.8 s | 0.9-1.5 s |
+| `todo done` | 9.5 s | not measured | 1.0 s |
 | `todo retract` | 6.4 s | 19.9 s | 0.9 s |
-| `witness declare` | 6.5 s | not measured | 0.5 s |
-| `todo note` | 1.7-2.1 s | 3.3 s | 0.4 s |
+| `witness declare` | 6.5 s | not measured | 0.8 s |
+| `todo note` | 1.7-2.1 s | 3.3 s | 0.5 s |
 
-The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches 18.4.
+The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches 18.4. The prototype has no archive index, so the product adds the cost of reading it. 0.137.1 ran `status` and `todo verify` normally with an extra `.lattice/todo/archive/` folder present.
 
-## Contract
+## What moves (A1, A2, A8)
 
-**What moves.** A plan moves when it is closed (`isClosedTodoMember`: every task done or retired, no open Phase) and no unfinished task of the chart is connected to it, directly or through other closed plans of the same tree. A tree with any unfinished task stays whole. There is no age or size condition.
+- Plans are joined into groups by every live reference inside the chart, whatever the state of the tasks: hard dependency, join, phase acceptance, plan-scoped edge.
+- A group moves when every plan in it is finished: closed (`isClosedTodoMember`), no pending audit (including the implicit one of a phaseless plan) and no pending structure finalization. A group with one open plan stays whole, so no reference dangles and no tree is split, for older versions too.
+- If every group of a chart is finished, the group finished last stays: a manifest needs at least one plan.
+- There is no age or size condition.
 
-**When.** The write that finishes the last task or Phase of a tree moves the tree after its own commit, under the same store lock. `lattice todo archive [--json]` moves everything already finished; BellTeam needs it once per chart. A failed move never fails the write that triggered it: the plan stays in the working store and the next such write or `todo archive` tries again.
+## When (A3, A9)
 
-**Where.** `.lattice/archive/plans/<plan_key>/` (the whole plan folder with its retained versions) and `.lattice/archive/notes/<plan_key>/`, moved by rename on the same file system. Nothing is deleted or rewritten. `.lattice/archive/index.json` holds, per plan, the manifest descriptor and what other readers ask about a finished plan: title, goal, finish time, and per task its state, title, content digest and last event.
+- Archiving is the last step of a command that finished a group, after its views, notices, pushes, relations and notes. It takes the lock again by itself, settles the pending operation receipt first, and judges the group again under the lock.
+- `lattice todo archive [--json]` moves everything already finished and publishes one manifest for the whole batch. BellTeam needs it once per chart.
+- A command that restored a group and leaves it finished archives it again as its last step.
+- A failed move never fails the command: the group is tried again by the next such command or `todo archive`.
 
-**Who reads it.**
+## Where (A6, A7)
 
-| Reader | Working store | Archive |
-|---|---|---|
-| every write, `status`, `session-context`, `charts source`, `charts list`, `display read`, wait graph | yes | never |
-| external edge or 接続 to a task that is not in the working store | yes | index only |
-| `todo show`, `plan show`, `note list` naming an archived plan | yes | that plan only |
-| `display history` | yes | index, then the plans of the page asked for |
-| `todo verify` | yes | only with `--archive` |
-| `reopen`, `phase reopen`, `plan revise`, a new edge or note on an archived plan | yes | restores the plan's tree first, then runs |
-| `plan create` with an archived key | yes | index only; refused as an existing key, as today |
+- `.lattice/todo/archive/plans/<plan_key>/` (the whole plan folder with its retained versions) and `.lattice/todo/archive/notes/<plan_key>/`, moved by rename on the same file system. This is inside the commit, rollback and path-check scope of `--commit-store`. Nothing is deleted or rewritten.
+- `archive.json` in the plan's own folder holds the manifest descriptor and the move state. It is the source of truth and travels with the rename.
+- `.lattice/todo/archive/index.json` is derived from those files and the plans. Per plan: title, goal, finish time; per task: state, title, content digest, last event, `tree_id`, and the connections it waits on.
+- `.lattice/todo/archive/summary.json` is derived too: closed tree and task totals and the last activity, so `display read` need not parse the index.
+- Files kept by plan key elsewhere (relations, splits, structure, notices) stay where they are and are read by key as today.
 
-Command names, result schemas and exit codes stay the same. A result gains `archived: true` where it shows an archived plan.
+## Locks (A4, A5)
+
+- The move and the restore hold the Store lock, then the notes lock (the order of the git transaction), and settle the notes receipt before moving.
+- The note writer checks inside its lock that the plan is in the working store; if not, it releases, restores the group and tries again.
+- A reader without the lock that misses a file reads the manifest again and retries if its digest changed. Only an unchanged manifest makes a missing file an error.
+- A reader never finishes a rename. It looks for the plan in both places; only a lock holder repairs.
+
+## Who reads it
+
+| Reader | Archive |
+|---|---|
+| every write, `status`, `session-context`, `charts source`, `charts list`, wait graph | never |
+| `display read` | summary only: its `closed` totals and last activity include archived work |
+| external edge or 接続 to a task that is not in the working store, `connect condition add` naming one, and the list of tasks waiting on a target (both directions) | index only; the answer equals a full read (state, reason, content digest) |
+| the before/after comparison of connections | a plan that left the view but is in the index is archived, never `target_removed` |
+| `todo show`, `plan show`, `note list` naming an archived plan | that plan only |
+| `display history` | index, then the plans of the page asked for |
+| Gantt and the full `display read` lists | working store only; archived work is in `display history` |
+| `todo verify` | only with `--archive`; without it the result says how many plans it did not check |
+| `reopen`, `phase reopen`, `plan revise`, a new edge or note on an archived plan | restores the group first, then runs |
+| `plan create` with an archived key | index only; refused as an existing key, as today |
+
+An index that is missing or unreadable answers `unread`, never `missing`: missing reads as gone and would stop blocking. The next lock holder rebuilds it. Command names and exit codes stay the same. A result gains `archived: true` where it shows an archived plan.
 
 ## Data flow
 
 ```mermaid
 flowchart LR
-  Write["write commits (Store)"] --> Fin{"tree finished?"}
+  Cmd["command: commit, views, notices, pushes, notes"] --> Fin{"group finished?"}
   Fin -- no --> End["result"]
-  Fin -- yes --> Idx["1. index entry: moving"] --> Man["2. manifest without the plans"] --> Ren["3. rename folders into the archive"] --> Ok["4. index entry: archived"] --> End
+  Fin -- yes --> Lock["Store lock, notes lock, settle receipts, judge again, check target folders"]
+  Lock --> Desc["1. archive.json in each plan folder: moving"] --> Man["2. manifest without the group"] --> Ren["3. rename plan and notes folders"] --> Ok["4. archive.json: archived; index and summary"] --> End
   Daily["daily commands"] --> Work[("working store")]
-  Look["show / history / external edge"] --> Work
+  Look["show / history / connections"] --> Work
   Look --> Index[("archive index")] --> Arch[("archived plan")]
-  Re["reopen / revise"] --> Restore["restore the tree"] --> Work
+  Re["reopen / revise / note / edge"] --> Restore["restore the group"] --> Work
 ```
 
 ## State table (per plan)
 
+Every repair is done by the next lock holder.
+
 | State | Event | Next | Guarantee |
 |---|---|---|---|
-| working | its tree finishes, or `todo archive` | moving | the index entry with the descriptor is on disk before the manifest changes |
-| moving, still in the manifest | crash, then the next locked write | working | the entry is dropped; nothing had moved |
-| moving, out of the manifest | crash, then the next locked write or an archive read | archived | the renames are finished; each is skipped if already done |
-| archived | `reopen`, `revise`, new edge or note | restoring | entry marked restoring, folders renamed back, manifest published, entry dropped |
-| restoring | crash, then the next locked write | working | the restore is finished from the entry's descriptor |
-| archived | `show`, `history`, external edge | archived | read only |
-| any | index missing or unreadable | rebuilt | rebuilt from the archived folders; daily commands do not need it |
+| working | its group finishes, or `todo archive`, and no target folder exists | moving | `archive.json` is on disk before the manifest changes |
+| working | a target folder already exists | working | nothing changes; the result names the plan |
+| moving, still in the manifest | crash | working | `archive.json` is removed; nothing had moved |
+| moving, out of the manifest | crash, or a rename fails (open file on Windows) | archived | readers find the plan where it still is; the lock holder repeats the rename, each skipped if already done |
+| archived | `reopen`, `revise`, new edge or note | restoring | `archive.json` says restoring, folders renamed back, manifest published, `archive.json` removed |
+| restoring, not in the manifest | crash or a failed rename | working | the restore is finished from `archive.json` |
+| restoring, already in the manifest | crash | working | only `archive.json` is removed |
+| archived | restore while the working store has the same key (an older version created it) | archived | neither is overwritten; the command answers that the key exists twice |
+| archived | `show`, `history`, connection | archived | read only |
+| any | index or summary missing or unreadable | rebuilt | from the `archive.json` files and the plans |
 
 ## Named protections
 
-- Data loss: rename only, never delete; the entry precedes the manifest change; the store lock covers all four steps.
-- Overwriting: a target folder that already exists stops that plan's move and leaves it in the working store.
-- No new refusal is added for users.
+- Data loss: rename only, never delete; the descriptor precedes the manifest change; the Store and notes locks cover all four steps.
+- Overwriting: an existing target folder stops that group's move, and a duplicate key stops a restore. Both leave every plan readable, and a later command tries again.
 
 ## Compatibility
 
-A manifest with fewer plans is valid for older versions: 0.137.1 can read and write the working store but cannot show archived plans. `lattice todo archive --restore-all` puts everything back before a rollback that needs them.
+0.137.1 reads and writes the working store of an archived chart but cannot show archived plans, and reads a connection to one as gone. `lattice todo archive --restore-all` puts everything back before a rollback.
 
 ## Acceptance
 
 - On a copy of the live charts root: `todo archive` completes on every chart; start, done, retract, declare and note each finish under 5 s with 8 concurrent readers.
-- A connection to an archived task gives the same state, reason and target content digest as a full read, on every surface that prints connections; `cross_plan_findings` keep the same totals. An edge the reader could not resolve is never shown as open because its target was archived.
-- Unfinished work is unchanged: `status` and `display read --open` give the same open tasks, startable tasks and waits before and after.
+- `status` and `display read --open` give the same open tasks, startable tasks, waits and closed totals before and after; every surface that prints connections and `cross_plan_findings` give the same answers.
 - An archived task can be shown and reopened, and history lists the same finished tasks as before.
-- A process killed after each of the four steps recovers on the next write with no plan lost.
+- A chart whose plans are all finished; a chart where a finished plan references a finished task of an open plan (A1).
+- Readers looping during `todo archive` never fail; a note written during a move is kept.
+- `--commit-store` followed by a fresh clone keeps the archive.
+- 0.137.1 runs status, start and done on an archived chart.
+- A process killed after each step of the move and of the restore recovers on the next write with no plan lost.
