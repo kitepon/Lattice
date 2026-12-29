@@ -1,6 +1,6 @@
 # Store Read Performance & Per-Command Store Reuse
 
-Status: PROPOSED (plan `bug-lattice-read-perf-01371-20261229`, target release `@quolu/lattice@0.137.1`).
+Status: AUDITED (Eternity `CONDITIONAL_PASS`, SW-1..SW-4 incorporated; plan `bug-lattice-read-perf-01371-20261229`, target release `@quolu/lattice@0.137.1`).
 Owners: Store (`src/todo-store-*.mjs`, `src/todo-verified-receipts.mjs`) — Ludmilla (`bot-d93014d1`); Plan/lifecycle CLI (`src/todo-cli*.mjs`, `src/todo-wait-graph.mjs`, `src/todo-function-split.mjs`) — Alice (`bot-97f2d937`); Coordinator & benchmark acceptance — Snow White (`bot-fc291ae4`).
 
 ## Primary Evidence (Root Cause)
@@ -58,22 +58,25 @@ flowchart TD
 
 #### Store Invalidation & Correctness Invariants
 
-1. **Member identity tuple** (used for both in-process member memo and cross-process closed-member cache):
-   - `validator_fingerprint`: `sha256(packageJson.version + validator/store modules)` (same mechanism as `todo-verified-receipts.mjs`, extended to include `todo-store-read.mjs`, `todo-store-journal.mjs`, `todo-store-replay.mjs`). Any code change invalidates every derived entry automatically.
+1. **Member identity tuple** (used for both in-process member memo and cross-process closed-member cache; SW-3):
+   - `validator_fingerprint`: `sha256(packageJson.version + real Store implementation modules)`: `todo-contracts.mjs`, `todo-revision.mjs`, `todo-store-read.mjs`, `todo-store-journal.mjs`, `todo-store-replay.mjs`, `todo-store-evidence.mjs`, `todo-store-retained.mjs`, plus any new read-cache module (Issue #350 split `todo-store.mjs` into re-exports, so `VALIDATOR_MODULES` in `src/todo-verified-receipts.mjs` must hash the real implementation files). Any code change invalidates every derived entry automatically.
    - `descriptor_key`: `plan_key`, `active_plan_version`, `plan_ref`, `journal_ref`, `snapshot_ref`, `topology_digest`, `journal_head_digest`, `active_revision_digest ?? null`.
    - `file_identities` (`lstat({ bigint: true })` → `dev:ino:size:mtimeNs:ctimeNs`, or `-` for `ENOENT`):
      - `plan_ref`
-     - `journal_ref` (and `journal_ref + '.gz'` if absent) + `sealed/` directory identity
+     - `revision.json` (`path.posix.join(path.posix.dirname(descriptor.plan_ref), 'revision.json')`, `'-'` when absent — required for `v2`/`v4` genesis plans and `manifest.v1`)
+     - `journal_ref` (and `journal_ref + '.gz'` if absent) + `sealed/` directory identity, and when `sealed/` exists (not `ENOENT`), sorted segment file `lstat` identities inside `sealed/`
      - `snapshot_ref`
-     - `plan_scoped` active file (`plan-scoped.jsonl`) + `plan-scoped-sealed/` directory identity
-   - Any external modification, deletion, crash-recovery tail advance (`manifest_journal_head_mismatch`), `plan_scoped` append (new `cross_plan_dependency` or coordination mode), or `snapshot.json` tamper changes at least one identity and causes an immediate cache miss → normal full read & recovery.
-2. **Closed-member eligibility for cross-process derived cache** (`.lattice/generated/store-read-cache/closed.json.gz`):
+     - `plan_scoped` active file (`plan-scoped.jsonl`) + `plan-scoped-sealed/` directory identity, and when `plan-scoped-sealed/` exists (not `ENOENT`), sorted segment file `lstat` identities inside `plan-scoped-sealed/`
+   - Any external modification, deletion, in-place edit of a sealed segment, crash-recovery tail advance (`manifest_journal_head_mismatch`), `plan_scoped` append (new `cross_plan_dependency` or coordination mode), or `snapshot.json` tamper changes at least one identity and causes an immediate cache miss → normal full read & recovery.
+2. **Closed-member eligibility, buffer safety, and live descriptor binding** (`.lattice/generated/store-read-cache/closed.json.gz`; SW-1 & SW-2):
    - A member is **closed** iff every task in `member.tasks` has status `'done'` or `'retired'`, every phase in `member.phases` is in a terminal state (`accepted`, `closed_unaudited`, or `not_required` / no open phase), and `member.snapshot_stale === false`.
-   - Only closed members whose replay passed `structuralEvidenceVerifier` and `structuralImportSourceVerifier` (or are validated with them when populating the cache, tagged `write_verified: true`) are persisted in the closed-member cache. This guarantees `readTodoStoreLocked({ forWrite: true })` can safely reuse closed cached members without weakening write-time structural checks.
-   - Each persisted closed member stores the exact fields of `loaded` (`descriptor`, `plan`, `revision`, `journal: { events }` (without raw `segments`/`activeBytes` buffers), `plan_scoped: { ref, events }` (without `activeBytes`), `snapshot`, `tasks`, `phases`, `coordination`, `plan_created_at`, `snapshot_stale: false`). Callers that need `journal.segments` or `activeBytes` (only Store write/append/verify paths for the **mutated** member) never hit a closed member's cache when mutating that member, OR `readTodoStoreLocked` bypasses the derived cache for the target `planKey` being mutated (or re-reads raw buffers only for the target member in `appendTodoEvent`).
-   - **Important**: `appendTodoEvent` / `writePlanScopedChain` / revision writers need `member.journal.activeBytes` / `segments` for the **target plan being mutated**. Therefore:
-     - Store write paths either pass `targetPlanKey` (or `requireBuffersFor: [planKey]`) to `readTodoStoreLocked`, OR closed-member cache is bypassed when `options.forWrite === true && options.requireBuffersFor?.includes(descriptor.plan_key)` (and `appendTodoEvent` passes `requireBuffersFor: [planKey]`; any other writer that does not pass `requireBuffersFor` still works because an open plan being mutated is not closed, and reopening a closed plan passes `requireBuffersFor: [planKey]`).
-     - In fact, even simpler and safer: `todo-store-write.mjs` (`appendTodoEvent` and `appendPlanScopedEvent`) passes `bypassCachePlanKeys: [planKey]` to `readTodoStoreLocked`, and any writer without `bypassCachePlanKeys` (e.g. `applyTodoRevision`, `appendAuthoredTodoPlan`, `compactTodoVersions`) bypasses the closed-member cache or only reads full buffers for its target plan.
+   - Only closed members whose replay passed `structuralEvidenceVerifier` and `structuralImportSourceVerifier` (validated with them when populating the cache, tagged `write_verified: true`) are persisted in the closed-member cache. This guarantees `readTodoStoreLocked({ forWrite: true })` can safely reuse closed cached members without weakening write-time structural checks.
+   - **SW-1 (`plan_scoped.activeBytes` & `journal` buffers on write paths)**:
+     - On a hydrated closed member, set `plan_scoped.activeBytes = Buffer.alloc(0)` **ONLY** when `plan-scoped.jsonl` was `ENOENT` (`'-'`) and `plan-scoped-sealed/` is absent; otherwise leave `plan_scoped.activeBytes = undefined` (never fake `Buffer.alloc(0)` for existing files, which would truncate history on write).
+     - Provide a Store internal helper (e.g. `ensurePlanScopedBuffers(repoRoot, member)`) that re-reads `member.plan_scoped = await readPlanScopedJournal(repoRoot, member.descriptor.journal_ref, { verify: false })` whenever `member.plan_scoped.activeBytes === undefined`, and call it before staging/writing `plan_scoped` on ANY member in `appendPlanScopedEvent`, `repairCrossPlanBindings`, `applyTodoConnectionChanges`, and `src/todo-store-import.mjs`.
+     - Pass `bypassCachePlanKeys` (so full `journal.segments` and `journal.activeBytes` are loaded from disk) for target plan(s) in `appendTodoEvent`, `applyTodoRevision`, `applyTodoRevisionSet`, `applyPhaseTodoRevision`, and `src/todo-store-import.mjs`.
+   - **SW-2 (Live `manifest.members[i]` descriptor rebinding & mutation isolation)**:
+     - `appendTodoEvent` mutates `member.descriptor.journal_head_digest` relying on `member.descriptor === store.manifest.members[i]`. On BOTH in-process member memo hits and cross-process derived cache hits, return a fresh member envelope bound to the current `manifest.members[i]` `descriptor` (`{ ...cached, descriptor, plan_scoped: { ...cached.plan_scoped, events: [...cached.plan_scoped.events] } }`), and never store a mutated member object back into the memo without fresh file-identity verification.
    - **Size & memory bounds** (protects memory/disk only; exceeding cap = cache miss, never refusal):
      - Per-member serialized size cap: `256 KiB` (oversized closed members like `bellteam-dev-added` are skipped from the derived file and read via the fast `acceptedKeys` + `canonical: false` path).
      - Total derived cache file cap: `16 MiB` uncompressed (`4 MiB` gzipped); oldest/largest evicted on write.
@@ -99,10 +102,11 @@ flowchart LR
   Notices --> Waiters["withWaiters(repoRoot, noticed, env, { store: after.store })\n(reuses after.store)"]
 ```
 
-#### Plan CLI Freshness Invariants
+#### Plan CLI Freshness Invariants (SW-4)
 
 - **Never cross the write boundary**: `before.store` is strictly pre-write and MUST ONLY be passed to pre-write checks (`unchangedTransition`, `checkDoneNote`, `splitDoneGate`, `readTodoExternalTasks`, `retireTask` pre-check, `startTask` pre-checks).
-- **Post-write reads always observe the committed state**: After `appendTodoEvent` returns, `mutate` reads at most once for `purposeChain` + `causeFields`, and `withNotices` reads `after = await openNoticeView(repoRoot, env)` once and passes `after.store` into `updateWaitGraphAfterCommit` (for the own chart slice; `touchedProjectIds` on other charts still read those other charts) and into `withWaiters`.
+- **Wait-token ordering (`withNotices -> updateWaitGraphAfterCommit`, SW-4a)**: In `withNotices`, capture `const token = await observeChartWaitToken({ repoRoot })` **BEFORE** calling `openNoticeView(repoRoot, env)`, and pass `{ store: after.store, token }` into `updateWaitGraphAfterCommit` for the own chart slice (so `swapWaitGraphChartSlice` never stamps an older `after.store` slice with a newer concurrent write's token). `touchedProjectIds` on other charts still observe their own token and read those other charts.
+- **Post-write reads always observe the committed state (SW-4b)**: After `appendTodoEvent` returns, `mutate` reads at most once for `purposeChain` + `causeFields` (and passes that post-write `store` into `withJoinBriefing` inside `startTask` so `todo start` does not perform a duplicate post-write read), and `withNotices` reads `after = await openNoticeView(repoRoot, env)` once and passes `after.store` into `updateWaitGraphAfterCommit` and into `withWaiters`.
 - **Fallback when `before` is null**: If `changesChart(argv)` is false or `openNoticeView` failed (`before === null`), each helper falls back to `await readTodoStore({ repoRoot })` as before.
 - **Unchanged no-op**: If `unchangedTransition` returns early (no write occurred), `withNotices` still runs its normal path safely (and Store's in-process memo serves it in ~1ms).
 
