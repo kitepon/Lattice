@@ -82,6 +82,7 @@ A manifest with fewer plans is valid for older versions: 0.137.1 can read and wr
 ## Acceptance
 
 - On a copy of the live charts root: `todo archive` completes on every chart; start, done, retract, declare and note each finish under 5 s with 8 concurrent readers.
+- A connection to an archived task gives the same state, reason and target content digest as a full read, on every surface that prints connections; `cross_plan_findings` keep the same totals. An edge the reader could not resolve is never shown as open because its target was archived.
 - Unfinished work is unchanged: `status` and `display read --open` give the same open tasks, startable tasks and waits before and after.
 - An archived task can be shown and reopened, and history lists the same finished tasks as before.
 - A process killed after each of the four steps recovers on the next write with no plan lost.
