@@ -15,6 +15,11 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const GATE_OSES = Object.freeze(['macos-native', 'linux-workstation', 'windows-native']);
+const GATE_JOB_NAMES = Object.freeze({
+  'macos-native': Object.freeze(['full / macos', 'full / full (macos-native)']),
+  'linux-workstation': Object.freeze(['full / linux', 'full / full (linux-workstation)']),
+  'windows-native': Object.freeze(['full / windows', 'full / full (windows-native)']),
+});
 // The PR run records what it tested in a classify step name; the jobs API returns rendered names.
 const TESTED = /^tested merge ([0-9a-f]{40}) tree ([0-9a-f]{40}) scope (full|scoped)$/u;
 
@@ -26,7 +31,8 @@ export function decideCoverage({ pushedTree, pr, run, jobs }) {
   const [, mergeSha, tree, scope] = tested;
   if (tree !== pushedTree) return { covered: false, reason: `PR #${pr} run ${run.id} tested tree ${tree}, pushed ${pushedTree}` };
   for (const os of GATE_OSES) {
-    const job = jobs.find((candidate) => candidate.name === `full / full (${os})`);
+    const names = GATE_JOB_NAMES[os];
+    const job = jobs.find((candidate) => names.includes(candidate.name));
     if (job?.conclusion !== 'success') {
       return { covered: false, reason: `PR #${pr} run ${run.id} ${os}: ${job?.conclusion ?? 'missing'}` };
     }

@@ -1,6 +1,9 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 // The full gate runs every step even after one fails, so a red suite never hides later suites' evidence.
 export const ciSteps = Object.freeze([
@@ -8,56 +11,54 @@ export const ciSteps = Object.freeze([
   'check:open-questions', 'check:reachability', 'verify:todo-store',
 ]);
 
-// OS-split macOS CI contract (kitepon/testgate docs/ci-template.md): Linux runs the full suite;
-// macos-native runs darwin-specific tests only unless PRODUCT_CI_MACOS_FULL=1.
-export const MACOS_PRODUCT_TESTS = Object.freeze([
-  'bridge-launch-agent.test.mjs',
-  'bridge-daemon.test.mjs',
-  'bridge-detached-supervisor.test.mjs',
-  'bridge-listen-rebind.test.mjs',
-  'git-process.test.mjs',
-  'hooks-cli-platform.test.mjs',
-  'runtime-conflict-cli.test.mjs',
-  'runtime-direct-os-observer.test.mjs',
-  'runtime-os-observation.test.mjs',
-  'runtime-lifecycle-lock.test.mjs',
-  'runtime-managed-supervisor.test.mjs',
-  'runtime-socket-owner.test.mjs',
-  'runtime-errors-platform.test.mjs',
-  'store-lock.test.mjs',
-  'lattice-sensor-runtime.test.mjs',
-  'integration/aishell-runtime-conflict-dogfood.integration.mjs',
-  'integration/controller-listen-race.integration.mjs',
-  'integration/hold-resume.integration.mjs',
-  'integration/hold-transform-resume.integration.mjs',
-  'integration/io-sentinel-live-run.integration.mjs',
-  'integration/prediction-excess-is-not-a-conflict.integration.mjs',
-  'integration/runtime-adapter-cli.integration.mjs',
-  'integration/runtime-driver-state.integration.mjs',
-]);
+function partitionMacosTests(entries) {
+  const productTests = [];
+  const sensorTests = [];
+  for (const entry of entries) {
+    if (entry.startsWith('test/')) productTests.push(entry.slice('test/'.length));
+    else if (entry.startsWith('sensor/')) sensorTests.push(entry.slice('sensor/'.length));
+    else throw new Error(`Unsupported .testgate-mac.json test path: ${entry}`);
+  }
+  return {
+    productTests: Object.freeze(productTests),
+    sensorTests: Object.freeze(sensorTests),
+  };
+}
 
-export const MACOS_SENSOR_TESTS = Object.freeze([
-  '__tests__/atomic-write-symlink.test.ts',
-  '__tests__/concurrent-locking.test.ts',
-  '__tests__/daemon-manager.test.ts',
-  '__tests__/daemon-socket-fallback.test.ts',
-  '__tests__/daemon-pid-reuse.test.ts',
-  '__tests__/kernel-swift-parity.test.ts',
-  '__tests__/readonly-project.test.ts',
-  '__tests__/resolver-pool-sizing.test.ts',
-  '__tests__/swift-objc-bridge.test.ts',
-  '__tests__/watcher.test.ts',
-]);
+// OS-split macOS CI contract (kitepon/testgate docs/mac-ci-intake-gate.md):
+// .testgate-mac.json (or PRODUCT_CI_MAC_SCOPE_JSON from classify) is the single source of truth.
+export function loadMacosScope(env = process.env, manifestPath = path.join(repoRoot, '.testgate-mac.json')) {
+  const raw = env.PRODUCT_CI_MAC_SCOPE_JSON?.trim()
+    ? JSON.parse(env.PRODUCT_CI_MAC_SCOPE_JSON)
+    : JSON.parse(readFileSync(manifestPath, 'utf8'));
+  if (raw?.mode === 'override-full') {
+    return { mode: 'override-full', productTests: Object.freeze([]), sensorTests: Object.freeze([]) };
+  }
+  if (!Array.isArray(raw?.tests)) {
+    throw new Error('Invalid macOS scope manifest: tests must be an array');
+  }
+  return { mode: raw.mode ?? 'narrowed', ...partitionMacosTests(raw.tests) };
+}
+
+const DEFAULT_MACOS_SCOPE = loadMacosScope({});
+export const MACOS_PRODUCT_TESTS = DEFAULT_MACOS_SCOPE.productTests;
+export const MACOS_SENSOR_TESTS = DEFAULT_MACOS_SCOPE.sensorTests;
 
 export function isMacosNarrow(platform = process.platform, env = process.env) {
-  return platform === 'darwin' && env.PRODUCT_CI_MACOS_FULL !== '1';
+  if (platform !== 'darwin' || env.PRODUCT_CI_MACOS_FULL === '1') return false;
+  if (env.PRODUCT_CI_MAC_SCOPE_JSON?.trim()) {
+    const parsed = JSON.parse(env.PRODUCT_CI_MAC_SCOPE_JSON);
+    if (parsed?.mode === 'override-full') return false;
+  }
+  return true;
 }
 
 export function applyMacosNarrow(scope, { platform = process.platform, env = process.env } = {}) {
   if (!isMacosNarrow(platform, env)) return { ...scope, sensorTests: null, macosNarrowed: false };
-  const macSet = new Set(MACOS_PRODUCT_TESTS);
+  const macScope = loadMacosScope(env);
+  const macSet = new Set(macScope.productTests);
   const tests = scope.full
-    ? [...MACOS_PRODUCT_TESTS]
+    ? [...macScope.productTests]
     : scope.tests.filter((relative) => macSet.has(relative));
   const sensor = Boolean(scope.sensor);
   const buildSensor = sensor || tests.includes('lattice-sensor-runtime.test.mjs');
@@ -67,9 +68,9 @@ export function applyMacosNarrow(scope, { platform = process.platform, env = pro
     tests,
     sensor,
     buildSensor,
-    sensorTests: sensor ? [...MACOS_SENSOR_TESTS] : null,
+    sensorTests: sensor ? [...macScope.sensorTests] : null,
     macosNarrowed: true,
-    reason: `${scope.reason}; macOS-narrow (${tests.length} product, ${sensor ? MACOS_SENSOR_TESTS.length : 0} sensor)`,
+    reason: `${scope.reason}; macOS-narrow (${tests.length} product, ${sensor ? macScope.sensorTests.length : 0} sensor)`,
   };
 }
 

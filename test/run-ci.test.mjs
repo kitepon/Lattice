@@ -106,14 +106,15 @@ test('resolveDefaultCiBase defaults local runs to origin/main (or HEAD~1) and ho
 test('a main push skips its full gate only when a three-OS green PR run (scoped or full) tested the same tree', async () => {
   const { decideCoverage } = await import('../scripts/ci-main-coverage.mjs');
   const tree = 'a'.repeat(40);
-  const jobsFor = ({ scope = 'full', testedTree = tree, macos = 'success' } = {}) => [
+  const jobsFor = ({ scope = 'full', testedTree = tree, macos = 'success', legacy = false } = {}) => [
     { name: 'full / classify', conclusion: 'success', steps: [{ name: `tested merge ${'b'.repeat(40)} tree ${testedTree} scope ${scope}` }] },
-    { name: 'full / full (macos-native)', conclusion: macos },
-    { name: 'full / full (linux-workstation)', conclusion: 'success' },
-    { name: 'full / full (windows-native)', conclusion: 'success' },
+    { name: legacy ? 'full / full (macos-native)' : 'full / macos', conclusion: macos },
+    { name: legacy ? 'full / full (linux-workstation)' : 'full / linux', conclusion: 'success' },
+    { name: legacy ? 'full / full (windows-native)' : 'full / windows', conclusion: 'success' },
   ];
   const decide = (jobs, extra = {}) => decideCoverage({ pushedTree: tree, pr: 77, run: { id: 1 }, jobs, ...extra });
   assert.equal(decide(jobsFor()).covered, true);
+  assert.equal(decide(jobsFor({ legacy: true })).covered, true);
   assert.match(decide(jobsFor()).reason, /^covered by PR #77 run 1 \(merge b{40}, tree a{40}, full gate\)$/u);
   assert.equal(decide(jobsFor({ scope: 'scoped' })).covered, true);
   assert.match(decide(jobsFor({ scope: 'scoped' })).reason, /scoped gate\)$/u);
@@ -189,11 +190,29 @@ test('macOS CI narrows to existing darwin-specific tests only unless PRODUCT_CI_
   assert.equal(scopedSteps(ciSteps, macScopedEmpty).includes('test'), false);
   assert.equal(scopedSteps(ciSteps, macScopedEmpty).includes('test:sensor'), false);
 
-  // Explicit opt-in override restores full suite on darwin.
+  // Explicit opt-in override restores full suite on darwin (both env flag and classify override-full JSON).
   const macOverride = applyMacosNarrow(fullScope, { platform: 'darwin', env: { PRODUCT_CI_MACOS_FULL: '1' } });
   assert.equal(macOverride.full, true);
   assert.equal(macOverride.macosNarrowed, false);
   assert.equal(macOverride.sensorTests, null);
+  const macOverrideJson = applyMacosNarrow(fullScope, {
+    platform: 'darwin',
+    env: { PRODUCT_CI_MAC_SCOPE_JSON: JSON.stringify({ mode: 'override-full', tests: [] }) },
+  });
+  assert.equal(macOverrideJson.full, true);
+  assert.equal(macOverrideJson.macosNarrowed, false);
+  // PRODUCT_CI_MAC_SCOPE_JSON from classify overrides the file manifest cleanly.
+  const macFromEnv = applyMacosNarrow(fullScope, {
+    platform: 'darwin',
+    env: {
+      PRODUCT_CI_MAC_SCOPE_JSON: JSON.stringify({
+        mode: 'narrowed',
+        tests: ['test/bridge-launch-agent.test.mjs', 'sensor/__tests__/watcher.test.ts'],
+      }),
+    },
+  });
+  assert.deepEqual(macFromEnv.tests, ['bridge-launch-agent.test.mjs']);
+  assert.deepEqual(macFromEnv.sensorTests, ['__tests__/watcher.test.ts']);
 
   // On darwin, live-daemon suites (runtime-conflict-cli + integration/*.integration.mjs) split into a serial pass so daemons do not starve each other.
   const { partitionProductTestRuns } = await import('../scripts/run-product-tests.mjs');
