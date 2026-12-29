@@ -204,7 +204,10 @@ export async function compactSupersededVersions(repoRoot, member) {
 async function sweepTarget(repoRoot, planKey, archived) {
   const working = `${STORE_ROOT_REF}/plans/${planKey}`;
   const base = archived ? `${ARCHIVE_PLANS_REF}/${planKey}` : working;
-  const descriptor = archived ? (await readTodoArchiveRecord(repoRoot, base)).descriptor
+  const record = archived ? await readTodoArchiveRecord(repoRoot, base) : null;
+  // A removed plan has nothing to compact (dfd-store-offload.md).
+  if (archived && record.state !== 'archived') return null;
+  const descriptor = archived ? record.descriptor
     : (await readManifest(repoRoot)).members.find(({ plan_key: key }) => key === planKey);
   if (descriptor === undefined) return null;
   const planRef = `${base}${descriptor.plan_ref.slice(working.length)}`;
@@ -249,8 +252,8 @@ async function sweepPlan(repoRoot, planKey, { base, active, versions, previous }
       result = { stopped: 'compact_record_invalid' };
     }
     if (result.plan === undefined) {
-      // The plan was archived mid-walk: its folder moved, which says nothing about the version.
-      if (!await present(path.resolve(repoRoot, base))) walkedOut = false;
+      // The plan was archived or removed mid-walk: its files are gone, which says nothing about the version.
+      if (!await hold(() => present(path.resolve(repoRoot, base, active.plan_version)))) walkedOut = false;
       else { failure = result.stopped; stop(failure, version); }
       break;
     }

@@ -14,7 +14,8 @@
     "readTodoPlanCreatedAt and the member plan_created_at (plan creation time, immutable across plan versions)",
     "witness and task-relation artifacts",
     "readWaitGraphIndex, observeChartWaitToken, listChartsUnderRoot, swapWaitGraphChartSlice and replaceWaitGraphSlices (lattice.wait_graph.v1 index)",
-    "archive of finished plans: finishedTodoArchivePlanKeys, archiveFinishedTodoTrees, readTodoArchiveIndex, readTodoArchiveSummary, readTodoArchivedPlan, assertTodoPlanNotArchived and isOpenTree"
+    "archive of finished plans: finishedTodoArchivePlanKeys, archiveFinishedTodoTrees, readTodoArchiveIndex, readTodoArchiveSummary, readTodoArchivedPlan, assertTodoPlanNotArchived and isOpenTree",
+    "offload of archived plans: listTodoArchivedPlans, exportTodoArchivedPlan, removeTodoArchivedPlan and restoreTodoArchivedPlan"
   ],
   "uses": [
     {
@@ -35,6 +36,7 @@
     "src/todo-split-store.mjs",
     "src/todo-store-base.mjs",
     "src/todo-store-archive.mjs",
+    "src/todo-store-offload.mjs",
     "src/todo-store-cache.mjs",
     "src/todo-store-cutover.mjs",
     "src/todo-store-display.mjs",
@@ -67,6 +69,7 @@
     "test/todo-purpose-store.test.mjs",
     "test/todo-store-archive.test.mjs",
     "test/todo-store-archive-compact.test.mjs",
+    "test/todo-store-offload.test.mjs",
     "test/todo-store-display-read.test.mjs",
     "test/todo-store-plan-created-at.test.mjs",
     "test/todo-store-done-note.test.mjs",

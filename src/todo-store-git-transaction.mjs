@@ -286,7 +286,7 @@ function commitIdentity(argv) {
   };
 }
 
-async function buildDetachedCommit({ repoRoot, commonDir, headBefore, message, env }) {
+async function buildDetachedCommit({ repoRoot, commonDir, headBefore, message, env, allowEmpty }) {
   const adminDir = await mkdtemp(path.join(commonDir, 'lattice-todo-commit-'));
   const indexPath = path.join(adminDir, 'index');
   const messagePath = path.join(adminDir, 'message');
@@ -315,6 +315,7 @@ async function buildDetachedCommit({ repoRoot, commonDir, headBefore, message, e
     await git(repoRoot, ['add', '-A', '--', ...STORE_PATHS], { env: isolatedEnv });
     const changed = fields((await git(repoRoot,
       ['diff', '--cached', '--name-only', '-z', '--', ...STORE_PATHS], { env: isolatedEnv })).stdout);
+    if (changed.length === 0 && allowEmpty) return null;
     if (changed.length === 0) fail('STORE_COMMIT_NO_CHANGES', 'todo_store_mutation_changed_no_paths');
     if (changed.some((ref) => ref !== STORE_REF && !ref.startsWith(`${STORE_REF}/`))) {
       fail('STORE_COMMIT_SCOPE_VIOLATION', 'todo_store_commit_contains_outside_path', {
@@ -361,6 +362,28 @@ function receipt({ operationResult, commitSha, headBefore, changed, message }) {
   };
   result.result_digest = selfDigest(result, 'result_digest');
   return result;
+}
+
+/**
+ * The plan keys any commit of the chart's repository holds a file of, under the working or the archived folders
+ * (`archive.json` alone does not count). Empty outside a Git repository.
+ */
+export async function committedTodoPlanKeys(repoRoot, { env = process.env } = {}) {
+  const refs = ['plans', 'notes', 'archive/plans', 'archive/notes'].map((name) => `${STORE_REF}/${name}`);
+  let listed;
+  try {
+    listed = await git(repoRoot, ['log', '--all', '--no-renames', '--relative', '--name-only', '--format=', '-z', '--', ...refs],
+      { env: { ...repositoryGitEnvironment(env), LC_ALL: 'C' } });
+  } catch (error) {
+    if (/not a git repository/u.test(`${error.detail?.stderr ?? ''}${error.stderr ?? ''}${error.message}`)) return new Set();
+    throw error;
+  }
+  const keys = new Set();
+  for (const name of fields(listed.stdout)) {
+    const match = /^\n*\.lattice\/todo\/(?:archive\/)?(?:plans|notes)\/([^/]+)\/(.+)$/u.exec(name);
+    if (match !== null && match[2] !== 'archive.json') keys.add(match[1]);
+  }
+  return keys;
 }
 
 /**
@@ -438,7 +461,10 @@ export async function commitTodoStoreMutation({
       const operationResult = await action(repoRoot);
       const built = await buildDetachedCommit({
         repoRoot, commonDir, headBefore, message, env: gitEnv,
+        // An offload answer that changes nothing is a success: it comes back as without `--commit-store`, with no commit.
+        allowEmpty: argv[0] === 'archive' && ['changed', 'gone', 'present'].includes(operationResult?.outcome),
       });
+      if (built === null) return operationResult;
       commitSha = built.commitSha;
       preparedIndex = await prepareSharedIndex({ repoRoot, commitSha, env: gitEnv });
       await updateHead({ repoRoot, target, commitSha, headBefore, env: gitEnv });

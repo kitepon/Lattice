@@ -65,6 +65,10 @@ export const TODO_FLAG_SPECS = Object.freeze({
   'phase accept': Object.freeze({ known: ['plan', 'phase', 'evidence', 'message'], required: ['plan', 'phase'] }),
   'phase reject': Object.freeze({ known: ['plan', 'phase', 'evidence', 'message', 'reason'], required: ['plan', 'phase'] }),
   'phase reopen': Object.freeze({ known: ['plan', 'phase', 'reason', 'override-reason'], required: ['plan', 'phase', 'reason'] }),
+  'archive list': Object.freeze({ known: ['before', 'json'], required: [], booleans: ['json'] }),
+  'archive export': Object.freeze({ known: ['plan', 'to', 'json'], required: ['plan', 'to'], booleans: ['json'] }),
+  'archive remove': Object.freeze({ known: ['plan', 'digest', 'delete', 'before', 'json'], required: ['plan'], booleans: ['delete', 'json'] }),
+  'archive restore': Object.freeze({ known: ['plan', 'from', 'json'], required: ['plan', 'from'], booleans: ['json'] }),
   'display history': Object.freeze({ known: ['json', 'limit', 'before'], booleans: ['json'] }),
   'independence compile': Object.freeze({ known: ['plan', 'input'], required: ['plan', 'input'] }),
   'independence mode': Object.freeze({ known: ['plan', 'set', 'reason'], required: ['plan', 'set', 'reason'] }),
@@ -97,7 +101,7 @@ const TODO_SUBCOMMANDS = Object.freeze({
   phase: { names: ['status', 'review', 'accept', 'reject', 'reopen', 'close-unaudited', 'baseline'], example: 'review' },
 });
 
-const GROUP_COMMANDS = ['dependency', 'predecessor', 'connect', 'phase', 'independence', 'note', 'structure', 'function-split'];
+const GROUP_COMMANDS = ['dependency', 'predecessor', 'connect', 'phase', 'independence', 'note', 'structure', 'function-split', 'archive'];
 
 const IDENTIFIER_FLAGS = ['plan', 'task', 'phase', 'from-plan', 'from-task', 'to-plan', 'to-task'];
 
