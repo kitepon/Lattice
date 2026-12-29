@@ -90,5 +90,10 @@ async function displayConnections(repoRoot, store) {
 
 /** xchart: the Store plus its external predecessors' states; every readiness reader reads through this. */
 export async function readTodoStoreForReadiness({ repoRoot, env = process.env }) {
-  return withTodoPriorityWaits(await withTodoExternalTasks(await readTodoStore({ repoRoot }), env), { repoRoot });
+  return toReadinessView(await readTodoStore({ repoRoot }), { repoRoot, env });
+}
+
+/** The same view over a Store the caller already read. */
+export async function toReadinessView(store, { repoRoot, env = process.env }) {
+  return withTodoPriorityWaits(await withTodoExternalTasks(store, env), { repoRoot });
 }

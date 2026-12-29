@@ -4,23 +4,27 @@ import { isAuthoringPathToken, resolveTodoActor } from './todo-authoring-input.m
 import { todoSelfDigest } from './todo-contracts.mjs';
 import { appendTodoEvent, createTodoStoreWriter, projectTodoCrossPlanDependencies, readTodoStore } from './todo-store.mjs';
 import { withStartRetractionGuard } from './runtime-pull-intake.mjs';
-import { readTodoExternalTasks } from './todo-external.mjs';
+import { withTodoExternalTasks } from './todo-external.mjs';
 import { DONE_WITHOUT_MESSAGE } from './todo-cli-core.mjs';
 import { externalValidator, reopenAdvisory, terminalAuditDoneAdvisory } from './todo-cli-guidance.mjs';
 import { readEvidenceText, readTestResultInput } from './todo-cli-input.mjs';
 import { designMemoProjection } from './todo-cli-start.mjs';
-import { causeFields } from './todo-cause.mjs';
+import { causeFields, taskKindOf } from './todo-cause.mjs';
 import { derivePurposeChain, liveInPlanEdges } from './todo-purpose-chain.mjs';
 
 export async function mutate({
   repoRoot, env, planKey, taskId, kind, payload, message = null,
   advisory = null, noteContext = null, structureContext = null, featureContext = null,
   testResultRef = null, actor: carriedActor = null, externalTasks = null, note = null,
+  store = null, readAfter = null,
 }) {
+  // store is this command's pre-write read; readAfter is its one post-write read. Neither crosses the append.
+  let after = null;
+  const readPost = readAfter ?? (() => after ??= readTodoStore({ repoRoot }));
   const actor = carriedActor ?? resolveTodoActor(env);
   // xchart: start and authored done check predecessors on other charts too, read before the lock.
   const external = externalTasks ?? (kind === 'start' || (kind === 'done' && payload === 'authored')
-    ? (await readTodoExternalTasks(await readTodoStore({ repoRoot }), env)).external_tasks : []);
+    ? (await withTodoExternalTasks(store ?? await readTodoStore({ repoRoot }), env)).external_tasks ?? [] : []);
   const validator = externalValidator(external);
   const testResult = testResultRef === null ? null : await readTestResultInput(repoRoot, testResultRef);
   let eventPayload = payload;
@@ -62,7 +66,7 @@ export async function mutate({
   }
   // ADR 0208: the route from this task to the plan's goal along its live forward edges (a failed read leaves only the plan's own edges).
   const purposeChain = includesNoteContext ? derivePurposeChain(plan, event.task_id,
-    await readTodoStore({ repoRoot }).then((store) => liveInPlanEdges(store, plan), () => [])) : null;
+    await readPost().then((post) => liveInPlanEdges(post, plan), () => [])) : null;
   const result = {
     schema: includesNoteContext
       ? featureContext === null ? 'lattice.todo_mutation_result.v5' : 'lattice.todo_mutation_result.v6'
@@ -81,7 +85,8 @@ export async function mutate({
     ...(completionAdvice === null ? {} : { advice: completionAdvice }),
     ...(noteEvent === null ? {} : { note_event: noteEvent }),
     ...(['start', 'done', 'start_retracted'].includes(kind)
-      ? await causeFields({ repoRoot, store: await readTodoStore({ repoRoot }), planKey: event.plan_key, task: authoredTask }) : {}),
+      ? await causeFields({ repoRoot, store: taskKindOf(authoredTask) === 'task' ? null : await readPost(),
+        planKey: event.plan_key, task: authoredTask }) : {}),
     ...(includesNoteContext ? {
       design_memo: designMemoProjection(authoredTask),
       done_condition: authoredTask.done_condition ?? null,
@@ -181,7 +186,7 @@ export async function unchangedTransition(store, { env, planKey, taskId, kind, d
 
 /** block/unblock/done: an unchanged no-op first, else the append path. */
 export async function mutateUnlessUnchanged(options) {
-  const store = await readTodoStore({ repoRoot: options.repoRoot });
+  const store = options.store ?? await readTodoStore({ repoRoot: options.repoRoot });
   return (await unchangedTransition(store, options)) ?? options.action();
 }
 
@@ -228,8 +233,8 @@ function retireDependents(store, member, taskId) {
   return [...byKey.entries()].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)).map(([, task]) => task);
 }
 
-export async function retireTask({ repoRoot, env, planKey, taskId, reason }) {
-  const store = await readTodoStore({ repoRoot });
+export async function retireTask({ repoRoot, env, planKey, taskId, reason, store: preWrite = null }) {
+  const store = preWrite ?? await readTodoStore({ repoRoot });
   const member = store.members.find(({ descriptor }) => descriptor.plan_key === planKey);
   const state = member?.tasks.find(({ task_id: current }) => current === taskId);
   if (state === undefined) {

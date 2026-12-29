@@ -496,8 +496,8 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     } else if (flags !== null && isTodoIdentifier(flags.plan) && isTodoIdentifier(flags.task)
       && (flags['override-reason'] === undefined || (typeof flags['override-reason'] === 'string'
         && flags['override-reason'].length > 0))) {
-      action = (repoRoot) => startTask({
-        repoRoot, env, planKey: flags.plan, taskId: flags.task,
+      action = (repoRoot, { store } = {}) => startTask({
+        repoRoot, store, env, planKey: flags.plan, taskId: flags.task,
         overrideReason: typeof flags['override-reason'] === 'string' ? flags['override-reason'] : null,
       });
     }
@@ -508,13 +508,13 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
       && (flags.evidence === undefined || isAuthoringPathToken(flags.evidence))
       && (flags['test-result'] === undefined || isAuthoringPathToken(flags['test-result']))
       && (flags.note === undefined || (typeof flags.note === 'string' && flags.note.length > 0))) {
-      action = (repoRoot) => mutateUnlessUnchanged({ repoRoot, env, planKey: flags.plan, taskId: flags.task,
+      action = (repoRoot, { store } = {}) => mutateUnlessUnchanged({ repoRoot, env, store, planKey: flags.plan, taskId: flags.task,
         kind: 'done', dropped: (recorded) => doneDropped({ repoRoot, flags, recorded }),
         action: async () => {
-          if (flags.note !== undefined) checkDoneNote({ store: await readTodoStore({ repoRoot }), planKey: flags.plan, taskId: flags.task, note: flags.note });
-          await splitDoneGate({ repoRoot, planKey: flags.plan, taskId: flags.task, deps: splitDeps(repoRoot, flags.plan) });
+          if (flags.note !== undefined) checkDoneNote({ store: store ?? await readTodoStore({ repoRoot }), planKey: flags.plan, taskId: flags.task, note: flags.note });
+          await splitDoneGate({ repoRoot, store, planKey: flags.plan, taskId: flags.task, deps: splitDeps(repoRoot, flags.plan) });
           const result = await mutate({
-            repoRoot, env, planKey: flags.plan, taskId: flags.task, kind: 'done', payload: 'authored', note: flags.note ?? null,
+            repoRoot, env, store, planKey: flags.plan, taskId: flags.task, kind: 'done', payload: 'authored', note: flags.note ?? null,
             message: await doneMessage({ repoRoot, flags }),
             testResultRef: flags['test-result'] ?? null,
           });
@@ -532,14 +532,14 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
   if (action === null && argv[0] === 'retract') {
     const flags = matchFlagCommand(argv, ['retract'], TODO_FLAG_SPECS.retract);
     if (flags !== null && isTodoIdentifier(flags.plan) && isTodoIdentifier(flags.task)) {
-      action = (repoRoot) => retractStart({
-        repoRoot, env, planKey: flags.plan, taskId: flags.task, reason: flags.reason,
+      action = (repoRoot, { store } = {}) => retractStart({
+        repoRoot, store, env, planKey: flags.plan, taskId: flags.task, reason: flags.reason,
       });
     }
   } else if (argv[0] === 'block') {
     const flags = matchFlagCommand(argv, ['block'], TODO_FLAG_SPECS.block);
     if (flags !== null && isTodoIdentifier(flags.plan) && isTodoIdentifier(flags.task)) {
-      action = (repoRoot) => mutateUnlessUnchanged({ repoRoot, env, planKey: flags.plan, taskId: flags.task,
+      action = (repoRoot, { store } = {}) => mutateUnlessUnchanged({ repoRoot, env, store, planKey: flags.plan, taskId: flags.task,
         kind: 'block', dropped: reasonDropped(flags.reason), action: async () => withBlockGuidance(await mutate({
           repoRoot, env, planKey: flags.plan, taskId: flags.task,
           kind: 'block', payload: { reason: flags.reason },
@@ -560,8 +560,8 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     // 恒久除去（2026-08-29オーナー裁定）。planの形は変えず、状態遷移として工程を閉じる。
     const flags = matchFlagCommand(argv, ['retire'], TODO_FLAG_SPECS.retire);
     if (flags !== null && isTodoIdentifier(flags.plan) && isTodoIdentifier(flags.task)) {
-      action = (repoRoot) => retireTask({
-        repoRoot, env, planKey: flags.plan, taskId: flags.task, reason: flags.reason,
+      action = (repoRoot, { store } = {}) => retireTask({
+        repoRoot, store, env, planKey: flags.plan, taskId: flags.task, reason: flags.reason,
       });
     }
   } else if (argv[0] === 'update') {
@@ -573,7 +573,7 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
   } else if (argv[0] === 'unblock') {
     const flags = matchFlagCommand(argv, ['unblock'], TODO_FLAG_SPECS.unblock);
     if (flags !== null && isTodoIdentifier(flags.plan) && isTodoIdentifier(flags.task)) {
-      action = (repoRoot) => mutateUnlessUnchanged({ repoRoot, env, planKey: flags.plan, taskId: flags.task,
+      action = (repoRoot, { store } = {}) => mutateUnlessUnchanged({ repoRoot, env, store, planKey: flags.plan, taskId: flags.task,
         kind: 'unblock', action: () => mutate({
           repoRoot, env, planKey: flags.plan, taskId: flags.task,
           kind: 'unblock', payload: {},
@@ -635,7 +635,8 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     try {
       written = atomicCommit
         ? await commitTodoStoreMutation({ repoRoot, argv, action, env })
-        : await action(repoRoot);
+        // A store commit re-reads under its own locks, so it gets no pre-write Store.
+        : await action(repoRoot, { store: before?.store ?? null });
     } catch (error) {
       if (scoped()) throw error;
       if (claimsDashboard) await ensureActiveProjectDashboard({ repoRoot, env, stderr });
@@ -644,8 +645,9 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     if (claimsDashboard) await ensureActiveProjectDashboard({ repoRoot, env, stderr, written: true });
     // a7: a new 接続 edge enters the wait-graph slice now, so per-chart reads (K2/K3) name the link without scanning the root. Never throws.
     if (addsLink(argv)) await updateWaitGraphAfterCommit({ repoRoot, env });
-    const noticed = changesChart(argv) ? await withNotices(repoRoot, written, before, env) : written;
-    const result = ['done', 'retire', 'reopen'].includes(argv[0]) ? await withWaiters(repoRoot, noticed, env) : noticed;
+    const post = {};
+    const noticed = changesChart(argv) ? await withNotices(repoRoot, written, before, env, post) : written;
+    const result = ['done', 'retire', 'reopen'].includes(argv[0]) ? await withWaiters(repoRoot, noticed, env, post) : noticed;
     if (result !== null) stdout.write(`${plainVerify ? verifyVerdictLine(result) : JSON.stringify(result)}\n`);
     if (!atomicCommit && revisesPlan(argv)) await carryIndependenceAfterRevision({ cwd });
     if (!atomicCommit && ['done', 'retire'].includes(argv[0]) && typeof result?.plan_key === 'string') {

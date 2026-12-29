@@ -71,6 +71,7 @@
     "src/todo-cli-input.mjs",
     "src/todo-cli-guidance.mjs",
     "src/todo-cli-mutate.mjs",
+    "test/todo-cli-store-reuse.test.mjs",
     "src/todo-cli-start.mjs",
     "src/todo-cli-display.mjs",
     "src/todo-cli-phase.mjs",

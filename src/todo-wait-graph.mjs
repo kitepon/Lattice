@@ -378,7 +378,7 @@ export async function readWaitAlerts({ repoRoot, env = process.env, projectId })
  * Post-commit (§3): rebuild the slices of the mutated chart (and the charts a connection push touched) outside every chart lock,
  * swap them in under the leaf lock, and answer the alerts that touch this chart. Never throws: a failure is a warning.
  */
-export async function updateWaitGraphAfterCommit({ repoRoot, env = process.env, touchedProjectIds = [] }) {
+export async function updateWaitGraphAfterCommit({ repoRoot, env = process.env, touchedProjectIds = [], own = null }) {
   try {
     const { chartsRoot } = resolveWaitGraphPaths({ repoRoot, env });
     // Without a charts root there is no other chart to wait on: the one chart is answered from memory and no file is left in its worktree.
@@ -390,8 +390,10 @@ export async function updateWaitGraphAfterCommit({ repoRoot, env = process.env, 
     let warning = null;
     const targets = [{ root: repoRoot, projectId: null }, ...(chartsRoot === null ? [] : touchedProjectIds.map((projectId) => ({ root: path.join(chartsRoot, projectId), projectId })))];
     for (const target of targets) {
-      const token = await observeChartWaitToken({ repoRoot: target.root });
-      const store = await readTodoStoreReadOnly({ repoRoot: target.root });
+      // own = the caller's post-write read of this chart and the token it observed before that read.
+      const read = target.projectId === null ? own : null;
+      const token = read?.token ?? await observeChartWaitToken({ repoRoot: target.root });
+      const store = read?.store ?? await readTodoStoreReadOnly({ repoRoot: target.root });
       if (target.projectId === null) ownId = store.project_id;
       if (target.projectId !== null && store.project_id !== target.projectId) continue;
       const result = await swapWaitGraphChartSlice({ repoRoot, env, projectId: store.project_id, slice: buildChartSlice(store, { token }), recomputeGlobal });

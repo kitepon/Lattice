@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { resolveTodoActor } from './todo-authoring-input.mjs';
 import { todoSelfDigest } from './todo-contracts.mjs';
-import { TodoStoreError, applyTodoConnectionChanges } from './todo-store.mjs';
+import { TodoStoreError, applyTodoConnectionChanges, observeChartWaitToken } from './todo-store.mjs';
 import { TODO_STATUS_DISPATCH_ONLY, projectTodoStatus } from './todo-status.mjs';
 import { newTodoNotices, projectTodoNotices, waitInEffect } from './todo-notices.mjs';
 import { projectAuditNotices } from './todo-chart-audit.mjs';
@@ -85,12 +85,15 @@ async function pushToWaiters({ repoRoot, env, before, after }) {
 }
 
 /** A committed write is never undone for its notices: an unreadable projection says so and `notice list` recovers. */
-export async function withNotices(repoRoot, result, before, env) {
+export async function withNotices(repoRoot, result, before, env, postWrite = {}) {
   if (result === null || typeof result !== 'object' || typeof result.result_digest !== 'string') return result;
   let extra;
   try {
     if (before === null) throw new Error('notices_before_unreadable');
+    // Token first: a slice built from this read is never stamped with a later write's token.
+    const token = await observeChartWaitToken({ repoRoot }).catch(() => null);
     const after = await openNoticeView(repoRoot, env);
+    postWrite.store = after.store;
     const released = newTodoNotices(before.notices, after.notices);
     // a1: what this write changed in a task other charts wait on is written into those charts and their lanes are told.
     const pushed = before.store === null ? { results: [], notices: [] } : await pushToWaiters({ repoRoot, env, before: before.store, after: after.store });
@@ -103,7 +106,8 @@ export async function withNotices(repoRoot, result, before, env) {
     }), ...pushed.notices],
     ...(pushed.results.length === 0 ? {} : { connections: pushed.results }) };
     // Wait graph: non-fatal, outside the chart lock; refreshes this chart's slice and the charts the push touched.
-    const graph = await updateWaitGraphAfterCommit({ repoRoot, env, touchedProjectIds: pushed.results.map((entry) => entry.project_id).filter((id) => typeof id === 'string') });
+    const graph = await updateWaitGraphAfterCommit({ repoRoot, env,
+      own: token === null ? null : { store: after.store, token }, touchedProjectIds: pushed.results.map((entry) => entry.project_id).filter((id) => typeof id === 'string') });
     if (graph.wait_alerts !== null) extra.wait_alerts = graph.wait_alerts;
     if (graph.warning !== null) extra.wait_graph_warning = graph.warning;
   } catch (error) {

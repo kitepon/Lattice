@@ -60,10 +60,10 @@ export async function todoWaiters({ repoRoot, env, planKey = null, taskId = null
 }
 
 /** n2: a done, retire or reopen names who waits on that task (all states), so its writer sees whom the change re-judged. */
-export async function withWaiters(repoRoot, result, env) {
+export async function withWaiters(repoRoot, result, env, { store: postWrite = null } = {}) {
   if (result === null || typeof result !== 'object' || typeof result.result_digest !== 'string'
     || typeof result.plan_key !== 'string' || typeof result.task_id !== 'string') return result;
-  const store = await readTodoStoreOrNull(repoRoot);
+  const store = postWrite ?? await readTodoStoreOrNull(repoRoot);
   const fields = store === null ? { waiters: null, waiters_unavailable: 'store_missing' }
     : await waitersFields(store, env, { planKey: result.plan_key, taskId: result.task_id });
   if (!('waiters' in fields)) return result;
