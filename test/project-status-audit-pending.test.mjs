@@ -161,5 +161,5 @@ test('監査が着けばno_ready_taskへ戻る', async (context) => {
   assert.deepEqual(session.open_plans, [
     { plan_key: 'open', open_count: 2, startable_ids: ['T1', 'T2'], in_progress_ids: [] },
   ]);
-  assert.deepEqual(discovery().active_plans, [...keys].map(key => ({ plan_key: key, plan_version: 'v1' })));
+  assert.deepEqual(discovery().active_plans, [{ plan_key: 'open', plan_version: 'v1' }], 'session/status output still lists open trees only');
 });
