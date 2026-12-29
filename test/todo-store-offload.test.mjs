@@ -324,6 +324,18 @@ test('an export whose files keep changing gives up and leaves the target empty; 
   assert.equal((await remove(root, { digest })).outcome, 'changed');
 });
 
+test('remove reads the plan before it takes the locks, and the read under them decides', async (context) => {
+  const { root, kept } = await chart(context);
+  const { digest } = await exportTo(root, kept);
+  const [name] = Object.keys(await files(root)).filter((entry) => entry.startsWith('plan/'));
+  const answered = await remove(root, { digest, onProtocolStage: async (stage) => {
+    if (stage !== 'offload_read') return;
+    await start(root, 'open');
+    await writeFile(`${path.join(unit(root), name.slice('plan/'.length))}.added`, 'a later compaction');
+  } });
+  assert.equal(answered.outcome, 'changed');
+});
+
 test('a committed plan is reported as in Git', async (context) => {
   const { root } = await chart(context);
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root });

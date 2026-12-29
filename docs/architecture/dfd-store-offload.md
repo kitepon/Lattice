@@ -29,9 +29,10 @@ a person runs the command inside the project.
 **Digest.** sha256 of the canonical JSON list of `{path, bytes, sha256}`, sorted by path, for every file of the unit
 except `archive.json`. `path` starts with `plan/` (relative to `archive/plans/<key>/`) or `notes/` (relative to
 `archive/notes/<key>/`). `export.json` holds that list, the digest, the project id and the plan key. Export hashes the
-bytes it wrote into `<dir>`, never the Store's files separately, so the digest always vouches for the copy. Remove
-hashes the Store's files again under the locks, so it holds up the chart's writes for as long as it takes to read the
-plan once. Export takes no lock: a compaction during or after it makes the two
+bytes it wrote into `<dir>`, never the Store's files separately, so the digest always vouches for the copy. Remove with a digest
+reads the unit once before the locks, only to bring it into the file cache, and hashes it again under the locks: that
+second read alone decides the answer, and writes wait for it, not for the first read from disk. `--delete` compares no
+digest and takes only the files' sizes. Export takes no lock: a compaction during or after it makes the two
 differ, remove answers `changed`, and the host exports again. An export that finds a listed file gone while the plan is
 still `archived` empties `<dir>` and starts over, three times at most, then exits with `ARCHIVE_EXPORT_UNSTABLE`.
 

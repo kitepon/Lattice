@@ -199,6 +199,10 @@ export async function removeTodoArchivedPlan({ repoRoot, planKey, digest, delete
   const stage = async (name) => { if (onProtocolStage) await onProtocolStage(name); };
   await archivedRecord(root, planKey);
   const inGit = (await committedTodoPlanKeys(root)).has(planKey);
+  // The first read of a large plan from disk takes longer than writers wait, so read it once before the locks. This only
+  // warms the file cache: the check under the locks reads again and alone decides the answer.
+  if (!deleteWithoutCopy) for (const { file } of await unitFiles(root, planKey)) await readFile(file).catch(gone);
+  await stage('offload_read');
   return locked(root, async (assertHeld) => {
     const record = await archivedRecord(root, planKey);
     const answer = (outcome, more = {}) => ({ outcome, plan_key: planKey, in_git: inGit, ...more });
@@ -209,6 +213,7 @@ export async function removeTodoArchivedPlan({ repoRoot, planKey, digest, delete
     if (record.state === 'archived') {
       const files = [];
       for (const { path: name, file } of await unitFiles(root, planKey)) {
+        if (deleteWithoutCopy) { files.push({ bytes: (await lstat(file)).size }); continue; }
         const bytes = await readFile(file);
         files.push({ path: name, bytes: bytes.length, sha256: sha256Bytes(bytes) });
       }
