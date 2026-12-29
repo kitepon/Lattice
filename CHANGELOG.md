@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.140.0 — 2026-12-30
+
+A finished plan can leave the disk and come back: four commands over one archived plan ([dfd-store-offload.md](docs/architecture/dfd-store-offload.md)). Nothing runs by itself, and a chart where none of them is used keeps the same files. Upgrade every seat to 0.140.0 before a host calls `todo archive remove`: earlier versions refuse the `archive.json` it writes as made by a newer Lattice.
+
+- **Commands:**
+  - `lattice todo archive list [--before <time>]` lists the archived plans whose files are here, with size, finish time and whether Git holds a copy.
+  - `todo archive export --plan <key> --to <dir>` copies one plan with its notes and returns a digest of the copy. The Store is not changed.
+  - `todo archive remove --plan <key> --digest <digest>` removes the files once the Store still holds exactly the exported bytes. `--delete --before <time>` removes them without a copy.
+  - `todo archive restore --plan <key> --from <dir>` takes the export back after checking every file.
+- **While a plan is away:** connections, the history list and an index rebuild work as before. `todo show`, `plan show`, `todo note list`, a new connection to the plan and a runtime re-intake answer `PLAN_STORED_ELSEWHERE` or `PLAN_DELETED`; `display history` marks its rows with `stored`; `todo verify --archive` counts such plans in `archived_not_here`.
+- **Interrupted commands:** a removal or restore cut short at any step ends in a defined state. The next write finishes a removal; a restore can be run again.
+- **Limits:** removal does not rewrite Git history (`in_git: true` says that a copy remains there). `restore --commit-store` holds up the chart's other writes for the whole copy; a plain restore does not.
+
 ## 0.139.0 — 2026-12-30
 
 Lossless compaction reaches archived plans and the sealed journal files it used to leave plain. No Store schema or exit-code change. Upgrade every seat to 0.139.0 before writing new revisions or running `todo compact` on a shared chart: the 0.139.0 successor-write hook also packs sealed segments, and 0.138 reads added-by, created-at, created-by, carried-block reasons and rebinds through a packed sealed segment as unknown (and fails old-version operation receipt checks) while reading active versions unchanged.

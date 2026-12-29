@@ -117,7 +117,7 @@ Read commands:
 
 Write commands:
   notice ack --lane <lane> --notice <id>[,<id>...] [--json]  # 届けた知らせに印を付ける（閉じた知らせはclosedで返す）
-  archive [--json]  # 終わった工程表(開いた木の工程・未監査・未確定の構造を持たず、残る工程表と繋がっていないもの)を作業用の置き場から書庫へ移す(消さない。戻す操作は無い)。done などの後にも自動で移る
+  archive [--json]  # 終わった工程表(開いた木の工程・未監査・未確定の構造を持たず、残る工程表と繋がっていないもの)を作業用の置き場から書庫へ移す(消さない。作業用の置き場へ戻す操作は無い)。done などの後にも自動で移る
   archive list [--before <time>] [--json]  # 書庫にファイルがある工程表。<time>はオフセット付きISO 8601
   archive export --plan <key> --to <dir> [--json]  # 1件を空か新しい<dir>へ書き出す（Storeは変えない）
   archive remove --plan <key> (--digest <digest> | --delete --before <time>) [--json]  # 書庫のファイルを消す（--digest: 写しを別に保管した / --delete: 写し無し）
