@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.138.0 — 2026-12-29
+
+Archive of finished trees out of the working Store per Owner ruling and Eternity-audited design [dfd-store-archive.md](docs/architecture/dfd-store-archive.md). Zero Store schema bump; 0.137.1 continues reading and writing the working store of an archived chart.
+
+- **Store archive & recovery (`src/todo-store-archive.mjs`, `src/todo-store-read.mjs`, `src/todo-store-write.mjs`, `src/todo-store-view.mjs`, `src/todo-store-base.mjs`, `src/todo-store-init.mjs`, `src/todo-store-retained.mjs`, `src/todo-store.mjs`):**
+  - Moves finished plan groups (using the display's `projectTodoTrees` + `isOpenTree` judgment, holding plans with pending audits, pending structure finalizations, or live references to a staying plan, and keeping the most recently finished group when all plans are finished) to `.lattice/todo/archive/plans/<plan_key>/` and `.lattice/todo/archive/notes/<plan_key>/` via same-filesystem rename under the Store and notes locks.
+  - Writes `archive.json` per plan before manifest update, `archive/pending.json` for crash/Windows-rename recovery on the next lock holder, and derived `archive/index.json` + `archive/summary.json` (fail-closed `unread` when missing/unreadable; rebuilt by the next lock holder).
+  - Lockless readers retry once on manifest digest change when a file moves mid-read.
+- **Plan CLI archive command, auto-archive & readers (`src/todo-cli-archive.mjs`, `src/todo-archive-lookup.mjs`, `src/todo-cli-display.mjs`, `src/todo-cli-read.mjs`, `src/todo-cli-verify.mjs`, `src/todo-cli-dependency.mjs`, `src/todo-cli-notices.mjs`, `src/todo-cli-waiters.mjs`, `src/todo-external.mjs`, `src/todo-note-store.mjs`, `src/todo-waiters.mjs`, `src/todo-cli.mjs`, `src/project-cli.mjs`, `src/plan-backchain.mjs`, `src/plan-revise.mjs`):**
+  - Added `lattice todo archive [--json] [--commit-store]` and automatic post-finish archiving on `done`, `retire`, `phase accept`, `phase close-unaudited`, and `structure finalize` (skipped under `--commit-store`; fail-open so a move error never fails the finishing command).
+  - Removed the redundant per-task filter in `todo display read --open`: `--open` returns every plan of the working store plus `archive: { state, closed, last_activity_at }`, while `closed` and `todo display history` cover both working and archived finished trees.
+  - External connection/waiter checks, `todo show`, `plan show`, `todo note list`, `todo verify [--archive]`, and `plan create` consult the archive index/plan as specified; writes targeting an archived plan fail cleanly with `PLAN_ARCHIVED`.
+- **Live-root copy A/B benchmark (251 charts, 6.4 GB; `bellteam` 821 plans -> 84 working / 737 archived):**
+  - `todo archive` across all 251 charts: `63.0 s`, `2,891` plans archived, `0` skipped, `0` failures (`bellteam`: `3.68 s`, `737` plans).
+  - `bellteam` reads: `todo status` `6,182 ms` -> `501 ms` (12.3x), `todo display read --open` `4,396 ms` -> `527 ms` (8.3x), `todo display history` `1,111 ms` -> `325 ms` (3.4x).
+  - `bellteam` writes under 8 concurrent `todo status` readers (72 reads, 0 failures): `witness declare` `677 ms`, `todo note` `969 ms`, `todo start` `1,002 ms`, `todo retract` `1,038 ms`, `todo done` `1,220 ms` (all under 1.3 s vs. 17–26 CPU-s on 0.137.1).
+
 ## 0.137.1 — 2026-12-29
 
 Store read performance and Plan CLI single-command store reuse fix per Eternity-audited design [dfd-store-read-perf.md](docs/architecture/dfd-store-read-perf.md). Zero Store schema bump; zero CLI schema or exit-code changes.

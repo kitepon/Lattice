@@ -129,7 +129,7 @@ Every repair is done by the next lock holder.
 ## Acceptance
 
 - On a copy of the live charts root: `todo archive` completes on every chart; start, done, retract, declare and note each finish under 5 s with 8 concurrent readers.
-- `status` and `display read --open` give the same open tasks, startable tasks, waits and closed totals before and after (`display read --open` additionally carries the finished trees of plans that stay); every surface that prints connections and `cross_plan_findings` give the same answers.
+- `status` and `display read --open` give the same open tasks, startable tasks, waits and closed totals before and after (`display read --open` additionally carries the finished trees of plans that stay); every surface that prints connections gives the same answers (`plan_notes`, `coordination` and `cross_plan_findings` owned by archived plans leave `status` with them).
 - An archived task can be shown, a write to it changes nothing and says it is archived, and history lists the same finished tasks as before.
 - A chart whose plans are all finished; a chart where a finished plan references a finished task of an open plan (A1).
 - Readers looping during `todo archive` never fail; a note written during a move is kept.
