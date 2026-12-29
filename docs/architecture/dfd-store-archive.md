@@ -1,6 +1,6 @@
 # Archive of finished trees
 
-Status: AUDITED (Eternity, CONDITIONAL_PASS @17355055; conditions A1-A8 are folded in below; A9 and the restore parts of the others fell away with the restore; plan `bug-lattice-live-write-cpu-20261229`). Owner ruling 2026-12-29: finished trees leave the working store. What to do about the size of the archived data (compaction, deletion, retention) is out of scope; BellTeam handles it as a whole later. Restoring an archived plan is out of scope too (Owner, 2026-12-29): nothing is deleted, so it can be added when it is needed. This replaces the withdrawn L1-L4 cache amendment.
+Status: AUDITED (Eternity, CONDITIONAL_PASS @17355055; conditions A1-A8 are folded in below; A9 and the restore parts of the others fell away with the restore; plan `bug-lattice-live-write-cpu-20261229`). Owner ruling 2026-12-29: finished trees leave the working store. What to do about the size of the archived data (compaction, deletion, retention) was out of scope of that plan; lossless compaction of superseded versions, archived plans included, is designed in [version compaction](dfd-store-version-compact.md#sealed-segments-and-archived-plans-archived-plan-compact-20261230) (plan `archived-plan-compact-20261230`). Restoring an archived plan is out of scope too (Owner, 2026-12-29): nothing is deleted, so it can be added when it is needed. This replaces the withdrawn L1-L4 cache amendment.
 
 Owners: Store, the archive and its move (Ludmilla `bot-d93014d1`); Plan, commands and projections (Alice `bot-97f2d937`). BellTeam consumes unchanged commands (Flora `bot-7e777fe5`).
 
@@ -66,6 +66,7 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 | `todo verify` | only with `--archive`; without it the result says how many plans it did not check |
 | any write to an archived plan (`reopen`, `phase reopen`, `plan revise`, `todo add`, a note, a new edge on a waiting task) | index only; nothing is written, and the answer says the plan is archived and that follow-up work goes into a new plan |
 | `plan create` with an archived key | index only; refused as an existing key, as today |
+| `todo compact` (designed, not implemented) | every archived plan: superseded versions only, under the Store lock ([version compaction](dfd-store-version-compact.md#sealed-segments-and-archived-plans-archived-plan-compact-20261230)) |
 
 An index that is missing or unreadable answers `unread`, never `missing`: missing reads as gone and would stop blocking. The next lock holder rebuilds it. Command names and exit codes stay the same. A result gains `archived: true` where it shows an archived plan. `display read` of a chart with archived work adds `archive: {state: 'read', closed, last_activity_at}` (or `{state: 'unread'}`, with `closed` then counting the working store only). An unread index of another chart reads as the existing `chart_unreadable`. `todo verify` without `--archive` adds `archived_unchecked`.
 
