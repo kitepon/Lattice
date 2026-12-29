@@ -180,8 +180,8 @@ The name, and so the digest, range and link checks, stay those of the plain byte
   A version that cannot be done (`stopped` other than `limit`) does not set `more`, so the loop ends.
 - Each plan entry gains `packed` (versions whose journal was packed) and, for an archived plan, `archived: true`. An archived plan with
   nothing done and nothing stopped is not listed.
-- Measured on synthetic segments (40 of 1.8 MB, local disk, idle): 2.0 s per call, longest lock hold 4 ms. Real segments and the live disk
-  are measured by the release task.
+- Measured on synthetic segments (40 of 1.8 MB, local disk, idle): 2.0 s per call, longest lock hold 4 ms.
+- Measured on a copy of the live charts (2026-12-30 JST, 251 charts, 2,994 archived plans; copy deleted after measurement): total `7,473,785,136` -> `3,643,134,501` bytes (saved `3,830,650,635` bytes / `51.3%`); `bellteam` `6,367,788,681` -> `2,907,640,159` bytes (saved `3,460,148,522` bytes / `54.3%`); `bellteam-dev-added` `5,271,672,703` -> `1,825,509,429` bytes (saved `3,446,163,274` bytes / `65.4%`; `2,444` `journal/sealed/*.jsonl.gz` = `1,053.8 MB`, `1` active-version `.jsonl` untouched). Zero `stopped` entries and 0 read diffs (active-version bytes and `readTodoArchivedPlan` across all `2,994` archived plans; `todo display history` content excluding `verified_at`/`repository_identity` and `todo verify --archive` 251/251 pass across all `251` charts; `todo show` and `todo note list` across `245` sampled archived plans including all `55` changed plans). Fresh `bellteam` sweep (`--limit 40`, final `2,906,772,786` bytes): `64` calls in `193.16 s` (`107` compacted, `2,442` packed); per-call wall time min `1,140 ms`, median `2,540 ms`, p95 `5,014 ms`, max `21,379 ms`; Store lock hold (`2,829` holds) min `0 ms`, median `2 ms`, p95 `17 ms`, max `506 ms`.
 
 ### State x event: one superseded version directory
 
