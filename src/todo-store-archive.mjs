@@ -1,5 +1,6 @@
 // Archive of finished plans (docs/architecture/dfd-store-archive.md). Store ports; Plan consumes them through
-// the facade src/todo-store.mjs. There is no restore (Owner, 2026-12-29): a move is a rename and deletes nothing.
+// the facade src/todo-store.mjs. A move is a rename and deletes nothing; only the offload port (todo-store-offload.mjs,
+// dfd-store-offload.md) removes an archived plan's files, and this module finishes its removals.
 //
 // Move order, under the Store lock then the notes lock: pending.json, archive.json (moving) in each plan folder and
 // the index, the manifest without the group, the renames, then archive.json (archived) and the summary. A lock holder
@@ -26,6 +27,8 @@ const PLANS_REF = `${STORE_ROOT_REF}/plans`;
 const INDEX_SCHEMA = 'lattice.todo_archive_index.v1';
 const SUMMARY_SCHEMA = 'lattice.todo_archive_summary.v1';
 const PENDING_SCHEMA = 'lattice.todo_archive_pending.v1';
+const REMOVING_REF = `${ARCHIVE_ROOT_REF}/removing.json`;
+const REMOVING_SCHEMA = 'lattice.todo_archive_removing.v1';
 const PLAN_SCHEMA = 'lattice.todo_archive_plan.v1';
 
 /**
@@ -90,11 +93,22 @@ async function readPlanAt(repoRoot, manifest, record, folderRef, options = {}) {
   return readTodoMember(repoRoot, manifest, descriptor, { ...options, persistReceipts: false });
 }
 
+export const isTodoArchiveAway = (record) => record.state === 'offloaded' || record.state === 'deleted';
+
+/** The typed answer for an archived plan whose files were removed. */
+export function todoPlanAwayError(record) {
+  const deleted = record.state === 'deleted';
+  return new TodoStoreError(deleted ? 'PLAN_DELETED' : 'PLAN_STORED_ELSEWHERE', deleted ? 'plan_deleted' : 'plan_stored_elsewhere',
+    `plan ${record.plan_key} is ${deleted ? 'deleted' : 'stored elsewhere'}`, { plan_key: record.plan_key, removed: record.removed,
+      next_action: deleted ? 'The files of this plan were deleted and cannot be restored.'
+        : `Run \`lattice todo archive restore --plan ${record.plan_key} --from <the export with digest ${record.removed.digest}>\`.` });
+}
+
 const readRecord = (repoRoot, folderRef) => readArtifact(repoRoot, `${folderRef}/archive.json`,
   { code: 'STORE_INCONSISTENT', validate: validateTodoArchivePlan, missing: true });
 
 /** Where an archived plan is: `{folderRef, record}`, or null. A move cut short leaves it in the working folder. */
-async function locate(repoRoot, planKey) {
+export async function locate(repoRoot, planKey) {
   const archived = `${ARCHIVE_PLANS_REF}/${planKey}`;
   const working = `${PLANS_REF}/${planKey}`;
   // Twice: a rename between the two looks moves it from the second place to the first.
@@ -173,13 +187,16 @@ async function writeSummary(repoRoot, plans) {
 async function rebuildEntries(repoRoot, manifest, planKeys) {
   const members = [];
   const group = new Map();
+  const pinned = [];
   for (const planKey of planKeys) {
     const found = await locate(repoRoot, planKey);
     if (found === null) continue;
+    // A pinned entry wins: the plan's files may be gone, and one plan of a group must not be recomputed alone.
+    if (found.record.index_entry !== undefined) { pinned.push(found.record.index_entry); continue; }
     members.push(await readPlanAt(repoRoot, manifest, found.record, found.folderRef));
     group.set(planKey, found.record.group);
   }
-  return indexEntries(members, group);
+  return [...pinned, ...indexEntries(members, group)];
 }
 
 /** Every archived plan's index entry; `entries` (the ones being moved) replace their keys. */
@@ -230,7 +247,8 @@ async function settleMove(repoRoot, planKeys, stage = () => {}) {
     if (!moved) { stuck.push(planKey); continue; }
     const folder = `${ARCHIVE_PLANS_REF}/${planKey}`;
     const record = await readRecord(repoRoot, folder);
-    if (record !== null && record.state !== 'archived') {
+    // Only 'moving' is promoted: a removed plan may still be named by a batch that another plan keeps open.
+    if (record?.state === 'moving') {
       await writeJson(repoRoot, `${folder}/archive.json`, { ...record, state: 'archived' });
     }
   }
@@ -241,16 +259,82 @@ async function settleMove(repoRoot, planKeys, stage = () => {}) {
   return stuck;
 }
 
-/** Store lock holders call this: repair an interrupted move, or rebuild a missing index. */
+/**
+ * Pin the current index entry into the `archive.json` of every plan of a group (v2), so a rebuild of the index never
+ * recomputes a plan whose files, or whose group mate's files, are gone. Both locks held; every file of the group is there.
+ */
+export async function pinTodoArchiveGroup(repoRoot, manifest, group) {
+  let entries = null;
+  for (const planKey of group) {
+    const found = await locate(repoRoot, planKey);
+    if (found === null || found.record.index_entry !== undefined) continue;
+    entries ??= (await readDerived(repoRoot, INDEX_REF, INDEX_SCHEMA))?.plans ?? await writeIndex(repoRoot, manifest, []);
+    const entry = entries.find(({ plan_key: key }) => key === planKey);
+    if (entry === undefined) throw new TodoStoreError('STORE_INCONSISTENT', 'archive_index_entry_missing', undefined, { plan_key: planKey });
+    await writeJson(repoRoot, `${found.folderRef}/archive.json`,
+      { ...found.record, schema: 'lattice.todo_archive_plan.v2', index_entry: entry, removed: null, restored_at: null });
+  }
+}
+
+/** Every archived plan's index entry, from the index, or from the plan folders when it is missing or unreadable. No write. */
+export async function todoArchiveEntries(repoRoot) {
+  return (await readDerived(repoRoot, INDEX_REF, INDEX_SCHEMA))?.plans
+    ?? rebuildEntries(repoRoot, await readManifest(repoRoot), await folderNames(repoRoot, ARCHIVE_PLANS_REF));
+}
+
+export const writeTodoArchiveRecord = (repoRoot, record) =>
+  writeJson(repoRoot, `${ARCHIVE_PLANS_REF}/${record.plan_key}/archive.json`, record);
+
+/** The removals still to finish. Unreadable counts as none: no state depends on it, leftovers only cost disk. */
+export const readTodoArchiveRemoving = async (repoRoot) => (await readDerived(repoRoot, REMOVING_REF, REMOVING_SCHEMA))?.plan_keys ?? [];
+
+export async function writeTodoArchiveRemoving(repoRoot, planKeys) {
+  if (planKeys.length === 0) await rm(path.resolve(repoRoot, REMOVING_REF), { force: true });
+  else await writeJson(repoRoot, REMOVING_REF, { schema: REMOVING_SCHEMA, plan_keys: [...new Set(planKeys)].sort() });
+}
+
+/**
+ * Delete every file of an archived plan except its `archive.json`. Returns the first path the file system would not
+ * delete (an open file on Windows), else null.
+ */
+export async function clearTodoArchiveUnit(repoRoot, planKey) {
+  const plan = path.resolve(repoRoot, ARCHIVE_PLANS_REF, planKey);
+  const names = await readdir(plan).catch((error) => { if (error.code === 'ENOENT') return []; throw error; });
+  let busy = null;
+  for (const target of [...names.filter((name) => name !== 'archive.json').map((name) => path.join(plan, name)),
+    path.resolve(repoRoot, ARCHIVE_NOTES_REF, planKey)]) {
+    try { await rm(target, { recursive: true, force: true }); } catch (error) {
+      if (!['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY'].includes(error.code)) throw error;
+      busy ??= error.path ?? target;
+    }
+  }
+  if (names.length > 0) await fsyncDirectory(plan);
+  return busy;
+}
+
+/** Finish the removals named in removing.json. Both locks held; a file that cannot be deleted keeps its key for later. */
+async function settleRemovals(repoRoot) {
+  const planKeys = await readTodoArchiveRemoving(repoRoot);
+  const left = [];
+  for (const planKey of planKeys) {
+    const record = await readRecord(repoRoot, `${ARCHIVE_PLANS_REF}/${planKey}`);
+    // Still `archived`: cut short before the commit point, or restored since. The files stay.
+    if (record !== null && isTodoArchiveAway(record) && await clearTodoArchiveUnit(repoRoot, planKey) !== null) left.push(planKey);
+  }
+  await writeTodoArchiveRemoving(repoRoot, left);
+}
+
+/** Store lock holders call this: repair an interrupted move or removal, or rebuild a missing index. */
 export async function recoverTodoArchive(repoRoot) {
   if (!await todoPathExists(path.resolve(repoRoot, ARCHIVE_ROOT_REF))) return;
   const interrupted = await todoPathExists(path.resolve(repoRoot, PENDING_REF));
   const derived = await todoPathExists(path.resolve(repoRoot, INDEX_REF))
     && await todoPathExists(path.resolve(repoRoot, SUMMARY_REF));
-  if (!interrupted && derived) return;
+  const removing = await todoPathExists(path.resolve(repoRoot, REMOVING_REF));
+  if (!interrupted && derived && !removing) return;
   await withTodoNoteLock(repoRoot, async () => {
-    const pending = await readPending(repoRoot);
-    await settleMove(repoRoot, pending?.plan_keys ?? []);
+    if (interrupted || !derived) await settleMove(repoRoot, (await readPending(repoRoot))?.plan_keys ?? []);
+    if (removing) await settleRemovals(repoRoot);
   });
 }
 
@@ -347,7 +431,7 @@ export async function readTodoArchiveSummary({ repoRoot } = {}) {
 
 /**
  * One archived plan as a `readTodoStore` view with exactly that member plus `archived: true`, or null when the
- * key is not archived. Its notes need no other port: the note readers find an archived plan's notes by key.
+ * key is not archived. Throws PLAN_STORED_ELSEWHERE or PLAN_DELETED when its files were removed. Its notes need no other port: the note readers find an archived plan's notes by key.
  */
 export async function readTodoArchivedPlan({ repoRoot, planKey, now, verifyHistory = false } = {}) {
   if (!isTodoIdentifier(planKey)) return null;
@@ -355,12 +439,16 @@ export async function readTodoArchivedPlan({ repoRoot, planKey, now, verifyHisto
   for (let attempt = 0; ; attempt += 1) {
     const found = await locate(root, planKey);
     if (found === null) return null;
+    if (isTodoArchiveAway(found.record)) throw todoPlanAwayError(found.record);
     const manifest = await readManifest(root);
     try {
       const member = await readPlanAt(root, manifest, found.record, found.folderRef, { now, verifyHistory });
       return { schema: 'lattice.todo_store_read.v1', project_id: manifest.project_id, manifest, members: [member],
         snapshot_stale: false, cross_plan_findings: [], archived: true };
     } catch (error) {
+      // Removed under this read: answer by the state now.
+      const after = await locate(root, planKey);
+      if (after !== null && isTodoArchiveAway(after.record)) throw todoPlanAwayError(after.record);
       // The folder was renamed under this read.
       if (attempt > 0 || error.detail?.reason !== 'artifact_missing') throw error;
     }

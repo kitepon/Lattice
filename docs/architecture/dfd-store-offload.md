@@ -1,6 +1,7 @@
 # Offload port for archived plans
 
-Status: AUDITED design (Eternity, CONDITIONAL_PASS @e5ba76b0; conditions O1-O7 are folded in; plan `store-offload-port-20261230`). Only the port names and shapes exist; they throw.
+Status: AUDITED design (Eternity, CONDITIONAL_PASS @e5ba76b0; conditions O1-O7 are folded in; plan `store-offload-port-20261230`). Store ports are implemented
+(`src/todo-store-offload.mjs`; records and recovery in `src/todo-store-archive.mjs`); checks of the Store half are in `test/todo-store-offload.test.mjs`.
 Owners: Store, files and state (Ludmilla `bot-d93014d1`); Plan, commands and answers (Alice `bot-97f2d937`).
 Consumer: BellTeam data retention (Molly `bot-39be7047`), through the CLI only.
 

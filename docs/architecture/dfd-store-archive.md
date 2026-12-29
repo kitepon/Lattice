@@ -1,6 +1,6 @@
 # Archive of finished trees
 
-Status: AUDITED (Eternity, CONDITIONAL_PASS @17355055; conditions A1-A8 are folded in below; A9 and the restore parts of the others fell away with the restore; plan `bug-lattice-live-write-cpu-20261229`). Owner ruling 2026-12-29: finished trees leave the working store. What to do about the size of the archived data (compaction, deletion, retention) was out of scope of that plan; lossless compaction of superseded versions, archived plans included, is designed in [version compaction](dfd-store-version-compact.md#sealed-segments-and-archived-plans-archived-plan-compact-20261230) (plan `archived-plan-compact-20261230`). Restoring an archived plan is out of scope too (Owner, 2026-12-29): nothing is deleted, so it can be added when it is needed. This replaces the withdrawn L1-L4 cache amendment.
+Status: AUDITED (Eternity, CONDITIONAL_PASS @17355055; conditions A1-A8 are folded in below; A9 and the restore parts of the others fell away with the restore; plan `bug-lattice-live-write-cpu-20261229`). Owner ruling 2026-12-29: finished trees leave the working store. What to do about the size of the archived data (compaction, deletion, retention) was out of scope of that plan; lossless compaction of superseded versions, archived plans included, is designed in [version compaction](dfd-store-version-compact.md#sealed-segments-and-archived-plans-archived-plan-compact-20261230) (plan `archived-plan-compact-20261230`). The move itself deletes nothing. Removing an archived plan's files and restoring them, only on a host's call, is the [offload port](dfd-store-offload.md). This replaces the withdrawn L1-L4 cache amendment.
 
 Owners: Store, the archive and its move (Ludmilla `bot-d93014d1`); Plan, commands and projections (Alice `bot-97f2d937`). BellTeam consumes unchanged commands (Flora `bot-7e777fe5`).
 
@@ -38,7 +38,7 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 
 ## Where (A6, A7)
 
-- `.lattice/todo/archive/plans/<plan_key>/` (the whole plan folder with its retained versions) and `.lattice/todo/archive/notes/<plan_key>/`, moved by rename on the same file system. This is inside the commit, rollback and path-check scope of `--commit-store`. Nothing is deleted or rewritten.
+- `.lattice/todo/archive/plans/<plan_key>/` (the whole plan folder with its retained versions) and `.lattice/todo/archive/notes/<plan_key>/`, moved by rename on the same file system. This is inside the commit, rollback and path-check scope of `--commit-store`. The move deletes and rewrites nothing.
 - `archive.json` in the plan's own folder holds the manifest descriptor and the move state. It is the source of truth and travels with the rename.
 - `.lattice/todo/archive/index.json` is derived from those files and the plans. Per plan: title, goal, finish time; per task: state, title, content digest, last event, `tree_id`, and the connections it waits on.
 - `.lattice/todo/archive/summary.json` is derived too: closed tree and task totals and the last activity, so `display read` need not parse the index.
