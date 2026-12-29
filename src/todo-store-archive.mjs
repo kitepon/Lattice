@@ -303,6 +303,17 @@ export async function archiveFinishedTodoTrees({ repoRoot, heldPlanKeys, now, on
 
 const hasArchivedPlans = async (repoRoot) => (await folderNames(repoRoot, ARCHIVE_PLANS_REF)).length > 0;
 
+/** The plans whose folder is in the archive, sorted (for the compaction sweep). */
+export const listTodoArchivedPlanKeys = async (repoRoot) => (await folderNames(repoRoot, ARCHIVE_PLANS_REF)).filter(isTodoIdentifier);
+
+/** An archived plan folder's `archive.json`; throws when it is missing or unreadable. */
+export async function readTodoArchiveRecord(repoRoot, folderRef) {
+  const record = await readRecord(repoRoot, folderRef);
+  if (record === null) throw new TodoStoreError('STORE_INCONSISTENT', 'artifact_missing', `${folderRef}/archive.json is missing`,
+    { reason: 'artifact_missing', ref: `${folderRef}/archive.json` });
+  return record;
+}
+
 /**
  * Reads only the index; never an archived plan. `{state: 'unread', reason}` when missing or unreadable while
  * plans are archived (never treat it as "not archived"), else
