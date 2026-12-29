@@ -10,7 +10,7 @@ import { memoByFileIdentity } from './todo-version-memo.mjs';
 import { readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { STORE_LOCK_HELD, STORE_ROOT_REF, atomicWrite, canonicalRepoRoot, ensureGeneratedDirectory, exactFileOrNull, fail, requireWriter } from './todo-store-base.mjs';
+import { STORE_LOCK_HELD, STORE_ROOT_REF, atomicWrite, canonicalRepoRoot, ensureGeneratedDirectory, exactFileOrNull, fail, requireWriter, todoPlanFolderRef } from './todo-store-base.mjs';
 import { pathState, planScopedJournalRef, readArtifact, readJournal, readPlanScopedJournal } from './todo-store-journal.mjs';
 import { readTodoStoreLocked } from './todo-store-read.mjs';
 import { CARRY_STATE_POLICIES, projectTodoCoordination } from './todo-store-replay.mjs';
@@ -151,7 +151,7 @@ async function retainedVersionNames(repoRoot, base, activePlan) {
 
 /** The plan's other retained versions, by plan digest (unreadable ones are skipped). */
 export async function retainedPlanVersions(repoRoot, activePlan) {
-  const base = `${STORE_ROOT_REF}/plans/${activePlan.plan_key}`;
+  const base = await todoPlanFolderRef(repoRoot, activePlan.plan_key);
   const byDigest = new Map();
   for (const version of await retainedVersionNames(repoRoot, base, activePlan)) {
     const retained = await retainedPlanVersion(repoRoot, base, version);
@@ -169,7 +169,7 @@ export async function retainedPlanVersions(repoRoot, activePlan) {
 export async function inheritedTodoCoordination(repoRoot, plan) {
   if (!plan.predecessor_plan_digest) return null;
   // perf-store: versions are read lazily, only until the walk finds the predecessor it needs.
-  const base = `${STORE_ROOT_REF}/plans/${plan.plan_key}`;
+  const base = await todoPlanFolderRef(repoRoot, plan.plan_key);
   const names = await retainedVersionNames(repoRoot, base, plan);
   const byDigest = new Map();
   let scanned = 0;

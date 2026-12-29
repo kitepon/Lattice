@@ -234,6 +234,10 @@ async function loadMember(repoRoot, manifest, descriptor, options) {
   return member;
 }
 
+/** One member from the refs of `descriptor`, read in full (the archive reads plans that left the manifest). */
+export const readTodoMember = async (repoRoot, manifest, descriptor, options) => (
+  await readMember(repoRoot, manifest, descriptor, options)).member;
+
 /** `map` with bounded concurrency, results in order; the failure thrown is the one a serial loop would have met first. */
 async function mapBounded(items, limit, map) {
   const results = new Array(items.length);
@@ -277,9 +281,34 @@ export async function readTodoStoreView(options = {}) {
     }
   }
   await assertNoCrossPlanImportRecoveryNeeded(repoRoot);
-  const manifest = await readManifest(repoRoot);
-  const loaded = await mapBounded(manifest.members, MEMBER_CONCURRENCY,
-    (descriptor) => loadMember(root, manifest, descriptor, options));
+  // The manifest is replaced by a rename, so its file identity tells whether it was published during the read
+  // without reading it again.
+  const identity = async () => lstat(path.resolve(repoRoot, MANIFEST_REF))
+    .then(({ ino, mtimeMs, size }) => `${ino}:${mtimeMs}:${size}`, () => null);
+  let seen = await identity();
+  let manifest = await readManifest(repoRoot);
+  let loaded;
+  // The archive renames a plan's folder only after the manifest dropped it. A read that lost a plan meanwhile
+  // (a missing file, or an empty chain) starts again from the new manifest.
+  for (;;) {
+    let failure = null;
+    try {
+      loaded = await mapBounded(manifest.members, MEMBER_CONCURRENCY,
+        (descriptor) => loadMember(root, manifest, descriptor, options));
+    } catch (error) { failure = error; }
+    const now = await identity();
+    if (now !== seen) {
+      seen = now;
+      const current = await readManifest(repoRoot);
+      const keys = new Set(current.members.map(({ plan_key: key }) => key));
+      if (!manifest.members.every(({ plan_key: key }) => keys.has(key))) {
+        manifest = current;
+        continue;
+      }
+    }
+    if (failure !== null) throw failure;
+    break;
+  }
   const crossPlanFindings = validateMergedGraph(loaded, projectTodoCrossPlanDependencies(loaded));
   // persistReceipts:false (dashboard, dormant repos): consult receipts, never write them (a write resets the repo's mtime).
   if (useReceipts && options.persistReceipts !== false) {

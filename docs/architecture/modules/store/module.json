@@ -63,6 +63,7 @@
     "src/todo-version-compact.mjs",
     "src/todo-version-memo.mjs",
     "src/todo-wait-graph-store.mjs",
+    "test/todo-newer-value.test.mjs",
     "test/todo-purpose-store.test.mjs",
     "test/todo-store-archive.test.mjs",
     "test/todo-store-display-read.test.mjs",

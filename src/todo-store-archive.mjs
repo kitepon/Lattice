@@ -1,12 +1,32 @@
 // Archive of finished plans (docs/architecture/dfd-store-archive.md). Store ports; Plan consumes them through
 // the facade src/todo-store.mjs. There is no restore (Owner, 2026-12-29): a move is a rename and deletes nothing.
-import { TodoStoreError } from './todo-store-base.mjs';
-import { isOpenTree, projectTodoCrossPlanDependencies } from './todo-store-view.mjs';
+//
+// Move order, under the Store lock then the notes lock: pending.json, archive.json (moving) in each plan folder and
+// the index, the manifest without the group, the renames, then archive.json (archived) and the summary. A lock holder
+// that finds pending.json finishes or undoes it. The index is written before the manifest changes, so a plan missing
+// from the working store is always in the index.
+import { lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { isTodoIdentifier, todoSelfDigest } from './todo-contracts.mjs';
+import { fsyncDirectory } from './fs-dir-sync.mjs';
+import { ARCHIVE_PLANS_REF, ARCHIVE_ROOT_REF, MANIFEST_REF, STORE_ROOT_REF, TodoStoreError, atomicWrite, canonicalRepoRoot, todoPathExists, validateTodoArchivePlan } from './todo-store-base.mjs';
+import { canonicalLine, readArtifact, readManifest } from './todo-store-journal.mjs';
+import { withTodoNoteLock } from './todo-note-store.mjs';
+import { readTodoMember, readTodoStoreLocked } from './todo-store-read.mjs';
+import { isOpenTree, projectTodoCrossPlanDependencies, todoTaskContentDigest } from './todo-store-view.mjs';
+import { withLock } from './todo-store-write.mjs';
 import { projectTodoTrees } from './todo-trees.mjs';
 
-export const ARCHIVE_ROOT_REF = '.lattice/todo/archive';
-
-const notImplemented = (name) => { throw new Error(`${name}: port published, not implemented yet`); };
+const PENDING_REF = `${ARCHIVE_ROOT_REF}/pending.json`;
+const INDEX_REF = `${ARCHIVE_ROOT_REF}/index.json`;
+const SUMMARY_REF = `${ARCHIVE_ROOT_REF}/summary.json`;
+const NOTES_REF = `${STORE_ROOT_REF}/notes`;
+const ARCHIVE_NOTES_REF = `${ARCHIVE_ROOT_REF}/notes`;
+const PLANS_REF = `${STORE_ROOT_REF}/plans`;
+const INDEX_SCHEMA = 'lattice.todo_archive_index.v1';
+const SUMMARY_SCHEMA = 'lattice.todo_archive_summary.v1';
+const PENDING_SCHEMA = 'lattice.todo_archive_pending.v1';
+const PLAN_SCHEMA = 'lattice.todo_archive_plan.v1';
 
 /**
  * The plans of a verified Store view that leave the working store, sorted. Pure.
@@ -15,6 +35,11 @@ const notImplemented = (name) => { throw new Error(`${name}: port published, not
  * group finished last stays (a manifest needs one plan).
  */
 export function finishedTodoArchivePlanKeys(store, { heldPlanKeys }) {
+  return archiveGroups(store, heldPlanKeys).flat().sort();
+}
+
+/** The groups of `finishedTodoArchivePlanKeys`: each is closed under the chart's live references. */
+function archiveGroups(store, heldPlanKeys) {
   const links = new Map(store.members.map(({ plan }) => [plan.plan_key, new Set()]));
   const link = (from, to) => {
     if (from?.project_id !== store.project_id || to?.project_id !== store.project_id) return;
@@ -54,18 +79,229 @@ export function finishedTodoArchivePlanKeys(store, { heldPlanKeys }) {
     const newest = moving.reduce((best, group) => (last(group) > last(best) ? group : best));
     moving = moving.filter((group) => group !== newest);
   }
-  return moving.flat().sort();
+  return moving;
+}
+
+/** The plan as `readTodoStore` would show it, from wherever its folder is now. */
+async function readPlanAt(repoRoot, manifest, record, folderRef, options = {}) {
+  const move = (ref) => `${folderRef}${ref.slice(`${PLANS_REF}/${record.plan_key}`.length)}`;
+  const descriptor = { ...record.descriptor, plan_ref: move(record.descriptor.plan_ref),
+    journal_ref: move(record.descriptor.journal_ref), snapshot_ref: move(record.descriptor.snapshot_ref) };
+  return readTodoMember(repoRoot, manifest, descriptor, { ...options, persistReceipts: false });
+}
+
+const readRecord = (repoRoot, folderRef) => readArtifact(repoRoot, `${folderRef}/archive.json`,
+  { code: 'STORE_INCONSISTENT', validate: validateTodoArchivePlan, missing: true });
+
+/** Where an archived plan is: `{folderRef, record}`, or null. A move cut short leaves it in the working folder. */
+async function locate(repoRoot, planKey) {
+  const archived = `${ARCHIVE_PLANS_REF}/${planKey}`;
+  const working = `${PLANS_REF}/${planKey}`;
+  // Twice: a rename between the two looks moves it from the second place to the first.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const moved = await readRecord(repoRoot, archived);
+    if (moved !== null) return { folderRef: archived, record: moved };
+    const record = await readRecord(repoRoot, working).catch((error) => {
+      if (error.detail?.reason === 'artifact_missing') return null;
+      throw error;
+    });
+    if (record !== null) {
+      const manifest = await readManifest(repoRoot);
+      return manifest.members.some(({ plan_key: key }) => key === planKey) ? null : { folderRef: working, record };
+    }
+  }
+  return null;
+}
+
+function indexEntries(members, group) {
+  const trees = projectTodoTrees({ members });
+  const treeOf = new Map(trees.flatMap((tree) => tree.tasks.map((task) => [`${task.plan_key}\0${task.task_id}`, tree.tree_id])));
+  const edges = projectTodoCrossPlanDependencies(members);
+  return members.map(({ plan, tasks, journal }) => {
+    const lastEvents = new Map(journal.events.filter(({ task_id: id }) => id != null).map((event) => [event.task_id, event]));
+    const states = new Map(tasks.map((task) => [task.task_id, task]));
+    return {
+      plan_key: plan.plan_key, plan_version: plan.plan_version, finished_at: journal.events.at(-1).recorded_at,
+      group: group.get(plan.plan_key),
+      tasks: plan.tasks.map((task) => {
+        const state = states.get(task.task_id);
+        const event = lastEvents.get(task.task_id);
+        return {
+          task_id: task.task_id, status: state.status, title: task.title ?? null,
+          content_digest: todoTaskContentDigest(task, plan.tasks),
+          tree_id: treeOf.get(`${plan.plan_key}\0${task.task_id}`),
+          done_at: state.done_at ?? null, finished_at: state.done_at ?? event?.recorded_at ?? null,
+          last_event: event === undefined ? null : { kind: event.kind, event_digest: event.event_digest,
+            recorded_at: event.recorded_at, actor: event.actor ?? null },
+          waits_on: edges.filter(({ to }) => to.project_id === plan.project_id && to.plan_key === plan.plan_key
+            && to.task_id === task.task_id),
+        };
+      }),
+    };
+  });
+}
+
+const byPlanKey = (left, right) => (left.plan_key < right.plan_key ? -1 : left.plan_key > right.plan_key ? 1 : 0);
+const writeJson = (repoRoot, ref, value) => atomicWrite(path.resolve(repoRoot, ref), canonicalLine(value));
+
+async function readDerived(repoRoot, ref, schema) {
+  try {
+    return await readArtifact(repoRoot, ref, { code: 'STORE_INCONSISTENT', missing: true, canonical: false,
+      validate: (value) => value?.schema === schema });
+  } catch (error) {
+    if (error instanceof TodoStoreError) return null;
+    throw error;
+  }
+}
+
+const folderNames = async (repoRoot, ref) => (await readdir(path.resolve(repoRoot, ref), { withFileTypes: true })
+  .catch((error) => { if (error.code === 'ENOENT') return []; throw error; }))
+  .filter((entry) => entry.isDirectory()).map(({ name }) => name).sort();
+
+async function writeSummary(repoRoot, plans) {
+  const tasks = plans.flatMap((plan) => plan.tasks);
+  await writeJson(repoRoot, SUMMARY_REF, { schema: SUMMARY_SCHEMA,
+    closed: { trees: new Set(tasks.map(({ tree_id: id }) => id)).size, tasks: tasks.length },
+    last_activity_at: plans.map(({ finished_at: at }) => at).sort().at(-1) ?? null });
+}
+
+/** The index from the archive folders alone (it is missing or unreadable). */
+async function rebuildEntries(repoRoot, manifest, planKeys) {
+  const members = [];
+  const group = new Map();
+  for (const planKey of planKeys) {
+    const found = await locate(repoRoot, planKey);
+    if (found === null) continue;
+    members.push(await readPlanAt(repoRoot, manifest, found.record, found.folderRef));
+    group.set(planKey, found.record.group);
+  }
+  return indexEntries(members, group);
+}
+
+/** Every archived plan's index entry; `entries` (the ones being moved) replace their keys. */
+async function writeIndex(repoRoot, manifest, entries, drop = new Set()) {
+  const index = await readDerived(repoRoot, INDEX_REF, INDEX_SCHEMA);
+  const replaced = new Set([...drop, ...entries.map(({ plan_key: key }) => key)]);
+  const kept = index?.plans ?? await rebuildEntries(repoRoot, manifest,
+    (await folderNames(repoRoot, ARCHIVE_PLANS_REF)).filter((key) => !replaced.has(key)));
+  const plans = [...kept.filter(({ plan_key: key }) => !replaced.has(key)), ...entries].sort(byPlanKey);
+  await writeJson(repoRoot, INDEX_REF, { schema: INDEX_SCHEMA, plans });
+  return plans;
+}
+
+/** Rename a plan's folder unless it already is there; false when the file system refuses (an open file on Windows). */
+async function moveFolder(repoRoot, fromRef, toRef) {
+  const from = path.resolve(repoRoot, fromRef);
+  const to = path.resolve(repoRoot, toRef);
+  if (!await todoPathExists(from) || await todoPathExists(to)) return true;
+  await mkdir(path.dirname(to), { recursive: true });
+  try { await rename(from, to); } catch (error) {
+    if (['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY'].includes(error.code)) return false;
+    throw error;
+  }
+  await fsyncDirectory(path.dirname(to));
+  await fsyncDirectory(path.dirname(from));
+  return true;
+}
+
+/**
+ * Finish the renames of plans that left the manifest, and drop the archive.json of the ones still in it. Both
+ * locks held. Returns the keys whose rename the file system refused; pending.json then stays for the next holder.
+ */
+async function settleMove(repoRoot, planKeys, stage = () => {}) {
+  const manifest = await readManifest(repoRoot);
+  const members = new Set(manifest.members.map(({ plan_key: key }) => key));
+  const stuck = [];
+  const undone = new Set();
+  for (const planKey of planKeys) {
+    if (members.has(planKey)) {
+      await rm(path.resolve(repoRoot, PLANS_REF, planKey, 'archive.json'), { force: true });
+      undone.add(planKey);
+      continue;
+    }
+    const moved = await moveFolder(repoRoot, `${PLANS_REF}/${planKey}`, `${ARCHIVE_PLANS_REF}/${planKey}`)
+      && await moveFolder(repoRoot, `${NOTES_REF}/${planKey}`, `${ARCHIVE_NOTES_REF}/${planKey}`);
+    if (!moved) { stuck.push(planKey); continue; }
+    const folder = `${ARCHIVE_PLANS_REF}/${planKey}`;
+    const record = await readRecord(repoRoot, folder);
+    if (record !== null && record.state !== 'archived') {
+      await writeJson(repoRoot, `${folder}/archive.json`, { ...record, state: 'archived' });
+    }
+  }
+  await stage('archive_renamed');
+  await writeSummary(repoRoot, await writeIndex(repoRoot, manifest, [], undone));
+  if (stuck.length === 0) await rm(path.resolve(repoRoot, PENDING_REF), { force: true });
+  return stuck;
+}
+
+const readPending = (repoRoot) => readArtifact(repoRoot, PENDING_REF, { code: 'STORE_INCONSISTENT', missing: true,
+  validate: (value) => value?.schema === PENDING_SCHEMA && Array.isArray(value.plan_keys) });
+
+/** Store lock holders call this: repair an interrupted move, or rebuild a missing index. */
+export async function recoverTodoArchive(repoRoot) {
+  if (!await todoPathExists(path.resolve(repoRoot, ARCHIVE_ROOT_REF))) return;
+  const interrupted = await todoPathExists(path.resolve(repoRoot, PENDING_REF));
+  const derived = await todoPathExists(path.resolve(repoRoot, INDEX_REF))
+    && await todoPathExists(path.resolve(repoRoot, SUMMARY_REF));
+  if (!interrupted && derived) return;
+  await withTodoNoteLock(repoRoot, async () => {
+    const pending = await readPending(repoRoot);
+    await settleMove(repoRoot, pending?.plan_keys ?? []);
+  });
 }
 
 /**
  * Move every plan `finishedTodoArchivePlanKeys` names, under the Store lock then the notes lock, judged again
  * there with `await heldPlanKeys(view)`. Do not call it while holding either lock.
- * Returns `{archived: [plan_key], skipped: [{plan_key, reason: 'target_exists'}]}`; throws TodoStoreError on a
- * failed move (a caller that archives as its last step catches it: the command itself already succeeded).
+ * Returns `{archived: [plan_key], skipped: [{plan_key, reason: 'target_exists' | 'rename_refused'}]}`; throws
+ * TodoStoreError on a failed move (a caller that archives as its last step catches it: the command itself already
+ * succeeded). `rename_refused` plans are archived and their folder is moved by a later lock holder.
  */
-export async function archiveFinishedTodoTrees({ repoRoot, heldPlanKeys, now } = {}) {
-  return notImplemented('archiveFinishedTodoTrees');
+export async function archiveFinishedTodoTrees({ repoRoot, heldPlanKeys, now, onProtocolStage } = {}) {
+  if (typeof heldPlanKeys !== 'function') throw new TypeError('heldPlanKeys must be a function of the Store view');
+  const root = await canonicalRepoRoot(path.resolve(repoRoot ?? process.cwd()));
+  const stage = async (name) => { if (onProtocolStage) await onProtocolStage(name); };
+  return withLock(root, (assertHeld) => withTodoNoteLock(root, async (assertNotesHeld) => {
+    const store = await readTodoStoreLocked({ repoRoot: root, now });
+    const skipped = [];
+    const groups = [];
+    for (const group of archiveGroups(store, await heldPlanKeys(store))) {
+      const taken = [];
+      for (const planKey of group) {
+        if (await todoPathExists(path.resolve(root, ARCHIVE_PLANS_REF, planKey))
+          || await todoPathExists(path.resolve(root, ARCHIVE_NOTES_REF, planKey))) taken.push(planKey);
+      }
+      if (taken.length === 0) groups.push(group);
+      else skipped.push(...taken.map((planKey) => ({ plan_key: planKey, reason: 'target_exists' })));
+    }
+    if (groups.length === 0) return { archived: [], skipped };
+    const group = new Map(groups.flatMap((keys) => keys.map((key) => [key, [...keys].sort()])));
+    const planKeys = [...group.keys()].sort();
+    const members = store.members.filter(({ descriptor }) => group.has(descriptor.plan_key));
+    await assertHeld();
+    await mkdir(path.resolve(root, ARCHIVE_ROOT_REF), { recursive: true });
+    await writeJson(root, PENDING_REF, { schema: PENDING_SCHEMA, plan_keys: planKeys });
+    for (const { descriptor } of members) {
+      await writeJson(root, `${PLANS_REF}/${descriptor.plan_key}/archive.json`, { schema: PLAN_SCHEMA,
+        project_id: store.project_id, plan_key: descriptor.plan_key, state: 'moving', descriptor,
+        group: group.get(descriptor.plan_key) });
+    }
+    await writeIndex(root, store.manifest, indexEntries(members, group));
+    await stage('archive_described');
+    const manifest = { ...store.manifest,
+      members: store.manifest.members.filter(({ plan_key: key }) => !group.has(key)), manifest_digest: '' };
+    manifest.manifest_digest = todoSelfDigest(manifest, 'manifest_digest');
+    await assertHeld();
+    await assertNotesHeld();
+    await writeJson(root, MANIFEST_REF, manifest);
+    await stage('archive_published');
+    const stuck = await settleMove(root, planKeys, stage);
+    skipped.push(...stuck.map((planKey) => ({ plan_key: planKey, reason: 'rename_refused' })));
+    return { archived: planKeys, skipped };
+  }));
 }
+
+const hasArchivedPlans = async (repoRoot) => (await folderNames(repoRoot, ARCHIVE_PLANS_REF)).length > 0;
 
 /**
  * Reads only the index; never an archived plan. `{state: 'unread', reason}` when missing or unreadable while
@@ -73,22 +309,44 @@ export async function archiveFinishedTodoTrees({ repoRoot, heldPlanKeys, now } =
  * `{state: 'read', plans: [{plan_key, plan_version, finished_at, group: [plan_key], tasks: [{task_id, status, title,
  * content_digest, tree_id, done_at, finished_at, last_event: {kind, event_digest, recorded_at, actor} | null,
  * waits_on: [<projectTodoCrossPlanDependencies record>]}]}]}`. A chart without an archive is read with `plans: []`.
+ * During a move an entry can name a plan that is still in the working store; the working store wins.
  */
 export async function readTodoArchiveIndex({ repoRoot } = {}) {
-  return notImplemented('readTodoArchiveIndex');
+  const root = await canonicalRepoRoot(path.resolve(repoRoot ?? process.cwd()));
+  const index = await readDerived(root, INDEX_REF, INDEX_SCHEMA);
+  if (index !== null) return { state: 'read', plans: index.plans };
+  return await hasArchivedPlans(root) ? { state: 'unread', reason: 'archive_index_unreadable' } : { state: 'read', plans: [] };
 }
 
 /** `{state: 'read', closed: {trees, tasks}, last_activity_at: string | null}` of the archive, or `{state: 'unread', reason}`. */
 export async function readTodoArchiveSummary({ repoRoot } = {}) {
-  return notImplemented('readTodoArchiveSummary');
+  const root = await canonicalRepoRoot(path.resolve(repoRoot ?? process.cwd()));
+  const summary = await readDerived(root, SUMMARY_REF, SUMMARY_SCHEMA);
+  if (summary !== null) return { state: 'read', closed: summary.closed, last_activity_at: summary.last_activity_at };
+  return await hasArchivedPlans(root) ? { state: 'unread', reason: 'archive_summary_unreadable' }
+    : { state: 'read', closed: { trees: 0, tasks: 0 }, last_activity_at: null };
 }
 
 /**
  * One archived plan as a `readTodoStore` view with exactly that member plus `archived: true`, or null when the
  * key is not archived. Its notes need no other port: the note readers find an archived plan's notes by key.
  */
-export async function readTodoArchivedPlan({ repoRoot, planKey, now } = {}) {
-  return notImplemented('readTodoArchivedPlan');
+export async function readTodoArchivedPlan({ repoRoot, planKey, now, verifyHistory = false } = {}) {
+  if (!isTodoIdentifier(planKey)) return null;
+  const root = await canonicalRepoRoot(path.resolve(repoRoot ?? process.cwd()));
+  for (let attempt = 0; ; attempt += 1) {
+    const found = await locate(root, planKey);
+    if (found === null) return null;
+    const manifest = await readManifest(root);
+    try {
+      const member = await readPlanAt(root, manifest, found.record, found.folderRef, { now, verifyHistory });
+      return { schema: 'lattice.todo_store_read.v1', project_id: manifest.project_id, manifest, members: [member],
+        snapshot_stale: false, cross_plan_findings: [], archived: true };
+    } catch (error) {
+      // The folder was renamed under this read.
+      if (attempt > 0 || error.detail?.reason !== 'artifact_missing') throw error;
+    }
+  }
 }
 
 /** The answer to any write aimed at an archived plan. */
@@ -105,5 +363,8 @@ export function todoPlanArchivedError(planKey) {
  * creation with an archived key) refuse by themselves.
  */
 export async function assertTodoPlanNotArchived({ repoRoot, planKey } = {}) {
-  return notImplemented('assertTodoPlanNotArchived');
+  if (!isTodoIdentifier(planKey)) return;
+  const root = await canonicalRepoRoot(path.resolve(repoRoot ?? process.cwd()));
+  if (!await todoPathExists(path.resolve(root, ARCHIVE_ROOT_REF))) return;
+  if (await locate(root, planKey) !== null) throw todoPlanArchivedError(planKey);
 }
