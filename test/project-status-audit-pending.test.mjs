@@ -155,7 +155,7 @@ test('監査が着けばno_ready_taskへ戻る', async (context) => {
   const display = run(root, ['todo', 'display', 'read', '--open', '--json']);
   assert.equal(display.status, 0, display.stdout + display.stderr);
   const keys = new Set(JSON.parse(display.stdout).trees.flatMap(tree => tree.tasks.map(task => task.plan_key)));
-  assert.deepEqual([...keys], ['open']);
+  assert.deepEqual([...keys], ['main', 'open'], 'a finished tree stays in the open read until it is archived');
   const session = JSON.parse(run(root, ['session-context', '--json']).stdout);
   assert.deepEqual(session.todo.member_heads.map(head => head.plan_key), ['open']);
   assert.deepEqual(session.open_plans, [
