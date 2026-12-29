@@ -22,7 +22,7 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 
 ## What moves (A1, A2, A8)
 
-- One rule for both: what `display read --open` does not show leaves the working store (Owner, 2026-12-29). The open/closed judgment of a tree is the display's own (`projectTodoTrees`, `isOpenTree`), shared and not written a second time.
+- The narrowing moves from the display to the archive (Owner, 2026-12-29): a finished tree leaves the working store, and the display shows what is there. The judgment is the existing one (`projectTodoTrees`, `isOpenTree`); the display's per-task filter in `openDisplayResult` is removed.
 - The unit is the plan. A plan stays when it holds a task of an open tree, when it has a pending audit (a declared open Phase or the implicit audit of a phaseless plan) or a pending structure finalization, or when a live reference (hard dependency, join, phase acceptance, plan-scoped edge) links it to a plan that stays. Every other plan moves; the plans linked to each other are the group.
 - The last condition keeps references from dangling, for older versions too. On the live copy it holds back one plan in `bellteam`: 83 by the display rule, 84 in all. Finished trees inside a plan that stays are not split off.
 - If every group of a chart is finished, the group finished last stays: a manifest needs at least one plan.
@@ -31,7 +31,8 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 ## When (A3)
 
 - Archiving is the last step of a command that finished a group, after its views, notices, pushes, relations and notes. It takes the lock again by itself, settles the pending operation receipt first, and judges the group again under the lock.
-- `lattice todo archive [--json]` moves everything already finished and publishes one manifest for the whole batch. BellTeam needs it once per chart.
+- The step moves every finished group of the chart, not only the one just finished, so an existing chart is cleared by its next finishing command.
+- `lattice todo archive [--json]` moves everything already finished and publishes one manifest for the whole batch. BellTeam runs it once per chart as part of taking the new version, since the unfiltered display would show all finished work until then.
 - A failed move never fails the command: the group is tried again by the next such command or `todo archive`.
 
 ## Where (A6, A7)
@@ -54,11 +55,11 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 | Reader | Archive |
 |---|---|
 | every write, `status`, `session-context`, `charts source`, `charts list`, wait graph | never |
-| `display read` | summary only: its `closed` totals and last activity include archived work |
+| `display read` | summary only, for `closed` and the last activity. `--open` no longer filters: it returns every plan of the working store (Owner, 2026-12-29), because archiving now does the narrowing. `closed` keeps its meaning, all finished trees of the chart: the archived ones plus those still in a plan that stays |
 | external edge or 接続 to a task that is not in the working store, `connect condition add` naming one, and the list of tasks waiting on a target (both directions) | index only; the answer equals a full read (state, reason, content digest) |
 | the before/after comparison of connections | a plan that left the view but is in the index is archived, never `target_removed` |
 | `todo show`, `plan show`, `note list` naming an archived plan | that plan only |
-| `display history` | index, then the plans of the page asked for |
+| `display history` | index, then the plans of the page asked for; it still lists every finished tree, archived or still in a plan that stays |
 | Gantt and the full `display read` lists | working store only; archived work is in `display history` |
 | `todo verify` | only with `--archive`; without it the result says how many plans it did not check |
 | any write to an archived plan (`reopen`, `phase reopen`, `plan revise`, `todo add`, a note, a new edge on a waiting task) | index only; nothing is written, and the answer says the plan is archived and that follow-up work goes into a new plan |
@@ -104,7 +105,7 @@ Every repair is done by the next lock holder.
 ## Acceptance
 
 - On a copy of the live charts root: `todo archive` completes on every chart; start, done, retract, declare and note each finish under 5 s with 8 concurrent readers.
-- `status` and `display read --open` give the same open tasks, startable tasks, waits and closed totals before and after; every surface that prints connections and `cross_plan_findings` give the same answers.
+- `status` and `display read --open` give the same open tasks, startable tasks, waits and closed totals before and after (`display read --open` additionally carries the finished trees of plans that stay); every surface that prints connections and `cross_plan_findings` give the same answers.
 - An archived task can be shown, a write to it changes nothing and says it is archived, and history lists the same finished tasks as before.
 - A chart whose plans are all finished; a chart where a finished plan references a finished task of an open plan (A1).
 - Readers looping during `todo archive` never fail; a note written during a move is kept.
