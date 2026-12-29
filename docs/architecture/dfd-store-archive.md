@@ -56,6 +56,7 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 | Reader | Archive |
 |---|---|
 | every write, `status`, `session-context`, `charts source`, `charts list`, wait graph | never |
+| Runtime pull run: `run intake accept` and `run intake` of an already intaked task, whose bound plan left the working store | that plan only (`readTodoArchivedPlan`); the working store wins while the plan is in it. Its boundary files left with it and it cannot be recompiled, so a re-intake returns the recorded intake unchanged; an intake already on hold stays on hold until `run close` releases it |
 | `display read` | summary only, for `closed` and the last activity. `--open` no longer filters: it returns every plan of the working store (Owner, 2026-12-29), because archiving now does the narrowing. `closed` keeps its meaning, all finished trees of the chart: the archived ones plus those still in a plan that stays |
 | external edge or 接続 to a task that is not in the working store, `connect condition add` naming one, and the list of tasks waiting on a target (both directions) | index only; the answer equals a full read (state, reason, content digest) |
 | the before/after comparison of connections | a plan that left the view but is in the index is archived, never `target_removed` |
@@ -129,7 +130,7 @@ Every repair is done by the next lock holder.
 ## Acceptance
 
 - On a copy of the live charts root: `todo archive` completes on every chart; start, done, retract, declare and note each finish under 5 s with 8 concurrent readers.
-- `status` and `display read --open` give the same open tasks, startable tasks, waits and closed totals before and after (`display read --open` additionally carries the finished trees of plans that stay); every surface that prints connections gives the same answers (`plan_notes`, `coordination` and `cross_plan_findings` owned by archived plans leave `status` with them).
+- `status` and `display read --open` give the same open tasks, startable tasks, waits and closed totals before and after (`display read --open` additionally carries the finished trees of plans that stay); every surface that prints connections gives the same answers (`plan_notes`, `coordination` and `cross_plan_findings` owned by archived plans leave `status` with them). One limit: the list of tasks waiting on a target scans only the charts the wait-graph index still links, so a link held only by archived waiters can drop out of it.
 - An archived task can be shown, a write to it changes nothing and says it is archived, and history lists the same finished tasks as before.
 - A chart whose plans are all finished; a chart where a finished plan references a finished task of an open plan (A1).
 - Readers looping during `todo archive` never fail; a note written during a move is kept.
