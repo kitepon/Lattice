@@ -114,7 +114,7 @@ flowchart LR
 into a folder of its own, `.lattice/restoring/<key>/<random>/`, check each hash, and sync files and folders; 3. under both
 locks, check the state again, clear leftovers of the unit, rename the staged entries into place and sync; 4. write
 `archive.json` v2 `archived` with `restored_at`, the commit point; 5. clear the plan's staging folders, still under the
-locks. The copy can be gigabytes, so it must not hold up other writes. Staging is on the same file system but outside
+locks. The copy can be gigabytes, so it must not hold up other writes; the exception is `--commit-store` ([Git](#compatibility)). Staging is on the same file system but outside
 `.lattice/todo`, so a `--commit-store` write never commits it. Two restores of one plan do not share a folder: the first
 to commit clears the others, which then answer `present`.
 
@@ -188,6 +188,12 @@ repository holds a file of the plan, under its archived or its earlier path. `by
 host must not call such a plan deleted; it says that a copy remains in the chart's Git history. `remove` and `restore`
 take `--commit-store` like `todo archive`: without it, a chart whose Store is committed would be left dirty and refuse
 every later `--commit-store` command.
+
+`restore --commit-store` holds every Store lock for the whole copy and the `git add` after it: the transaction holds them
+from its clean check to the end of a rollback, so that a rollback cannot undo another writer's work. Copying before the
+transaction would not end the wait, because `git add` still reads and compresses the whole plan under the locks. Other
+writes of the chart wait, and are refused after 30 s (`LOCK_WAIT_MS`) without changing anything; run them again later.
+To keep a large restore from holding them up, run it without `--commit-store` and commit `.lattice/todo` with Git afterwards.
 
 ## Acceptance
 
