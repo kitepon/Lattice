@@ -38,7 +38,7 @@ async function charts(context) {
   };
   for (const planKey of ['done', 'later', 'open']) await create('alpha', planKey);
   await create('beta', 'b');
-  return { run, ok, create, finish };
+  return { root, run, ok, create, finish };
 }
 
 const keys = (status) => status.member_heads.map(({ plan_key: key }) => key).sort();
@@ -79,7 +79,22 @@ test('the command that finishes a plan archives it; show, lists, connections and
   }
 });
 
-test('todo archive moves what was already finished', async (context) => {
-  const { ok } = await charts(context);
+test('a store commit leaves the move to todo archive --commit-store, which commits it', async (context) => {
+  const { root, ok } = await charts(context);
+  const git = (...args) => execFileSync('git', args, { cwd: path.join(root, 'alpha'), encoding: 'utf8',
+    env: { ...process.env, GIT_AUTHOR_NAME: 'f', GIT_AUTHOR_EMAIL: 'f@example.invalid', GIT_COMMITTER_NAME: 'f', GIT_COMMITTER_EMAIL: 'f@example.invalid' } });
+  git('config', 'user.name', 'f');
+  git('config', 'user.email', 'f@example.invalid');
+  git('add', '.');
+  git('commit', '--quiet', '-m', 'charts');
   assert.deepEqual(ok('alpha', 'todo', 'archive', '--json').archived, []);
+  for (const args of [['start'], ['done', '--message', 'merged']]) {
+    ok('alpha', 'todo', ...args, '--plan', 'done', '--task', 'T', '--commit-store');
+  }
+  ok('alpha', 'todo', 'phase', 'close-unaudited', '--plan', 'done', '--phase', 'p', '--reason', 'no audit needed', '--commit-store');
+  assert.deepEqual(keys(ok('alpha', 'todo', 'status', '--json')), ['done', 'later', 'open']);
+  const moved = ok('alpha', 'todo', 'archive', '--json', '--commit-store');
+  assert.deepEqual(moved.operation_result.archived, ['done']);
+  assert.equal(git('status', '--porcelain', '--', '.lattice/todo').trim(), '');
+  assert.match(git('ls-files', '.lattice/todo/archive'), /archive\/plans\/done\//u);
 });

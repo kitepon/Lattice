@@ -34,6 +34,7 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 - The step moves every finished group of the chart, not only the one just finished, so an existing chart is cleared by its next finishing command.
 - `lattice todo archive [--json]` moves everything already finished and publishes one manifest for the whole batch. BellTeam runs it once per chart as part of taking the new version, since the unfiltered display would show all finished work until then.
 - A failed move never fails the command: the group is tried again by the next such command or `todo archive`.
+- A `--commit-store` command commits its own write only and does not move; `todo archive --commit-store` moves and commits. The finishing commands are `done`, `retire`, `phase accept`, `phase close-unaudited` and `structure finalize`.
 
 ## Where (A6, A7)
 
@@ -65,7 +66,9 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 | any write to an archived plan (`reopen`, `phase reopen`, `plan revise`, `todo add`, a note, a new edge on a waiting task) | index only; nothing is written, and the answer says the plan is archived and that follow-up work goes into a new plan |
 | `plan create` with an archived key | index only; refused as an existing key, as today |
 
-An index that is missing or unreadable answers `unread`, never `missing`: missing reads as gone and would stop blocking. The next lock holder rebuilds it. Command names and exit codes stay the same. A result gains `archived: true` where it shows an archived plan.
+An index that is missing or unreadable answers `unread`, never `missing`: missing reads as gone and would stop blocking. The next lock holder rebuilds it. Command names and exit codes stay the same. A result gains `archived: true` where it shows an archived plan. `display read` of a chart with archived work adds `archive: {state: 'read', closed, last_activity_at}` (or `{state: 'unread'}`, with `closed` then counting the working store only). An unread index of another chart reads as the existing `chart_unreadable`. `todo verify` without `--archive` adds `archived_unchecked`.
+
+A finished plan's `plan_notes`, `coordination` and `cross_plan_findings` rows leave `status` with it: `status` never reads the archive.
 
 ## Ports
 
