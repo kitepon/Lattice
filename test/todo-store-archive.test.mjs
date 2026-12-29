@@ -117,11 +117,16 @@ test('a finished plan moves with its notes, stays readable and takes no more wri
 function killedAt(root, stage) {
   const url = new URL('../src/todo-store.mjs', import.meta.url);
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const { writeSync } = await import('node:fs');
     const { archiveFinishedTodoTrees } = await import(${JSON.stringify(url.href)});
     await archiveFinishedTodoTrees({ repoRoot: ${JSON.stringify(root)}, heldPlanKeys: async () => [],
-      onProtocolStage: (name) => { if (name === ${JSON.stringify(stage)}) process.kill(process.pid, 'SIGKILL'); } });
+      onProtocolStage: (name) => { if (name === ${JSON.stringify(stage)}) {
+        writeSync(1, name); process.kill(process.pid, 'SIGKILL'); } } });
   `], { encoding: 'utf8' });
-  assert.equal(child.signal, 'SIGKILL', child.stderr);
+  assert.equal(child.stdout, stage, child.stderr);
+  // Windows has no signals: the kill is TerminateProcess, a non-zero exit.
+  if (process.platform === 'win32') assert.ok(child.signal === null && child.status !== 0 && child.stderr === '', child.stderr);
+  else assert.equal(child.signal, 'SIGKILL', child.stderr);
 }
 
 test('a kill after each step recovers on the next write with no plan lost', async (context) => {
