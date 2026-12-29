@@ -444,7 +444,7 @@ test('todo display read --compact: every field the host uses equals the full rea
 });
 
 // Open read and closed history (`display read --open`, `display history`): only open trees stay in the read; closed ones page.
-test('openDisplayResult: every per-task list is limited to open trees; closed counts come from trees', () => {
+test('openDisplayResult: the working store is shown whole in the compact shape; closed counts come from trees', () => {
   const ref = (plan, taskId, project = 'p1') => ({ project_id: project, plan_key: plan, task_id: taskId });
   const trees = [
     { tree_id: 'a/A1', tasks: [{ plan_key: 'a', task_id: 'A1' }, { plan_key: 'a', task_id: 'A2' }], total: 2, finished: 2 },
@@ -467,21 +467,16 @@ test('openDisplayResult: every per-task list is limited to open trees; closed co
   assert.equal(open.schema, 'lattice.todo_display_open_result.v2');
   assert.deepEqual(open.next_ready, [{ plan_key: 'a', task_id: 'A3' }]);
   assert.equal(openDisplayResult(result).next_ready, null, 'no next_ready given reads as null');
-  assert.deepEqual(open.trees, [trees[1]]);
+  assert.deepEqual(open.trees, trees, 'the working store is shown whole; archiving narrows it');
   assert.deepEqual(open.closed, { trees: 2, tasks: 3 });
   assert.deepEqual(open.labels, result.labels);
   const [a, b] = open.store.members;
-  assert.deepEqual([a.tasks, a.plan.tasks, a.activity.tasks.map(({ task_id: id }) => id)], [[{ task_id: 'A3' }], [{ task_id: 'A3' }], ['A3']]);
-  assert.deepEqual(a.plan.hard_dependencies, [{ from: ref('a', 'A3'), to: ref('b', 'B1') }]);
-  assert.deepEqual(a.plan.joins, [{ before: ref('b', 'B1'), after: [ref('a', 'A3'), ref('x', 'X2', 'p2')] }], 'a closed after is dropped, a ref of another chart stays');
-  assert.deepEqual(a.plan.phases, [{ phase_id: 'ph' }]);
-  assert.deepEqual([a.activity.first, a.activity.last_at], [{ at: '1', agent: 'g' }, '9']);
-  assert.deepEqual(a.cross_plan_dependencies.map(({ event_digest: digest }) => digest), ['k2']);
-  assert.deepEqual(b.snapshot.tasks, [{ task_id: 'B1' }], 'a raw member (no tasks) keeps its filtered snapshot');
-  assert.equal(a.snapshot, undefined, 'a verified member (it has tasks) drops its snapshot');
-  assert.equal(a.revision ?? b.revision, undefined, 'revision is dropped from every member');
-  assert.deepEqual(open.connections, [result.connections[1]]);
-  assert.deepEqual(open.external_tasks, [result.external_tasks[1]], 'only an external task a kept connection refers to');
+  const { snapshot: _snapshot, revision: _revision, ...wholeA } = result.store.members[0];
+  const { revision: _rawRevision, ...wholeB } = result.store.members[1];
+  assert.deepEqual(a, wholeA, 'no per-task filter; a verified member (it has tasks) drops its snapshot and revision');
+  assert.deepEqual(b, wholeB, 'a raw member keeps its snapshot, only revision is dropped');
+  assert.deepEqual(open.connections, result.connections);
+  assert.deepEqual(open.external_tasks, result.external_tasks, 'only external tasks a connection refers to');
   assert.equal(result.store.members[0].tasks.length, 3, 'the input is not changed');
   assert.deepEqual(openDisplayResult({ ...result, store: null, trees: [] }).closed, { trees: 0, tasks: 0 });
 });
@@ -513,7 +508,7 @@ test('closedDisplayHistory: closed-tree tasks only, newest finish first, pages a
   for (const bad of [undefined, '', 'x', 'h1.', 'h1.!!', `h1.${Buffer.from('[1,2,3]').toString('base64url')}`]) assert.equal(decodeHistoryCursor(bad), null);
 });
 
-test('todo display read --open / display history over the CLI: a closed tree leaves the open read and comes back on reopen', async (context) => {
+test('todo display read --open / display history over the CLI: a finished tree stays in the open read until archived; closed counts it', async (context) => {
   const w = await workspace(context);
   const bin = path.join(import.meta.dirname, '..', 'bin', 'lattice.mjs');
   const env = { ...process.env, LATTICE_DASHBOARD_AUTOSTART: '0', LATTICE_TODO_ACTOR_HOST: 'h', LATTICE_TODO_ACTOR_SESSION: 's', LATTICE_TODO_ACTOR_AGENT: 'agent-7' };
@@ -535,14 +530,14 @@ test('todo display read --open / display history over the CLI: a closed tree lea
   const same = (flags) => ({ ...read(...flags), verified_at: null });
   assert.deepEqual(same(['--json', '--open']), { ...open, verified_at: null }, 'flags in any order');
   assert.deepEqual(same(['--compact', '--open', '--json']), { ...open, verified_at: null }, '--open implies --compact');
-  assert.deepEqual(ids(open), ['alpha/T2', 'beta/T2']);
+  assert.deepEqual(ids(open), ['alpha/T1', 'alpha/T2', 'beta/T1', 'beta/T2']);
   for (const member of open.store.members) {
-    assert.deepEqual([member.tasks.map(({ task_id: id }) => id), member.activity.tasks.map(({ task_id: id }) => id)], [['T2'], ['T2']]);
+    assert.deepEqual([member.tasks.map(({ task_id: id }) => id), member.activity.tasks.map(({ task_id: id }) => id)], [['T1', 'T2'], ['T1', 'T2']]);
     assert.equal(member.journal, undefined);
     assert.deepEqual([member.revision, member.snapshot], [undefined, undefined], 'open v2 ships neither revision nor a verified member\'s snapshot');
   }
   const full = read('--json');
-  assert.deepEqual(open.trees, full.trees.filter(({ finished, total }) => finished < total));
+  assert.deepEqual(open.trees, full.trees);
   assert.deepEqual(open.closed, { trees: 2, tasks: 2 });
   assert.deepEqual(open.closed, { trees: full.trees.filter(({ finished, total }) => finished >= total).length,
     tasks: full.trees.filter(({ finished, total }) => finished >= total).reduce((sum, { total }) => sum + total, 0) });
@@ -568,7 +563,7 @@ test('todo display read --open / display history over the CLI: a closed tree lea
 
   run('todo', 'reopen', '--plan', 'alpha', '--task', 'T1', '--reason', 'again');
   const reopened = read('--open', '--json');
-  assert.deepEqual(ids(reopened), ['alpha/T1', 'alpha/T2', 'beta/T2']);
+  assert.deepEqual(ids(reopened), ['alpha/T1', 'alpha/T2', 'beta/T1', 'beta/T2']);
   assert.deepEqual(reopened.closed, { trees: 1, tasks: 1 });
   assert.deepEqual(reopened.next_ready, statusReady());
   assert.deepEqual(history('--json').tasks.map(({ plan_key: plan }) => plan), ['beta']);

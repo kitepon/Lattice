@@ -19,7 +19,7 @@ import {
   isTodoIdentifier,
   todoSelfDigest,
 } from './todo-contracts.mjs';
-import { openDisplayResult } from './todo-store-view.mjs';
+import { isOpenTree } from './todo-store-view.mjs';
 import { projectTodoTrees } from './todo-trees.mjs';
 import { buildTodoGraph, projectTodoStatus, todoStartedSession, todoStatusBlockedReason, todoStatusTaskDisplay } from './todo-status.mjs';
 import { readTodoPlanNotesForStatus } from './todo-note-store.mjs';
@@ -335,7 +335,7 @@ async function resolveProjectState({ cwd, cliVersion, diagnoseStructureArtifacts
         );
       }
     }
-    const { trees } = openDisplayResult({ trees: projectTodoTrees(store) });
+    const trees = projectTodoTrees(store).filter(isOpenTree);
     const openKeys = [...new Set(trees.flatMap(({ tasks }) => tasks.map(task => task.plan_key)))].sort();
     const openPlans = new Map(openKeys.map(key => [key, {
       plan_key: key, open_count: 0, startable_ids: [], in_progress_ids: [],
