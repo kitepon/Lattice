@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import { chartIds } from './chart-cli.mjs';
 import { TODO_CHARTS_ROOT_ENV } from './todo-external.mjs';
+import { readTodoArchiveLookup } from './todo-archive-lookup.mjs';
 import { judgeTaskConnection } from './todo-store-view.mjs';
 import { readTodoOutgoingConnections } from './todo-store.mjs';
 import { linkNeighborhood } from './todo-wait-graph.mjs';
@@ -18,7 +19,7 @@ const byText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
  * (project/plan/task name the WAITING task; `state` is the 接続's judgment against the target now). An unreadable chart
  * is named in `unread`, never read as "no waiters".
  */
-export async function listTodoConnectionWaiters(store, env) {
+export async function listTodoConnectionWaiters(store, env, { repoRoot = null } = {}) {
   const root = env?.[TODO_CHARTS_ROOT_ENV];
   const waiters = new Map();
   // No charts root = a single chart: there is no other chart to wait from (not an unread chart).
@@ -26,22 +27,32 @@ export async function listTodoConnectionWaiters(store, env) {
   const unread = [];
   const states = new Map(store.members.flatMap((member) => member.tasks.map((task) => [
     `${member.plan.plan_key}\0${task.task_id}`, task])));
+  // A target that is not in the working store may be archived (index only).
+  const own = await readTodoArchiveLookup(repoRoot ?? path.join(path.resolve(root), store.project_id));
   const all = await chartIds(path.resolve(root));
   // Only the charts the wait-graph index names as linked to this one (plus any it cannot vouch for) can hold a waiter.
   const near = await linkNeighborhood({ env, projectIds: [store.project_id], chartIds: all, withTargets: false });
   for (const id of near === null ? all : all.filter((chart) => near.has(chart))) {
     if (id === store.project_id) continue;
     let outgoing;
-    try { outgoing = await readTodoOutgoingConnections({ repoRoot: path.join(path.resolve(root), id) }); } catch (error) {
+    const chartRoot = path.join(path.resolve(root), id);
+    try { outgoing = await readTodoOutgoingConnections({ repoRoot: chartRoot }); } catch (error) {
       unread.push({ project_id: id, reason: error?.detail?.reason ?? error?.code ?? 'chart_unreadable' });
       continue;
     }
-    for (const edge of outgoing.edges) {
+    // Waiting tasks of that chart's archived plans (finished, but still waiters in a full read).
+    // shortcut: only charts the wait-graph index still links are scanned; a link held by archived tasks alone may drop out.
+    const archived = await readTodoArchiveLookup(chartRoot);
+    const known = new Set(outgoing.edges.map((edge) => edge.event_digest));
+    const past = [...archived.plans.values()].flatMap(({ tasks }) => tasks.flatMap(({ waits_on: waitsOn }) => waitsOn))
+      .filter((edge) => !known.has(edge.event_digest));
+    for (const edge of [...outgoing.edges, ...past]) {
       if (edge.from.project_id !== store.project_id) continue;
       const target = states.get(`${edge.from.plan_key}\0${edge.from.task_id}`);
       const key = `${edge.from.plan_key}\0${edge.from.task_id}`;
-      const { state, state_reason: stateReason } = judgeTaskConnection(
-        target === undefined ? { status: null, missing: true } : { status: target.status });
+      const source = target ?? own.task(edge.from.plan_key, edge.from.task_id);
+      const { state, state_reason: stateReason } = judgeTaskConnection(source !== null && source !== undefined
+        ? { status: source.status } : own.unread ? { status: null, reason: 'chart_unreadable' } : { status: null, missing: true });
       waiters.set(key, [...(waiters.get(key) ?? []), {
         project_id: edge.to.project_id, plan_key: edge.to.plan_key, task_id: edge.to.task_id, kind: 'task', state,
         ...(stateReason === undefined ? {} : { state_reason: stateReason }),

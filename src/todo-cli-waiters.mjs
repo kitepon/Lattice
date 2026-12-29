@@ -40,7 +40,7 @@ export async function waitersFields(store, env, options = {}) {
   // A single chart (no charts root) has no other chart to wait from: results keep their shape, `todo waiters` answers empty.
   if (options.always !== true && !(typeof env?.[TODO_CHARTS_ROOT_ENV] === 'string' && env[TODO_CHARTS_ROOT_ENV] !== '')) return {};
   try {
-    const { waiters, unread } = await listTodoConnectionWaiters(store, env);
+    const { waiters, unread } = await listTodoConnectionWaiters(store, env, { repoRoot: options.repoRoot });
     return { waiters: waitersByTask(waiters, options), waiters_unread: unread };
   } catch (error) {
     return { waiters: null, waiters_unavailable: error?.detail?.reason ?? error?.message ?? 'waiters_unreadable' };
@@ -51,7 +51,7 @@ export async function waitersFields(store, env, options = {}) {
 export async function todoWaiters({ repoRoot, env, planKey = null, taskId = null, open = false }) {
   const store = await readTodoStoreOrNull(repoRoot);
   const fields = store === null ? { waiters: [], waiters_unread: [] }
-    : await waitersFields(store, env, { open, planKey, taskId, always: true });
+    : await waitersFields(store, env, { open, planKey, taskId, always: true, repoRoot });
   const result = { schema: 'lattice.todo_waiters_result.v1', project_id: store?.project_id ?? null,
     tasks: fields.waiters ?? [], unread: fields.waiters_unread ?? [],
     ...(fields.waiters === null ? { waiters_unavailable: fields.waiters_unavailable } : {}), result_digest: '' };
@@ -65,7 +65,7 @@ export async function withWaiters(repoRoot, result, env, { store: postWrite = nu
     || typeof result.plan_key !== 'string' || typeof result.task_id !== 'string') return result;
   const store = postWrite ?? await readTodoStoreOrNull(repoRoot);
   const fields = store === null ? { waiters: null, waiters_unavailable: 'store_missing' }
-    : await waitersFields(store, env, { planKey: result.plan_key, taskId: result.task_id });
+    : await waitersFields(store, env, { planKey: result.plan_key, taskId: result.task_id, repoRoot });
   if (!('waiters' in fields)) return result;
   const carried = { ...result, ...fields, waiters: fields.waiters === null ? null : (fields.waiters[0]?.waiters ?? []),
     result_digest: '' };

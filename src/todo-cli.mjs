@@ -11,6 +11,7 @@ import { compactTodoVersions, createTodoStoreWriter, TodoStoreError, readTodoSto
 import { runTodoWaits, updateWaitGraphAfterCommit } from './todo-wait-graph.mjs';
 import { reorganizeNotSplit, splitDoneGate, verifySplit } from './todo-function-split.mjs';
 import { commitTodoStoreMutation } from './todo-store-git-transaction.mjs';
+import { archiveAfterFinish, archivedRefusal, finishesWork, todoArchive } from './todo-cli-archive.mjs';
 import { addsLink, changesChart, revisesPlan, settleRelations, writesTodoStore } from './todo-cli-classify.mjs';
 import { TODO_SCHEMA_COMMANDS, atomicStoreCommitUnsupported, guidanceContext, internalFailure, resolveRepoRoot, runTodoSchemaCommand, supportsAtomicStoreCommit, typedArgumentFailure, typedFailure } from './todo-cli-core.mjs';
 import { connectCondition, dependencyConnect, dependencyDisconnect, parseConditionTarget, parsePredecessorTarget, predecessorChange, retiredDependencyCommand, updateTask } from './todo-cli-dependency.mjs';
@@ -29,7 +30,7 @@ import { revise, revisePhase, reviseSet, splitTodo } from './todo-cli-revise.mjs
 import { checkDoneNote, recordTodoCause } from './todo-cause.mjs';
 import { rebindStart, retractStart, splitDeps, startTask } from './todo-cli-start.mjs';
 import { parseAutomatedStructureRealizeArgs, structure, structureCompile, structureFinalize, structureInput, structureInputDryRun, structureRealize, structureRealizeActual } from './todo-cli-structure.mjs';
-import { ensureActiveProjectDashboard, rebuildSnapshot, repairStoreEol, verify, verifyVerdictLine } from './todo-cli-verify.mjs';
+import { ensureActiveProjectDashboard, rebuildSnapshot, repairStoreEol, verify, verifyFlags, verifyVerdictLine } from './todo-cli-verify.mjs';
 import { blockerList, todoWaiters, withWaiters } from './todo-cli-waiters.mjs';
 import { readSeamPathNames, seamProposal, seamProposalApply, witnessDeclare, witnessDraftTemplateFor, witnessScaffold } from './todo-cli-witness.mjs';
 
@@ -191,6 +192,8 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
       action = (repoRoot) => compactTodoVersions({ repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }),
         planKey: flags.plan, limit: flags.limit === undefined ? 40 : Number(flags.limit) });
     }
+  } else if (argv[0] === 'archive' && (argv.length === 1 || (argv.length === 2 && argv[1] === '--json'))) {
+    action = (repoRoot) => todoArchive({ repoRoot });
   } else if (argv[0] === 'blockers' && matchFlagCommand(argv, ['blockers'], TODO_FLAG_SPECS.blockers) !== null) {
     action = (repoRoot) => blockerList({ repoRoot });
   } else if (argv[0] === 'waits' && matchFlagCommand(argv, ['waits'], TODO_FLAG_SPECS.waits) !== null) {
@@ -363,15 +366,10 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     && argv[1] === '--plan' && isTodoIdentifier(argv[2])
     && (argv.length === 3 || argv[3] === '--json')) {
     action = (repoRoot) => seamProposal({ repoRoot, requestedPlanKey: argv[2] });
-  } else if ((argv.length === 1 && argv[0] === 'verify')
-    || (argv.length === 2 && argv[0] === 'verify' && argv[1] === '--json')) {
-    plainVerify = argv.length === 1;
-    action = (repoRoot) => verify({ repoRoot, requestedPlanKey: null });
-  } else if ((argv.length === 3 || argv.length === 4) && argv[0] === 'verify'
-    && argv[1] === '--plan' && isTodoIdentifier(argv[2])
-    && (argv.length === 3 || argv[3] === '--json')) {
-    plainVerify = argv.length === 3;
-    action = (repoRoot) => verify({ repoRoot, requestedPlanKey: argv[2] });
+  } else if (argv[0] === 'verify' && verifyFlags(argv) !== null) {
+    const flags = verifyFlags(argv);
+    plainVerify = !flags.json;
+    action = (repoRoot) => verify({ repoRoot, requestedPlanKey: flags.plan, archive: flags.archive });
   } else if (argv.length === 4 && argv[0] === 'snapshot' && argv[1] === '--rebuild'
     && argv[2] === '--plan' && isTodoIdentifier(argv[3])) {
     action = (repoRoot) => rebuildSnapshot({ repoRoot, planKey: argv[3] });
@@ -620,8 +618,9 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     return atomicStoreCommitUnsupported(stderr, argv);
   }
 
+  let repoRoot = null;
   try {
-    const repoRoot = resolveRepoRoot(cwd);
+    repoRoot = resolveRepoRoot(cwd);
     // Only a store write claims this terminal as the project's live source; see
     // `writesTodoStore`. This also keeps the pre-hook away from `verify`, whose
     // whole job is to diagnose a store too inconsistent for the pre-hook's own
@@ -653,8 +652,12 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
     if (!atomicCommit && ['done', 'retire'].includes(argv[0]) && typeof result?.plan_key === 'string') {
       await settleRelations({ repoRoot, planKey: result.plan_key });
     }
+    // Last step, after views, notices, pushes, relations and notes. A store commit is one commit of one command,
+    // so it leaves the move to `todo archive --commit-store`.
+    if (!atomicCommit && finishesWork(argv)) await archiveAfterFinish({ repoRoot, store: post.store ?? null, stderr });
     return 0;
-  } catch (error) {
+  } catch (thrown) {
+    const error = await archivedRefusal(thrown, { repoRoot, argv });
     if (scoped()) throw error;
     if (error instanceof TodoStoreError || (typeof error?.code === 'string'
       && error.detail !== null && typeof error.detail === 'object')) {

@@ -13,6 +13,7 @@ import {
 } from './plan-backchain.mjs';
 import {
   applyPhaseTodoRevision, buildTodoPlan, createTodoStoreWriter, readTodoStore, TodoStoreError,
+  assertTodoPlanNotArchived,
 } from './todo-store.mjs';
 import { appendTodoNotes } from './todo-note-store.mjs';
 import { splitTouches } from './todo-declaration.mjs';
@@ -375,6 +376,7 @@ export async function applyPlanRevision({
   } catch (error) { throw bare ? unwrapPointers(error) : error; }
   const store = await readTodoStore({ repoRoot });
   const member = store.members.find(({ plan }) => plan.plan_key === input?.desired?.plan_key);
+  if (member === undefined && typeof input?.desired?.plan_key === 'string') await assertTodoPlanNotArchived({ repoRoot, planKey: input.desired.plan_key });
   let resolved;
   try { resolved = resolvePlanRevision({ member, input, env, now: new Date() }); }
   catch (error) { throw bare ? unwrapPointers(error) : error; }

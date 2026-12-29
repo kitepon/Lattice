@@ -20,6 +20,7 @@ import {
   todoSelfDigest,
 } from './todo-contracts.mjs';
 import { isOpenTree } from './todo-store-view.mjs';
+import { todoStoreForPlan } from './todo-archive-lookup.mjs';
 import { projectTodoTrees } from './todo-trees.mjs';
 import { buildTodoGraph, projectTodoStatus, todoStartedSession, todoStatusBlockedReason, todoStatusTaskDisplay } from './todo-status.mjs';
 import { readTodoPlanNotesForStatus } from './todo-note-store.mjs';
@@ -1054,7 +1055,7 @@ const PLAN_SHOW_RESULT_SCHEMA = 'lattice.plan_show_result.v1';
 export async function runPlanShow({ cwd, planKey, stdout }) {
   const repoRoot = resolveRepoRoot(cwd);
   if (repoRoot === null) throw new TodoStoreError('REPO_UNRESOLVED', 'git_toplevel_unresolved');
-  const store = await readTodoStore({ repoRoot });
+  const store = await todoStoreForPlan({ repoRoot, planKey, store: await readTodoStore({ repoRoot }) });
   const member = store.members.find(({ descriptor }) => descriptor.plan_key === planKey);
   if (member === undefined) {
     // 既存read commands（independence compile等）と同じcode/reasonを踏襲する。
@@ -1152,6 +1153,7 @@ export async function runPlanShow({ cwd, planKey, stdout }) {
     },
     // The goal bound by `plan backchain` (null when the plan has none or its binding is unreadable), so the next author starts from it.
     goal,
+    ...(store.archived === true ? { archived: true } : {}),
     result_digest: '',
   };
   result.result_digest = resultDigest(result);

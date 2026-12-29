@@ -201,7 +201,7 @@ export function decodeHistoryCursor(cursor) {
  * `{closed: {trees, tasks}, tasks: [...], next_cursor}`; `before` is a decoded cursor (rows after it), `limit` a clamped count.
  * `finished_at` = `done_at` of a done task, else the task's latest journal event. Pure; reads the full (not compact) store.
  */
-export function closedDisplayHistory({ store, trees }, { limit, before = null }) {
+export function closedDisplayHistory({ store, trees, archivedRows = [] }, { limit, before = null }) {
   const closedTrees = trees.filter((tree) => !isOpenTree(tree));
   const members = new Map((store?.members ?? []).map((member) => {
     const planKey = member.descriptor?.plan_key ?? member.plan?.plan_key;
@@ -211,7 +211,7 @@ export function closedDisplayHistory({ store, trees }, { limit, before = null })
       activity: new Map(journalActivity(member.journal?.events ?? []).tasks.map((entry) => [entry.task_id, entry])),
     }];
   }));
-  const rows = closedTrees.flatMap((tree) => tree.tasks.map(({ plan_key: planKey, task_id: taskId }) => {
+  const working = closedTrees.flatMap((tree) => tree.tasks.map(({ plan_key: planKey, task_id: taskId }) => {
     const member = members.get(planKey);
     const task = member?.plan.get(taskId);
     const state = member?.state.get(taskId);
@@ -222,10 +222,12 @@ export function closedDisplayHistory({ store, trees }, { limit, before = null })
       done_condition: task?.done_condition ?? null, status: state?.status ?? null, done_at: state?.done_at ?? null,
       finished_at: state?.status === 'done' && state.done_at ? state.done_at : activity?.changed_at ?? null,
       activity: { changed_at: activity?.changed_at ?? null, started: activity?.started ?? null } };
-  })).sort(compareHistory);
+  }));
+  const rows = [...working, ...archivedRows].sort(compareHistory);
   const rest = before === null ? rows : rows.filter((row) => compareHistory(row, before) > 0);
   const page = rest.slice(0, limit);
-  return { closed: { trees: closedTrees.length, tasks: rows.length }, tasks: page,
+  const archivedTrees = new Set(archivedRows.map((row) => row.tree_id));
+  return { closed: { trees: closedTrees.length + archivedTrees.size, tasks: rows.length }, tasks: page,
     next_cursor: rest.length > page.length ? encodeHistoryCursor(page.at(-1)) : null };
 }
 

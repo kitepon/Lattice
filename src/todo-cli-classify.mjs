@@ -43,7 +43,7 @@ export function writesTodoStore(argv) {
     case 'phase': return second !== 'status';
     case 'start': case 'retract': case 'cause': case 'block': case 'unblock': case 'retire': case 'done':
     case 'reopen': case 'update': case 'split': case 'revise': case 'revise-phase': case 'revise-set': case 'add':
-    case 'function-split':
+    case 'function-split': case 'archive':
       return true;
     default: return false;
   }

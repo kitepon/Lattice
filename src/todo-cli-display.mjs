@@ -1,6 +1,7 @@
+import { readTodoArchiveLookup } from './todo-archive-lookup.mjs';
 import { createTodoReadiness } from './todo-readiness.mjs';
 import { matchFlagCommand } from './todo-authoring-input.mjs';
-import { readTodoStore, readTodoPlanCreatedBy, readTodoTaskAdded, readTodoStoreForDisplay } from './todo-store.mjs';
+import { readTodoArchivedPlan, readTodoArchiveSummary, readTodoStore, readTodoPlanCreatedBy, readTodoTaskAdded, readTodoStoreForDisplay } from './todo-store.mjs';
 import { projectTodoStatus } from './todo-status.mjs';
 import { withTodoPriorityWaits } from './todo-notices.mjs';
 import { readTodoExternalTasks, withTodoExternalTasks } from './todo-external.mjs';
@@ -21,20 +22,34 @@ export async function displayRead(repoRoot, env, { compact = false, open = false
     trees: display.store ? projectTodoTrees(display.store) : [],
     ...(display.store && splitLabels(display.store).length > 0 ? { labels: splitLabels(display.store) } : {}),
     connections: display.store ? await displayConnections(repoRoot, { ...display.store, external_tasks: externalTasks }) : [],
-    ...(display.store ? await waitersFields(display.store, env, { open }) : {}) };
+    ...(display.store ? await waitersFields(display.store, env, { open, repoRoot }) : {}) };
   // trees, labels and connections are read from the full view above; only the shipped store is compacted
   // n3: who added each task (a plan revision, not a journal event), per verified member; a failed read is an empty map.
   const addedByPlan = compact || open ? await tasksAdded(repoRoot, result.store) : new Map();
   const createdByPlan = compact || open ? await plansCreatedBy(repoRoot, result.store) : new Map();
   const light = compact || open ? { ...result, schema: 'lattice.todo_display_compact_result.v1', store: result.store && compactDisplayStore(result.store, { addedByPlan, createdByPlan }) } : result;
-  if (!open) return light;
+  const past = display.store ? await archiveSummary(repoRoot) : null;
+  if (!open) return withArchive(light, past);
   // next_ready (open v2): `todo status`'s list from this same verified read, so a host needs no second process or Store verification.
   const status = display.state === 'verified'
     ? projectTodoStatus(externalTasks.length > 0 ? { ...display.store, external_tasks: externalTasks } : display.store,
       { planNotes: [], parallelCandidates: [], structureFinalizations: [] }) : null;
   // oldest-goal focus: additive fields, so the open result schema string (Store) stays v2.
-  return openDisplayResult({ ...light, next_ready: status?.next_ready ?? null,
-    focus_plan_key: status?.focus_plan_key ?? null, focus_goal_card_ids: status?.focus_goal_card_ids ?? [], focus_tree_card_ids: status?.focus_tree_card_ids ?? [] });
+  return withArchive(openDisplayResult({ ...light, next_ready: status?.next_ready ?? null,
+    focus_plan_key: status?.focus_plan_key ?? null, focus_goal_card_ids: status?.focus_goal_card_ids ?? [], focus_tree_card_ids: status?.focus_tree_card_ids ?? [] }), past);
+}
+
+async function archiveSummary(repoRoot) {
+  try { return await readTodoArchiveSummary({ repoRoot }); } catch { return { state: 'unread' }; }
+}
+
+/** The archived part of the chart, from the summary only: added to `closed`, and named as `archive` when there is any. */
+function withArchive(result, past) {
+  if (past === null || (past.state === 'read' && past.closed.tasks === 0)) return result;
+  if (past.state !== 'read') return { ...result, archive: { state: 'unread' } };
+  const closed = result.closed === undefined ? {}
+    : { closed: { trees: result.closed.trees + past.closed.trees, tasks: result.closed.tasks + past.closed.tasks } };
+  return { ...result, ...closed, archive: { state: 'read', closed: past.closed, last_activity_at: past.last_activity_at } };
 }
 
 /** n3: `Map<plan_key, Map<task_id, {at, agent}>>` of the members that have a journal (a raw unverified member has none). */
@@ -63,8 +78,30 @@ export async function displayHistory(repoRoot, { limit, before }) {
   const display = await readTodoStoreForDisplay({ repoRoot });
   const trees = display.store ? projectTodoTrees(display.store) : [];
   const { state, verified_at: verifiedAt, source, inconsistency, dropped_members: dropped } = display;
+  // Archived tasks come from the index; only the plans of the page asked for are read.
+  const index = await readTodoArchiveLookup(repoRoot);
+  const archivedRows = [...index.plans.values()].flatMap((plan) => plan.tasks.filter((task) => task.tree_id != null)
+    .map((task) => ({ tree_id: task.tree_id, plan_key: plan.plan_key, task_id: task.task_id, title: task.title,
+      status: task.status, done_at: task.done_at, finished_at: task.finished_at, archived: true })));
+  const page = closedDisplayHistory({ store: display.store, trees, archivedRows }, { limit, before });
   return { schema: 'lattice.todo_display_history_result.v1', state, verified_at: verifiedAt, source, inconsistency,
-    dropped_members: dropped, ...closedDisplayHistory({ store: display.store, trees }, { limit, before }) };
+    dropped_members: dropped, ...(index.unread ? { archive: { state: 'unread' } } : {}),
+    ...page, tasks: await archivedDetails(repoRoot, page.tasks) };
+}
+
+/** The full rows of the page's archived tasks; an unreadable plan leaves its index row. */
+async function archivedDetails(repoRoot, rows) {
+  const plans = new Map();
+  for (const { plan_key: planKey, archived } of rows) {
+    if (archived !== true || plans.has(planKey)) continue;
+    const view = await readTodoArchivedPlan({ repoRoot, planKey, now: new Date() }).catch(() => null);
+    plans.set(planKey, view === null ? [] : closedDisplayHistory({ store: view, trees: projectTodoTrees(view) },
+      { limit: Number.MAX_SAFE_INTEGER }).tasks);
+  }
+  return rows.map((row) => {
+    const full = row.archived === true ? plans.get(row.plan_key).find(({ task_id: id }) => id === row.task_id) : undefined;
+    return full === undefined ? row : { ...full, tree_id: row.tree_id, finished_at: row.finished_at, archived: true };
+  });
 }
 
 /** `display history` flags by name (--json optional): `{limit, before}`, or null for an unknown flag, a bad limit or an unparsable cursor. */

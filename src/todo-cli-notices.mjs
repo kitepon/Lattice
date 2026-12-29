@@ -7,6 +7,7 @@ import { newTodoNotices, projectTodoNotices, waitInEffect } from './todo-notices
 import { projectAuditNotices } from './todo-chart-audit.mjs';
 import { connectionChanges, projectConnectionNotices, pushConnectionChanges, targetStates } from './todo-connection-push.mjs';
 import { TODO_CHARTS_ROOT_ENV } from './todo-external.mjs';
+import { readTodoArchiveLookup } from './todo-archive-lookup.mjs';
 import { listTodoConnectionWaiters } from './todo-waiters.mjs';
 import { updateWaitGraphAfterCommit } from './todo-wait-graph.mjs';
 import { ackTodoNotices, cancelTodoNoticeWait, readAllTodoNoticeAcks, readAllTodoNoticeWaits, readTodoNoticeAcks, writeTodoNoticeWait } from './todo-notice-store.mjs';
@@ -58,9 +59,15 @@ const noticeRecipients = (notice) => [...new Set([notice.lane, ...notice.waiting
 async function pushToWaiters({ repoRoot, env, before, after }) {
   const none = { results: [], notices: [] };
   try {
-    const changes = connectionChanges(targetStates(before), targetStates(after));
+    let changes = connectionChanges(targetStates(before), targetStates(after));
+    // A plan that left the view but is in the archive index (or may be: unread) was archived, not removed.
+    const present = new Set(after.members.map(({ plan }) => plan.plan_key));
+    if (changes.some((change) => !present.has(change.plan_key))) {
+      const archive = await readTodoArchiveLookup(repoRoot);
+      changes = changes.filter((change) => present.has(change.plan_key) || (!archive.unread && !archive.plans.has(change.plan_key)));
+    }
     if (changes.length === 0 || !(typeof env?.[TODO_CHARTS_ROOT_ENV] === 'string' && env[TODO_CHARTS_ROOT_ENV] !== '')) return none;
-    const { waiters } = await listTodoConnectionWaiters(after, env);
+    const { waiters } = await listTodoConnectionWaiters(after, env, { repoRoot });
     if (waiters.size === 0) return none;
     const actor = resolveTodoActor(env);
     const { results } = await pushConnectionChanges({ projectId: after.project_id, changes, waiters, env, actor,
