@@ -194,4 +194,15 @@ test('macOS CI narrows to existing darwin-specific tests only unless PRODUCT_CI_
   assert.equal(macOverride.full, true);
   assert.equal(macOverride.macosNarrowed, false);
   assert.equal(macOverride.sensorTests, null);
+
+  // On darwin, integration/*.integration.mjs suites split into a serial pass so live daemons do not starve each other.
+  const { partitionProductTestRuns } = await import('../scripts/run-product-tests.mjs');
+  const mixed = ['bridge-daemon.test.mjs', 'integration/hold-resume.integration.mjs', 'store-lock.test.mjs'];
+  assert.deepEqual(partitionProductTestRuns(mixed, { platform: 'linux', concurrency: 4 }), [
+    { suites: mixed, concurrency: 4 },
+  ]);
+  assert.deepEqual(partitionProductTestRuns(mixed, { platform: 'darwin', concurrency: 4 }), [
+    { suites: ['bridge-daemon.test.mjs', 'store-lock.test.mjs'], concurrency: 4 },
+    { suites: ['integration/hold-resume.integration.mjs'], concurrency: 1 },
+  ]);
 });

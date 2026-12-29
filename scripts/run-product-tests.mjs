@@ -78,6 +78,21 @@ export function productTestConcurrency(parallelism = availableParallelism()) {
   return Math.min(parallelism, 4);
 }
 
+/**
+ * Partition product suites for execution: on darwin, heavy live-daemon/sensor integration
+ * suites (`integration/*.integration.mjs`) contend for worker hold/listen windows when
+ * clustered together at 4-way concurrency (e.g. under macOS-narrow CI), so run them serially.
+ */
+export function partitionProductTestRuns(productTests, { platform = process.platform, concurrency = productTestConcurrency() } = {}) {
+  if (platform !== 'darwin') return [{ suites: productTests, concurrency }];
+  const regular = productTests.filter((relative) => !relative.startsWith('integration/'));
+  const integration = productTests.filter((relative) => relative.startsWith('integration/'));
+  const runs = [];
+  if (regular.length > 0) runs.push({ suites: regular, concurrency });
+  if (integration.length > 0) runs.push({ suites: integration, concurrency: 1 });
+  return runs;
+}
+
 export function selectProductTests(allTests, profile = 'core') {
   if (profile === 'core') return allTests;
   const selected = nativeTestProfiles[profile];
@@ -121,20 +136,23 @@ async function runProductTests() {
   }
   process.stdout.write(`Current product gate (${profile}): ${productTests.length} suites\n\n`);
   const configDir = await mkdtemp(path.join(tmpdir(), 'lattice-product-tests-config-'));
-  let result;
+  let exitCode = 0;
   try {
-    result = spawnSync(
-      process.execPath,
-      ['--test', `--test-concurrency=${productTestConcurrency()}`,
-        ...productTests.map((relative) => path.join('test', relative))],
-      { cwd: repoRoot, encoding: 'utf8', stdio: 'inherit',
-        env: productTestEnvironment(process.env, { configDir }) },
-    );
+    for (const run of partitionProductTestRuns(productTests)) {
+      const result = spawnSync(
+        process.execPath,
+        ['--test', `--test-concurrency=${run.concurrency}`,
+          ...run.suites.map((relative) => path.join('test', relative))],
+        { cwd: repoRoot, encoding: 'utf8', stdio: 'inherit',
+          env: productTestEnvironment(process.env, { configDir }) },
+      );
+      if (result.error) throw result.error;
+      if ((result.status ?? 1) !== 0) exitCode = result.status ?? 1;
+    }
   } finally {
     await rm(configDir, { recursive: true, force: true });
   }
-  if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
+  process.exitCode = exitCode;
 }
 
 if (process.argv[1] !== undefined
