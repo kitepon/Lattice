@@ -152,7 +152,7 @@ export function compactDisplayStore(store, { addedByPlan = new Map(), createdByP
 
 const isObject = (value) => value !== null && typeof value === 'object';
 const taskKeyOf = (planKey, taskId) => `${planKey}\0${taskId}`;
-const isOpenTree = ({ finished, total }) => finished < total;
+export const isOpenTree = ({ finished, total }) => finished < total;
 
 /**
  * Open display read (`todo display read --open`, v2): the compact result with every per-task list limited to the tasks of open

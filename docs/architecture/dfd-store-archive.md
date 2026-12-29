@@ -67,6 +67,21 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 
 An index that is missing or unreadable answers `unread`, never `missing`: missing reads as gone and would stop blocking. The next lock holder rebuilds it. Command names and exit codes stay the same. A result gains `archived: true` where it shows an archived plan.
 
+## Ports
+
+Store publishes these from `src/todo-store.mjs`; names and shapes are in `src/todo-store-archive.mjs`.
+
+| Port | Use by Plan |
+|---|---|
+| `finishedTodoArchivePlanKeys(store, {heldPlanKeys})` | pure; after a write, whether there is anything to move |
+| `archiveFinishedTodoTrees({repoRoot, heldPlanKeys, now})` | `todo archive` and the last step of a command, every finished group of the chart; `heldPlanKeys(view)` returns the plans with a pending structure finalization |
+| `readTodoArchiveIndex`, `readTodoArchiveSummary` | connections, history, `plan create`; `display read` totals |
+| `readTodoArchivedPlan({repoRoot, planKey, now})` | show, note list, history page |
+| `assertTodoPlanNotArchived`, `todoPlanArchivedError` | the answer to a write aimed at an archived plan (`PLAN_ARCHIVED`) |
+| `isOpenTree` | the one open/closed judgment, with Plan's `projectTodoTrees` |
+
+A plan has no title or goal field, so the index carries none; a reader that shows them reads the plan.
+
 ## Data flow
 
 ```mermaid
