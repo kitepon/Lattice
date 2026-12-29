@@ -81,7 +81,7 @@ Unchanged: the active version, `manifest.json`, `status`/`session-context`/`disp
 
 ## Sealed segments and archived plans (archived-plan-compact-20261230)
 
-Status: DESIGN, not implemented; awaits audit (`e1-eternity-audit`). Owner: Store (Ludmilla). Where this section differs from the text
+Status: AUDITED (Eternity, CONDITIONAL_PASS on 681ea75c; conditions C1-C4 and L1-L2 are folded in below, ruled by Snow White). Owner: Store (Ludmilla). Where this section differs from the text
 above (which versions the sweep walks, what `--limit` bounds, "sealed segments are not touched" for the lifecycle journal), it replaces it
 once implemented.
 
@@ -109,23 +109,26 @@ candidate (at the same ratio about 0.3 GB) if the measured result is not enough.
 
 | Function | Input -> output | State owner |
 |---|---|---|
-| pack a version's journal (`packRetainedJournal`, widened) | a fully compacted version directory -> `journal/active.jsonl.gz`, `journal/sealed/<same name>.gz` | the version directory; Store lock |
-| `compactSupersededVersions` (hook and sweep) | member -> chain compaction as above, then the pack step | unchanged |
-| `compactTodoVersions` (`todo compact [--plan] [--limit]`) | working plans, then archived plans -> `{plans: [...], more}` | unchanged |
+| pack a version's journal | a fully compacted version directory -> `journal/active.jsonl.gz`, `journal/sealed/<same name>.gz` | the version directory; Store lock for the swap only |
+| `compactSupersededVersions` (hook) | member -> compacts and packs **only the direct predecessor it has just compacted** | caller's lock |
+| `compactTodoVersions` (`todo compact [--plan] [--limit]`) | working plans, then archived plans -> chain compaction, then the pack step over all compacted versions -> `{plans: [...], more}` | Store lock per version |
 | journal readers | a segment name -> the plain bytes, from `X` or `X.gz` | read only |
 
 ### Data flow
 
 ```mermaid
 flowchart TD
-  Hook["successor write (lock tail)"] --> Chain
-  Cmd["todo compact: Store lock (repairs a cut-short archive move)"] --> List["plans: manifest members, then archive/plans/*"]
-  List --> Need{"a superseded version still has plan.json?"}
-  Need -- yes --> Chain["chain compaction (unchanged)"]
+  Hook["successor write (lock tail)"] --> One["direct predecessor only: record, remove originals, pack its journal"]
+  Cmd["todo compact"] --> List["short lock (repairs a cut-short archive move): manifest members, then archive/plans/*"]
+  List --> Need{"a version with plan.json that is not marked skipped?"}
+  Need -- yes --> Chain["chain walk WITHOUT the lock; lock only to write one record and remove its originals"]
   Need -- no --> Pack
-  Chain --> Pack["per version dir holding compact.json.gz and no plan.json: remove revision/snapshot leftovers and temp files; pack active and sealed segments"]
+  Chain --> Skip["unreached or uncompactable versions -> skip mark"]
+  Skip --> Pack["per version dir holding compact.json.gz and no plan.json: read and gzip without the lock; lock to swap one segment or remove leftovers"]
   Pack --> Out["result {plans, more}"]
-  Pack --> Disk[("plans/ or archive/plans/ &lt;key&gt;/&lt;version&gt;/")]
+  One --> Disk[("plans/ or archive/plans/ &lt;key&gt;/&lt;version&gt;/")]
+  Chain --> Disk
+  Pack --> Disk
   Read["retained-journal readers"] -- "X, else X.gz" --> Disk
 ```
 
@@ -138,16 +141,23 @@ flowchart TD
 | out of the manifest, folder still in `plans/` (rename refused) | not this call | the lock holder that completes the rename makes it an archived plan |
 
 - The active version of any plan is never touched, archived or not.
-- The chain walk runs only when some other version directory has a `plan.json`. Without this, every call would rebuild the anchor of every
-  compacted version (4,286 in the big plan) under the Store lock to find nothing to do.
+- The chain walk runs only when some other version directory has a `plan.json` without a skip mark, and ends as soon as all of them are
+  reached. Rebuilding the anchors of thousands of compacted versions takes tens of seconds, so it never runs under the lock: superseded
+  versions do not change, and each write takes the lock and first checks that its source file is still there (an archive move renames the
+  folder, another compaction removes the source).
+- A version the walk cannot compact (`outside_chain`, `version_unreadable`, `round_trip_mismatch`, `compact_anchor_mismatch`,
+  `compact_record_invalid`, and every version behind it) is marked in the derived
+  `.lattice/generated/store-compact-skip/<plan_key>.json`, so later calls report it without walking again. `--plan <key>` ignores the marks
+  and retries. A lost mark only costs one more walk. Write failures are not marked.
 - The pack step needs no chain or anchor: `compact.json.gz` without `plan.json` proves that the version is superseded and compacted. A
   directory without that record (a successor still being written, an unreadable version) is left alone.
 
 ### Packing one segment
 
-1. Read plain `X`, normalize checkout EOL, check `sha256 == digest in the name` (sealed only). A mismatch keeps `X`, reports
-   `stopped: 'segment_digest_mismatch'` for that version and goes on with the next.
-2. `atomicWrite(X.gz, gzip level 9)` (durable before it returns).
+1. Without the lock: read plain `X`, normalize checkout EOL, check `sha256 == digest in the name` (sealed only), gzip level 9, and check
+   that `gunzip` gives the bytes read back. A mismatch keeps `X`, reports `stopped: 'segment_digest_mismatch'` (or
+   `segment_gzip_mismatch`) for that version and goes on with the next.
+2. With the lock, if `X` is still there: `atomicWrite(X.gz)` (durable before it returns).
 3. `rm X`, fsync the directory.
 
 The name, and so the digest, range and link checks, stay those of the plain bytes. Unpacking gives the sealed bytes exactly.
@@ -157,14 +167,17 @@ The name, and so the digest, range and link checks, stay those of the plain byte
 | Reader of a superseded version | Change |
 |---|---|
 | `readSealedSegments` (lifecycle `sealed/` only) | accepts `X.jsonl` and `X.jsonl.gz`, one segment per `X`: plain first, else gzip; a plain file gone between list and read falls back to `.gz`; skips `atomicWrite` temp names (`.*.tmp`) |
-| `readJournal` active segment | unchanged |
-| `readRetainedFirstEvent` (added-by, plan-created-at, plan-created-by) | same name rule; gunzips the first segment |
+| `readJournal` active segment | same rule: plain gone between look and read -> `.gz` |
+| `readRetainedFirstEvent` (added-by, plan-created-at, plan-created-by) | same name rule, temp names skipped; the same plain-else-`.gz` rule for a sealed first segment and for the active one |
 | carried blocks, rebind predecessor walk, operation receipt check | go through `readJournal`, no change of their own |
 
 ### Locks and limits
 
-- Only the Store lock, as today. An archive move holds the Store lock too, so a plan folder cannot move during the sweep. Notes are not
+- Only the Store lock. It is taken once to list the plans and then once per version write or segment swap, so one hold does not grow with the
+  number of versions. An archive move holds the same lock; a folder it moved is found missing by the check before the write. Notes are not
   touched, so no notes lock.
+- A failure belongs to its plan: an unreadable `archive.json`, `plan.json` or compact record, or a refused write or remove
+  (`io_error`), is reported in that plan's entry and the sweep goes on. Only the Store lock itself failing ends the command.
 - `--limit` (default 40) counts versions that were compacted or packed, **per call over all plans** (today the code applies it per plan,
   which with hundreds of archived plans does not bound the lock time). `more: true` means the limit ended the call; rerun until it is false.
   A version that cannot be done (`stopped` other than `limit`) does not set `more`, so the loop ends.
@@ -174,7 +187,7 @@ The name, and so the digest, range and link checks, stay those of the plain byte
 
 ### State x event: one superseded version directory
 
-States: **A** active version. **F** full (`plan.json`, no record). **R** record written, `plan.json` still there. **C** compacted, a
+States: **O** outside the chain (has `plan.json`, no version on the chain points to it). **A** active version. **F** full (`plan.json`, no record). **R** record written, `plan.json` still there. **C** compacted, a
 journal segment (active or sealed) still plain and no `.gz` of it. **D** compacted, a segment present both plain and `.gz` (perhaps a temp
 file). **P** packed. **U** cannot be done (version unreadable, round trip not exact, segment digest mismatch).
 
@@ -186,9 +199,11 @@ file). **P** packed. **U** cannot be done (version unreadable, round trip not ex
 | C | stays C (older than the predecessor) | D, P (or U on mismatch) | during the gzip write: C plus a temp file; after it: D | C, `more` | plain | C, same |
 | D | stays D | P: gzip rewritten from the plain file, temp removed | D until a sweep | D, `more` | plain | D, same |
 | P | P | P (not counted) | P | P | `.gz` | P, same |
+| O | O (the hook does not look) | O, never touched, reported `outside_chain` once per call, then skip-marked | O | O | own files | O, same |
 | U | U, nothing deleted | U, reported in `stopped`; leaves U when the cause is fixed | U | U | as before | U, same |
 
-A packed or half-packed version never goes back to F, and no state blocks a write: every failure in the hook is swallowed as today, and the
+A write or remove refused by the file system leaves the state reached so far (F, R, C or D), is reported as `io_error` on its plan, and the
+next sweep goes on from there. A packed or half-packed version never goes back to F, and no state blocks a write: every failure in the hook is swallowed as today, and the
 next `todo compact` retries. A reader that runs without the lock sees `X` or a durable `X.gz` at every point.
 
 ### Compatibility and rollout
