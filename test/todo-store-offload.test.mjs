@@ -12,6 +12,7 @@ import {
   restoreTodoArchivedPlan,
 } from '../src/todo-store.mjs';
 import { appendTodoNote, readTodoNoteEvents } from '../src/todo-note-store.mjs';
+import { createdDirectoryParents } from '../src/todo-store-offload.mjs';
 import { resetTodoStoreReadCache } from '../src/todo-store-read-cache.mjs';
 import { appendTodoEvent } from './helpers/todo-authoring-store.mjs';
 import { fixtureArgv } from './support/todo-add-fixture.mjs';
@@ -382,6 +383,22 @@ test('an export and a restore write files only their owner reads', { skip: proce
   await remove(root, { digest });
   await restore(root, kept);
   assert.deepEqual(await modes(unit(root)), [0o600]);
+});
+
+test('the walk over the directories an export created stops at the first one made, or at the root', () => {
+  const { posix, win32 } = path;
+  assert.deepEqual(createdDirectoryParents('/a/b/c', '/a/b', posix), ['/a/b', '/a']);
+  assert.deepEqual(createdDirectoryParents('C:\\a\\b\\c', '\\\\?\\C:\\a\\b', win32), ['C:\\a\\b', 'C:\\a']);
+  assert.deepEqual(createdDirectoryParents('\\\\nas\\share\\b\\c', '\\\\?\\UNC\\nas\\share\\b', win32),
+    ['\\\\nas\\share\\b', '\\\\nas\\share\\']);
+  assert.deepEqual(createdDirectoryParents('C:\\a', 'D:\\other', win32), ['C:\\']);
+});
+
+test('an export into a directory that does not exist yet ends', async (context) => {
+  const { root, out } = await chart(context);
+  const to = path.join(out, 'new', 'deeper');
+  await exportTo(root, to);
+  assert.equal(await exists(path.join(to, 'export.json')), true);
 });
 
 test('a committed plan is reported as in Git', async (context) => {

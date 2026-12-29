@@ -174,7 +174,7 @@ export async function exportTodoArchivedPlan({ repoRoot, planKey, to, onProtocol
     // The host removes the plan right after, so the copy's directory entries are durable before export.json says it is complete.
     await syncDirectories(target, files.map(({ path: name }) => name));
     if (created !== undefined) {
-      for (let directory = target; directory !== path.dirname(created); directory = path.dirname(directory)) await fsyncDirectory(path.dirname(directory));
+      for (const parent of createdDirectoryParents(target, created)) await fsyncDirectory(parent);
     }
     await atomicWrite(path.join(target, 'export.json'), canonicalLine({ schema: TODO_ARCHIVE_EXPORT_SCHEMA,
       project_id: manifest.project_id, plan_key: planKey, digest, files }));
@@ -270,6 +270,20 @@ async function readExportList(root, planKey, from, removedDigest) {
     mismatch('files');
   }
   return value.files;
+}
+
+/**
+ * The parents whose entries `mkdir(target, {recursive: true})` changed, where `created` is what it returned: on Windows
+ * the `\\\\?\\` form of the first directory made, so both sides compare in that form. Never walks past the root.
+ */
+export function createdDirectoryParents(target, created, paths = path) {
+  const first = paths.toNamespacedPath(created);
+  const parents = [];
+  for (let directory = target; paths.dirname(directory) !== directory; directory = paths.dirname(directory)) {
+    parents.push(paths.dirname(directory));
+    if (paths.toNamespacedPath(directory) === first) break;
+  }
+  return parents;
 }
 
 /** Make the directory entries of the unit files `names` under `top` durable. */
