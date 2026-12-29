@@ -196,18 +196,26 @@ export async function compactSupersededVersions(repoRoot, member) {
   await compactVersion(repoRoot, base, version, member.plan, HELD);
 }
 
-/** One plan's folder, its active plan and that plan's predecessor version, without reading its journal. */
-async function sweepTarget(repoRoot, manifest, planKey, archived) {
+/**
+ * One plan's folder, its active plan, that plan's predecessor version and the other version folders, without reading its journal;
+ * null when a working plan has left the manifest (archived meanwhile: the next call walks it there). A working plan is read under
+ * one hold, so a revision landing during the sweep neither removes the active plan read here nor shows up as a superseded folder.
+ */
+async function sweepTarget(repoRoot, planKey, archived) {
   const working = `${STORE_ROOT_REF}/plans/${planKey}`;
   const base = archived ? `${ARCHIVE_PLANS_REF}/${planKey}` : working;
   const descriptor = archived ? (await readTodoArchiveRecord(repoRoot, base)).descriptor
-    : manifest.members.find(({ plan_key: key }) => key === planKey);
+    : (await readManifest(repoRoot)).members.find(({ plan_key: key }) => key === planKey);
+  if (descriptor === undefined) return null;
   const planRef = `${base}${descriptor.plan_ref.slice(working.length)}`;
   const active = await readArtifact(repoRoot, planRef, { code: 'STORE_INCONSISTENT', validate: validateTodoPlan });
   const revision = await readArtifact(repoRoot, `${path.posix.dirname(planRef)}/revision.json`, {
     code: 'STORE_INCONSISTENT', missing: true, validate: (value) => validateTodoRevision(value) || validatePhaseTodoRevision(value),
   });
-  return { base, active, previous: revision?.predecessor?.plan_version ?? null };
+  const versions = (await readdir(path.resolve(repoRoot, base), { withFileTypes: true }))
+    .filter((item) => item.isDirectory() && item.name !== active.plan_version && isTodoIdentifier(item.name))
+    .map(({ name }) => name).sort();
+  return { base, active, versions, previous: revision?.predecessor?.plan_version ?? null };
 }
 
 /**
@@ -215,13 +223,10 @@ async function sweepTarget(repoRoot, manifest, planKey, archived) {
  * the journal pack of every fully compacted version. A version the walk cannot compact is marked so that later calls report it
  * without walking again; `retry` ignores the marks.
  */
-async function sweepPlan(repoRoot, planKey, { base, active, previous }, { hold, budget, retry, onProtocolStage }) {
+async function sweepPlan(repoRoot, planKey, { base, active, versions, previous }, { hold, budget, retry, onProtocolStage }) {
   const entry = { plan_key: planKey, compacted: 0, packed: 0, stopped: null, next_version: null };
   const stop = (reason, version) => { if (entry.stopped === null) Object.assign(entry, { stopped: reason, next_version: version }); };
   const directory = (version) => path.resolve(repoRoot, base, version);
-  const versions = (await readdir(path.resolve(repoRoot, base), { withFileTypes: true }))
-    .filter((item) => item.isDirectory() && item.name !== active.plan_version && isTodoIdentifier(item.name))
-    .map(({ name }) => name).sort();
   const pending = new Set();
   for (const version of versions) if (await present(path.join(directory(version), 'plan.json'))) pending.add(version);
   const marked = (await readDerivedPlanCache(repoRoot, SKIP_DIRECTORY, SKIP_SCHEMA, planKey))?.versions ?? {};
@@ -243,7 +248,12 @@ async function sweepPlan(repoRoot, planKey, { base, active, previous }, { hold, 
       if (stopReason(error) !== 'compact_record_invalid') { stop(stopReason(error), version); walkedOut = false; break; }
       result = { stopped: 'compact_record_invalid' };
     }
-    if (result.plan === undefined) { failure = result.stopped; stop(failure, version); break; }
+    if (result.plan === undefined) {
+      // The plan was archived mid-walk: its folder moved, which says nothing about the version.
+      if (!await present(path.resolve(repoRoot, base))) walkedOut = false;
+      else { failure = result.stopped; stop(failure, version); }
+      break;
+    }
     if (result.stopped !== null) stop(result.stopped, version);
     if (result.compacted) { entry.compacted += 1; budget.left -= 1; }
     pending.delete(version);
@@ -278,7 +288,7 @@ async function sweepPlan(repoRoot, planKey, { base, active, previous }, { hold, 
 
 /**
  * b10: `lattice todo compact`: compact and pack the superseded versions of every plan (or `planKey`), working and archived, at most
- * `limit` versions per call. The Store lock is taken once to list the plans and then once per write, so a hold does not grow with
+ * `limit` versions per call. The Store lock is taken once to list the plans, once per working plan to read it and then once per write, so a hold does not grow with
  * the number of versions. `more` says the limit ended the call.
  */
 export async function compactTodoVersions(options = {}) {
@@ -302,7 +312,11 @@ export async function compactTodoVersions(options = {}) {
     if (budget.more) break;
     let entry;
     try {
-      entry = await sweepPlan(repoRoot, target.planKey, await sweepTarget(repoRoot, manifest, target.planKey, target.archived),
+      const read = () => sweepTarget(repoRoot, target.planKey, target.archived);
+      // Nothing publishes a version into an archived plan, so only a working one needs the lock.
+      const found = target.archived ? await read() : await hold(read);
+      if (found === null) continue;
+      entry = await sweepPlan(repoRoot, target.planKey, found,
         { hold, budget, retry: options.planKey !== undefined, onProtocolStage: options.onProtocolStage });
     } catch (error) {
       if (error.code === 'STORE_WRITE_CONFLICT') throw error;

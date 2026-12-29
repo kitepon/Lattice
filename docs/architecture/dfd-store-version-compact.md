@@ -108,7 +108,7 @@ candidate (at the same ratio about 0.3 GB) if the measured result is not enough.
 |---|---|---|
 | pack a version's journal | a fully compacted version directory -> `journal/active.jsonl.gz`, `journal/sealed/<same name>.gz` | the version directory; Store lock for the swap only |
 | `compactSupersededVersions` (hook) | member -> compacts and packs **only the direct predecessor it has just compacted** | caller's lock |
-| `compactTodoVersions` (`todo compact [--plan] [--limit]`) | working plans, then archived plans -> chain compaction, then the pack step over all compacted versions -> `{plans: [...], more}` | Store lock per version |
+| `compactTodoVersions` (`todo compact [--plan] [--limit]`) | working plans, then archived plans -> chain compaction, then the pack step over all compacted versions -> `{plans: [...], more}` | Store lock per working plan read and per version write |
 | journal readers | a segment name -> the plain bytes, from `X` or `X.gz` | read only |
 
 ### Data flow
@@ -117,7 +117,8 @@ candidate (at the same ratio about 0.3 GB) if the measured result is not enough.
 flowchart TD
   Hook["successor write (lock tail)"] --> One["direct predecessor only: record, remove originals, pack its journal"]
   Cmd["todo compact"] --> List["short lock (repairs a cut-short archive move): manifest members, then archive/plans/*"]
-  List --> Need{"a version with plan.json that is not marked skipped?"}
+  List --> Read1["per plan: active plan + version folders (working plan: one short lock, manifest re-read; left the manifest -> not this call)"]
+  Read1 --> Need{"a version with plan.json that is not marked skipped?"}
   Need -- yes --> Chain["chain walk WITHOUT the lock; lock only to write one record and remove its originals"]
   Need -- no --> Pack
   Chain --> Skip["unreached or uncompactable versions -> skip mark"]
@@ -170,9 +171,11 @@ The name, and so the digest, range and link checks, stay those of the plain byte
 
 ### Locks and limits
 
-- Only the Store lock. It is taken once to list the plans and then once per version write or segment swap, so one hold does not grow with the
-  number of versions. An archive move holds the same lock; a folder it moved is found missing by the check before the write. Notes are not
-  touched, so no notes lock.
+- Only the Store lock. It is taken once to list the plans, once per working plan to read its manifest member, active plan and version
+  folders together (a revision landing during the sweep is therefore neither a missing active plan nor a superseded folder), and then once per
+  version write or segment swap, so one hold does not grow with the number of versions. Archived plans are read without it: nothing publishes
+  a version into them. An archive move holds the same lock; a folder it moved is found missing by the check before the write, and a chain walk
+  that fails on a plan whose folder is gone stops without a skip mark. Notes are not touched, so no notes lock.
 - A failure belongs to its plan: an unreadable `archive.json`, `plan.json` or compact record, or a refused write or remove
   (`io_error`), is reported in that plan's entry and the sweep goes on. Only the Store lock itself failing ends the command.
 - `--limit` (default 40) counts versions that were compacted or packed, **per call over all plans** (today the code applies it per plan,

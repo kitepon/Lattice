@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -28,7 +29,7 @@ const compact = (root, options = {}) => compactTodoVersions({ repoRoot: root,
 const files = async (directory) => {
   const found = {};
   for (const name of (await readdir(directory, { recursive: true })).sort()) {
-    found[name] = await readFile(path.join(directory, name)).catch(() => null);
+    found[name.replaceAll('\\', '/')] = await readFile(path.join(directory, name)).catch(() => null);
   }
   return found;
 };
@@ -205,6 +206,41 @@ test('one lock hold does not grow with the number of versions', { timeout: 24000
   const holds = [];
   const result = await compact(root, { limit: 100, onLockHold: (ms) => holds.push(ms) });
   assert.equal(result.more, true);
-  assert.equal(holds.length, 101); // the listing, then one per segment
+  assert.equal(holds.length, 102); // the listing, the read of the working plan `open`, then one per segment
   assert.ok(Math.max(...holds) < 1000, `longest hold ${Math.max(...holds)} ms`);
+});
+
+const marks = (root, key) => readFile(path.join(root, '.lattice/generated/store-compact-skip', `${key}.json`), 'utf8').catch(() => null);
+
+test('a plan archived during the chain walk is not skip-marked', { timeout: 240000 }, async (context) => {
+  const { root, originals, finish } = await chart(context);
+  const working = path.join(root, '.lattice/todo/plans/done');
+  for (const [version, original] of originals.done) await uncompact(working, version, original);
+  const newest = [...originals.done.keys()].at(-1);
+  let archived = false;
+  // Archive the plan right after the first version's record is written, before the walk reads the next one.
+  const first = await compact(root, { onLockHold: () => {
+    if (archived || !existsSync(path.join(working, newest, 'compact.json.gz'))) return;
+    archived = true;
+    finish();
+  } });
+  assert.equal(existsSync(working), false);
+  assert.equal(entry(first, 'done').stopped, null);
+  assert.equal(await marks(root, 'done'), null);
+  const second = entry(await compact(root), 'done');
+  assert.deepEqual([second.compacted, second.stopped], [1, null]);
+});
+
+test('a revision landing during the sweep is not a failure', { timeout: 240000 }, async (context) => {
+  const { root } = await chart(context);
+  let added = false;
+  const result = await compact(root, { onLockHold: () => {
+    if (added) return;
+    added = true; // after the plans are listed, before `done` is read
+    run(root, ['todo', 'add', '--plan', 'done', '--task', 't3', '--title', 't3', '--phase', 'ph', '--lane', 'bot-c',
+      '--after', 't0', '--design-memo', 'NO_PLAN']);
+  } });
+  assert.equal(added, true);
+  assert.deepEqual(result.plans.filter(({ stopped }) => stopped !== null), []);
+  assert.equal(await marks(root, 'done'), null);
 });
