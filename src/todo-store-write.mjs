@@ -6,11 +6,12 @@ import { TODO_LIMITS, TODO_NOTE_EVENT_SCHEMA, TODO_PLAN_SCOPED_EVENT_KINDS, exac
 import { isPhaseTodoPlanSchema, projectTodoCrossPlanDependencies, projectTodoScheduleConnections } from './todo-store-view.mjs';
 import { lstat, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { CROSS_PLAN_RECOVERY_CLAIMS_REF, MANIFEST_REF, STORE_LOCK_HELD, STORE_ROOT_REF, TodoStoreError, atomicWrite, fail, failUninitialized, protocolStage, requireWriter, resolveCanonicalTaskId } from './todo-store-base.mjs';
+import { CROSS_PLAN_RECOVERY_CLAIMS_REF, MANIFEST_REF, STORE_LOCK_HELD, STORE_ROOT_REF, TodoStoreError, atomicWrite, fail, failUninitialized, protocolStage, requireWriter, canonicalRepoRoot, resolveCanonicalTaskId } from './todo-store-base.mjs';
 import { mergedTaskKey, structuralEvidenceVerifier, structuralImportSourceVerifier } from './todo-store-evidence.mjs';
 import { crossPlanDependencyTask, validateMergedGraph } from './todo-store-graph.mjs';
-import { PLAN_SCOPED_SEALED_DIRECTORY, canonicalLine, planScopedJournalRef } from './todo-store-journal.mjs';
+import { PLAN_SCOPED_SEALED_DIRECTORY, canonicalLine, ensurePlanScopedBuffers, planScopedJournalRef } from './todo-store-journal.mjs';
 import { appendTodoNote } from './todo-note-store.mjs';
+import { invalidateTodoStoreMemo } from './todo-store-read-cache.mjs';
 import { publishTodoOperation, settleTodoOperation, withTodoOperation } from './todo-store-operation.mjs';
 import { readTodoStoreLocked, readTodoStoreView, repairCrossPlanBindings } from './todo-store-read.mjs';
 import { projectPhaseStates, projectTodoCoordination, replay } from './todo-store-replay.mjs';
@@ -143,6 +144,8 @@ export async function withLock(repoRoot, callback, {
   } catch (error) {
     if (error instanceof StoreLockError) fail('STORE_WRITE_CONFLICT', error.reason, error.detail);
     throw error;
+  } finally {
+    invalidateTodoStoreMemo(await canonicalRepoRoot(repoRoot));
   }
 }
 
@@ -397,7 +400,7 @@ async function appendTodoEventUnderOperation(options) {
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
   const committed = await withLock(repoRoot, async (assertHeld) => {
     const store = await readTodoStoreLocked({
-      repoRoot, forWrite: true, now: options.now, assertHeld,
+      repoRoot, forWrite: true, now: options.now, assertHeld, bypassCachePlanKeys: [options.planKey],
       repairContext: { assertHeld, actor: options.event.actor,
         recordedAt: options.event.recorded_at ?? new Date().toISOString() },
     });
@@ -591,6 +594,7 @@ export async function writePlanScopedChain(repoRoot, chain, { fresh = false } = 
 }
 
 async function appendPlanScopedEvent({ repoRoot, member, input, assertHeld, options = {} }) {
+  await ensurePlanScopedBuffers(repoRoot, member);
   const event = buildPlanScopedEvent(member, input);
   const chain = stagePlanScopedChain(member.plan_scoped);
   pushPlanScopedEvent(chain, event);

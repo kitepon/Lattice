@@ -46,6 +46,7 @@ async function applyTodoRevisionUnderOperation(options) {
       recovering = true;
     }
     const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now,
+      bypassCachePlanKeys: [revision.plan_key],
       ...(recovering ? { allowSourceCutoverRevisionDigest: revision.revision_digest,
         sourceCutoverRecoveryCapability: SOURCE_CUTOVER_RECOVERY_CAPABILITY } : {}) });
     const previous = store.members.find(({ descriptor }) => descriptor.plan_key === revision.plan_key);
@@ -288,6 +289,7 @@ export async function applyTodoRevisionSet(options = {}) {
       recovering = true;
     }
     const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now,
+      bypassCachePlanKeys: revisions.map(({ plan_key: key }) => key),
       ...(recovering ? {
         allowSourceCutoverRevisionSetDigest: revisionSetDigest,
         sourceCutoverRecoveryCapability: SOURCE_CUTOVER_RECOVERY_CAPABILITY,
@@ -534,7 +536,8 @@ export async function createSuccessorTodoPlan(options = {}) {
   requireWriter(options.writer, 'g5-authoring');
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
   return withLock(repoRoot, async () => {
-    const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now });
+    const store = await readTodoStoreLocked({ repoRoot, forWrite: true, now: options.now,
+      bypassCachePlanKeys: [options.planKey] });
     const previous = store.members.find(({ descriptor }) => descriptor.plan_key === options.planKey);
     if (!previous) fail('STORE_INCONSISTENT', 'plan_not_active');
     if (options.plan.predecessor_plan_digest !== previous.plan.plan_digest

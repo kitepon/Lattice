@@ -43,14 +43,14 @@ catch (error) { console.log(JSON.stringify({ failed: error.code, reason: error.d
 test('AcceptedKeys: persisted keys are read back by another instance; the file is derived, private and bounded', async (context) => {
   const root = await workspace(context);
   const first = new AcceptedKeys();
-  for (let index = 0; index < 1100; index += 1) first.add(`segment:strict:${index}`);
+  for (let index = 0; index < 16_460; index += 1) first.add(`segment:strict:${index}`);
   await first.persist(root);
   const file = JSON.parse(await readFile(path.join(root, TODO_RECEIPTS_REF), 'utf8'));
-  assert.equal(file.keys.length, 1024);
+  assert.equal(file.keys.length, 16_384);
   assert.equal(file.keys[0], 'segment:strict:76', 'the oldest keys leave first');
   const second = new AcceptedKeys();
   await second.attach(root);
-  assert.equal(second.has('segment:strict:1099'), true);
+  assert.equal(second.has('segment:strict:16459'), true);
   assert.equal(second.has('segment:strict:0'), false);
   if (process.platform !== 'win32') assert.equal((await stat(path.join(root, TODO_RECEIPTS_REF))).mode & 0o077, 0);
 });

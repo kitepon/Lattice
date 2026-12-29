@@ -12,13 +12,14 @@ import packageJson from '../package.json' with { type: 'json' };
 export const TODO_RECEIPTS_SCHEMA = 'lattice.todo_verified_receipts.v1';
 export const TODO_RECEIPTS_REF = '.lattice/generated/store-verified/receipts.json';
 // Protects memory and the receipts file: it is a derived cache, so past MAX_KEYS the least recently used key is dropped and re-verified on demand.
-const MAX_KEYS = 1024;
-const MAX_FILE_BYTES = 1_048_576;
+const MAX_KEYS = 16_384;
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
 // The modules whose code decides acceptance; changing any of them changes the fingerprint and drops every receipt.
-const VALIDATOR_MODULES = ['todo-contracts.mjs', 'todo-revision.mjs', 'todo-store.mjs'];
+const VALIDATOR_MODULES = ['todo-contracts.mjs', 'todo-revision.mjs', 'todo-store-read.mjs', 'todo-store-journal.mjs',
+  'todo-store-replay.mjs', 'todo-store-evidence.mjs', 'todo-store-retained.mjs', 'todo-store-read-cache.mjs'];
 
 let fingerprint;
-function validatorFingerprint() {
+export function validatorFingerprint() {
   if (fingerprint !== undefined) return fingerprint;
   try {
     const hash = createHash('sha256').update(packageJson.version);
