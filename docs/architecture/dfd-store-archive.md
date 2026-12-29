@@ -22,8 +22,9 @@ The live service measured 17-26 CPU-s per write; the copy with 8 readers reaches
 
 ## What moves (A1, A2, A8)
 
-- Plans are joined into groups by every live reference inside the chart, whatever the state of the tasks: hard dependency, join, phase acceptance, plan-scoped edge.
-- A group moves when every plan in it is finished: closed (`isClosedTodoMember`), no pending audit (including the implicit one of a phaseless plan) and no pending structure finalization. A group with one open plan stays whole, so no reference dangles and no tree is split, for older versions too.
+- One rule for both: what `display read --open` does not show leaves the working store (Owner, 2026-12-29). The open/closed judgment of a tree is the display's own (`projectTodoTrees`, `isOpenTree`), shared and not written a second time.
+- The unit is the plan. A plan stays when it holds a task of an open tree, when it has a pending audit (a declared open Phase or the implicit audit of a phaseless plan) or a pending structure finalization, or when a live reference (hard dependency, join, phase acceptance, plan-scoped edge) links it to a plan that stays. Every other plan moves; the plans linked to each other are the group.
+- The last condition keeps references from dangling, for older versions too. On the live copy it holds back one plan in `bellteam`: 83 by the display rule, 84 in all. Finished trees inside a plan that stays are not split off.
 - If every group of a chart is finished, the group finished last stays: a manifest needs at least one plan.
 - There is no age or size condition.
 
