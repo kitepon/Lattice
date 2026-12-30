@@ -254,9 +254,16 @@ export async function retireTask({ repoRoot, env, planKey, taskId, reason, store
       throw retireStateConflict(error, { planKey, taskId, priorStatus: state.status });
     }
     const { result_digest: _replaced, ...recorded } = result;
+    // The chain keeps the requirement with the edge; name the command that removes both (a join: plan revise).
+    const direct = dependents.filter((task) => task.plan_key === planKey && member.plan.hard_dependencies
+      .some(({ from, to }) => from.plan_key === planKey && from.task_id === taskId && to.task_id === task.task_id));
+    const joined = member.plan.joins.some(({ after }) => after.some((ref) => ref.plan_key === planKey && ref.task_id === taskId));
+    const drop = direct.map((task) => ` To drop the edge and its requirement: \`lattice todo predecessor remove --plan ${planKey}`
+      + ` --task ${task.task_id} --after ${planKey}/${taskId} --reason <text>\`.`).join('')
+      + (joined ? ' A join member is removed with `lattice plan revise`.' : '');
     const named = { ...recorded, dependents, ...(dependents.length === 0 ? {} : {
       next_action: `${dependents.map((task) => `${task.plan_key}/${task.task_id} (${task.status})`).join(', ')}`
-        + ` no longer wait on ${planKey}/${taskId}; see \`lattice todo status --json\`.`,
+        + ` no longer wait on ${planKey}/${taskId}; see \`lattice todo status --json\`.${drop}`,
     }), result_digest: '' };
     named.result_digest = todoSelfDigest(named, 'result_digest');
     return named;

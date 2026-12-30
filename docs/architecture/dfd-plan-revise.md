@@ -130,7 +130,7 @@ the machine applies the answer. Supersedes the "explicit complete continuity" an
 | Plan: migrate (A64) | `todo_extraction` tasks with disposition `unknown_requires_evidence` | Treated as `register_pending` (no state imported), the same default as a carried task without evidence; the result lists them in `defaulted_pending_task_ids`; `--dry-run` reports the same list instead of an `unknown_requires_evidence` violation. | None added. |
 | Store: carry rule for every revision schema (A38/A39/A87; Ludmila reviews) | phase_todo_revision v1–v5 and todo_revision | Same rule as v5 light carry for all schemas: carry / carry_reconciled_metadata / acquire_phase keep state whatever authored fields, edges, joins or phase assignment changed. Kept: id mapping, compile_binding identity (`carry_semantics_changed`), target task/phase existence, predecessor CAS, merged-graph and final locked validation. Removed: the other `carry_semantics_changed` comparisons, `carry_outgoing_edge_removed`, `phase_carry_semantics_changed` (except a missing target), `acquire_phase_requires_*`, `backchain_carry_feature_changed`; a backchain continuity decision that disagrees with its migration row no longer refuses (`backchain_continuity_mismatch` removed) — the row's own policy applies. Event and migration schemas unchanged. | compile_binding change: reset or recompile route. An author's explicit `carry` of an accepted/closed_unaudited phase that gains unfinished tasks is applied as written (no refusal); the recorded acceptance then no longer covers those tasks, and Plan shows it as `acceptance_stale` (the A15 derived flag, extended: the phase also counts as stale while it contains a task that is not done/retired). Self-exit as A15: phase reopen → review → accept. |
 | Plan: revise-phase artifact completion (A40a/A41) | `todo revise-phase` revision + fresh predecessor member | Before validation: a predecessor task missing from `task_migration` gets `carry` (same id present in desired) or `removed`; a predecessor phase missing from `phase_migration` gets `carry`/`removed` the same way; for v3 source-backed revisions, a predecessor source (active or tombstone) the desired inventory drops is added to `excluded_tombstones`. A missing predecessor phase row uses the light-route rule (compileLightPhaseMigration): `carry` only when the phase definition is unchanged and it gains no unfinished task (new, moved in, or reset); otherwise `reset`, so a recorded acceptance never silently covers work it did not see. A desired phase no row targets gets a `reset` row (from null). v3 task rows are not added: each needs a runtime_task_migration entry with evidence the machine cannot make, so a v3 revision missing a task row still refuses `predecessor_task_migration_incomplete`. Then plan_version, desired plan digests (v4 chain digest, v3 reconciliation digests) and revision_digest are recomputed with the existing functions; an artifact needing nothing is passed through untouched. Store exports `predecessorSourceInventory` (read-only, no logic change) for this. | None added; the completed artifact is what is validated and applied. |
-| Plan: backchain-bound plans via `plan revise` (N3) | Plan with a readPlanBackchainBinding | `plan revise` compiles the existing backchain revision (phase_todo_revision.v4, `compileBackchainRevision`) instead of refusing `plan_revise_requires_backchain`. Successor chain = bound chain with `continuity` = the computed continuity, and `tasks` = one entry per desired task in desired order: a kept task keeps its chain entry, a new task gets `{task_id, requires_feature_ids: [], provides_feature_ids: []}`; goal and features are unchanged. | Feature-chain gaps (a new task providing nothing, a feature whose provider task was removed) follow A85. |
+| Plan: backchain-bound plans via `plan revise` (N3) | Plan with a readPlanBackchainBinding | `plan revise` compiles the existing backchain revision (phase_todo_revision.v4, `compileBackchainRevision`) instead of refusing `plan_revise_requires_backchain`. Successor chain = bound chain with `continuity` = the computed continuity, and `tasks` = one entry per desired task in desired order: a kept task keeps its chain entry, a new task gets `{task_id, requires_feature_ids: [], provides_feature_ids: []}`; goal and features are unchanged, and then the requirements that lost their feeder are dropped ([dropped requirements](#dropped-requirements)). | Feature-chain gaps (a new task providing nothing, a feature whose provider task was removed) follow A85. |
 | Plan: feature chain findings (A85) | `plan backchain` / backchain revise | Coverage, provider, cycle and orphan checks of the feature chain become `feature_chain_findings` in the result (same entry shape as their old refusal detail: reason, pointer); the plan is registered. Unreadable chain shape still refuses. | None added. |
 
 
@@ -199,3 +199,48 @@ every other task keeps state and journal).
 ## Purpose on revision (ADR 0208, p2)
 
 A `todo_plan.v10` plan is revised with a `plan_create_input.v7` desired input; a v4/v5 input is refused with `purpose_schema_downgrade`. A legacy plan revised with v7 becomes v10: a task carried untouched (same title, kind, lane, memo, done condition, phase) keeps `purpose: null`, every new or edited task needs a `purpose` (`assertRevisionPurposes`). A non-null `purpose` is never cleared (Store: `purpose_removed_on_revision`). The result carries `purpose_chains` for added, purpose-changed and sink tasks. See `dfd-purpose-chain.md`.
+
+## Dropped requirements
+
+A requirement follows its 前工程. In a bound plan, when task P stops feeding task T, T no
+longer requires what P provides. P *feeds* T when the plan has a direct edge P → T or a join
+whose `before` is T names P in `after`, or a same-plan ledger line P → T is live. A task that
+leaves the plan (`plan revise` removing or replacing it) stops feeding every task.
+
+The result of `predecessor remove` and `plan revise` lists `dropped_requirements: [{task_id,
+feature_id}]`, and a plan note on T names them. `predecessor add` does **not** bring a requirement
+back; the finished chain (`plan backchain --input`) does. A remaining indirect path P → X → T does
+not keep T's requirement: a requirement follows a direct feeder.
+
+```text
+todo predecessor remove ─┐
+plan revise ─────────────┼─> successorBackchain(chain, previous plan, desired, continuity, drop)
+                         │        lost = (fed before − fed after) ∪ drop ─> dropLostRequirements
+plan backchain --draft ──┘ (unlink: the same dropLostRequirements)
+                                     │
+                                     v
+                    compileBackchainRevision ─> Store (carry: recorded state kept)
+
+todo retire ─> retire event only (chain and edges unchanged)
+```
+
+| Port (Plan, owner of the chain) | Input | Output / state change | Failure |
+|---|---|---|---|
+| `dropLostRequirements(features, tasks, [{from, to}])` in `plan-backchain.mjs`; mutates the copies it is given and returns what it removed | Chain copies and the lost pairs | For each pair, the features whose `provider` is task `from` leave `to`'s `requires_feature_ids` and the `requires_feature_ids` of every feature `to` provides. Features, providers and goal are untouched. Requirements supplied by `existing` or `unknown` providers, or by a task that is not `from`, stay. A pair with nothing to drop changes nothing. | None. A result no goal reaches any more is the existing advisory finding. |
+| Light revision (`applyPlanRevision`, all callers) | Previous plan, desired plan, internal `drop` pairs (only the stale route below) | `lost` is computed from the two plans, so `todo predecessor remove` and `plan revise` that remove an edge, a join member or a task drop the requirement in the same revision. A requirement that had no feeder before (hand-written chain) is not touched unless its provider leaves the plan. `unchanged` is the existing check AND nothing dropped (the chains themselves are not compared: order, continuity and digest differ on a no-op). | Existing refusals. |
+| `todo predecessor remove --after P` with no edge P → T left (stale requirement) | Active member and its binding | Order: archived plan → the existing archived refusal (an archived plan is history and is not edited); live edge → existing revision; else P feeds T by neither join nor ledger but T requires a feature P provides (P may no longer be in the plan) → a revision with `drop: [{from: P, to: T}]`, same result shape (`operation: disconnect`), reason in the plan note; else the existing tombstone route (live ledger line; if the requirement is then stale the result's `next_action` says to run the same command again) or `DEPENDENCY_NOT_FOUND`. P may be retired. Every task is carried: a done T stays done with its evidence. | A second run finds nothing to drop and answers `DEPENDENCY_NOT_FOUND`. |
+| `todo retire` of a provider | Retire event | The chain is **not** rewritten: the edge is still in the plan, readiness already treats it as satisfied, and the requirement stays with it. When the retired task has same-plan direct dependents, the result's `next_action` also names `todo predecessor remove` for each, which removes the edge and the requirement together; a join member is pointed to `plan revise`. | None added. |
+
+State of one requirement (T requires P's result):
+
+| State | Event | Next state |
+|---|---|---|
+| fed (edge or join) | last feeder removed (`predecessor remove`, `plan revise`, draft `unlink`) | dropped, same published version |
+| fed | one of several feeders removed | fed |
+| fed, P retired | `predecessor remove` | dropped |
+| any | provider task removed or replaced by `plan revise` | dropped |
+| stale (published before this rule, no feeder) | `predecessor remove` | dropped |
+| stale | any other revision | stale (not inferred) |
+
+A revision is one publication, so a restart sees the old version or the new one, never an edge
+removed with the requirement left.
