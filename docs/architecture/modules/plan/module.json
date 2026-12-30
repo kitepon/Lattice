@@ -88,6 +88,7 @@
     "src/todo-archive-lookup.mjs",
     "test/todo-cli-archive.test.mjs",
     "test/plan-drop-requirement.test.mjs",
+    "test/chart-repo-power-cut.test.mjs",
     "src/todo-cli-git.mjs",
     "src/todo-cli-structure.mjs",
     "src/todo-cli-independence.mjs",

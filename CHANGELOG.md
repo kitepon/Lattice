@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.140.2 — 2026-12-30
+
+A power cut during `lattice chart repo sync` no longer stops a code chart from updating ([dfd-charts-read.md](docs/architecture/dfd-charts-read.md#k7-sync-survives-a-power-cut-chart-repo-sync-power-loss-2026-12-30)). No Store schema, result or exit-code change.
+
+- **Fix:** git does not flush new objects or checked-out files to disk by default, so a power cut could leave empty objects and files under the new commit, and every later sync then failed at its first step. The sync now makes each step durable before the next one and marks an unfinished checkout (`refs/lattice/checkout`). The next sync finishes it.
+- **What it never overwrites:** a real edit to a tracked file still answers `dirty`, and an untracked file where the checkout would write answers `failed` with its path. Nothing is moved in either case, and undoing the edit or moving the file lets the next sync finish. One exception: when a sync was cut off or refused, an untracked file there that is empty or holds only the beginning of the incoming file looks like our own unfinished write, and the next sync replaces it with the full file.
+- **Stale git locks:** the sync removes its own git lock files once they are older than 10 minutes. With a younger one it does not start finishing a checkout.
+- **Limits:** needs git 2.36 or later; an older git behaves as before. Empty objects an earlier version already left are not repaired. A cut was simulated by killing the sync and emptying the files; no real power cut was tested.
+
 ## 0.140.1 — 2026-12-30
 
 A removed predecessor no longer leaves its requirement behind ([dfd-plan-revise.md](docs/architecture/dfd-plan-revise.md#dropped-requirements)). No Store schema or exit-code change.

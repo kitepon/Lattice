@@ -3,7 +3,7 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFile, lstat, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, open, readdir, readFile, readlink, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import { promisify } from 'node:util';
@@ -40,6 +40,136 @@ export async function sweepStaleTmpPacks(dir, { now = Date.now(), graceMs = STAL
     if (stat?.isFile() && now - stat.mtimeMs > graceMs) removed += await rm(path.join(packDir, name), { force: true }).then(() => 1, () => 0);
   }
   return removed;
+}
+
+// K7 power-cut safety (dfd-charts-read "K7 sync survives a power cut"): git hardens what it writes, the marker ref says
+// a checkout is unfinished, and the next sync finishes it without overwriting anything that is not ours.
+const DURABLE_GIT = ['-c', 'core.fsync=all', '-c', 'core.fsyncMethod=fsync'];
+const CHECKOUT_MARKER = 'refs/lattice/checkout';
+const STALE_LOCK_MS = 10 * 60_000;
+const MAX_GIT_OUTPUT = 512 * 1024 * 1024;
+
+/** Remove our git locks no live sync can still hold; returns the first younger one, or null. */
+async function sweepStaleLocks(dir, branch) {
+  let held = null;
+  for (const name of ['index', 'HEAD', `refs/heads/${branch}`, CHECKOUT_MARKER, 'shallow', 'config', 'packed-refs']) {
+    const lock = path.join(dir, '.git', `${name}.lock`);
+    const stat = await lstatOrNull(lock);
+    if (stat === null) continue;
+    if (Date.now() - stat.mtimeMs > STALE_LOCK_MS) await rm(lock, { force: true });
+    else held ??= `.git/${name}.lock`;
+  }
+  return held;
+}
+
+async function fsyncPath(target, flags) {
+  const handle = await open(target, flags);
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+
+/** Entries that differ between two commits (every entry of `to` when `from` is null): `{path, from, to}`, side = `{mode, sha}` or null. */
+async function changedEntries(dir, from, to) {
+  const read = async (args) => (await runGit(args, { cwd: dir, maxBuffer: MAX_GIT_OUTPUT })).stdout.split('\0').filter(Boolean);
+  if (from === null) {
+    return (await read(['ls-tree', '-r', '-z', '--full-tree', to])).map((line) => {
+      const tab = line.indexOf('\t');
+      const [mode, , sha] = line.slice(0, tab).split(' ');
+      return { path: line.slice(tab + 1), from: null, to: { mode, sha } };
+    });
+  }
+  const fields = await read(['diff-tree', '-r', '-z', '--no-renames', '--no-abbrev', from, to]);
+  const side = (mode, sha) => (mode === '000000' ? null : { mode, sha });
+  const entries = [];
+  for (let index = 0; index < fields.length; index += 2) {
+    const [oldMode, newMode, oldSha, newSha] = fields[index].slice(1).split(' ');
+    entries.push({ path: fields[index + 1], from: side(oldMode, oldSha), to: side(newMode, newSha) });
+  }
+  return entries;
+}
+
+/** git never fsyncs checked-out files: make the written ones and every directory above them durable. */
+async function fsyncCheckout(dir, entries) {
+  const parents = new Set([dir]);
+  for (const entry of entries) {
+    const parts = entry.path.split('/');
+    for (let depth = 1; depth < parts.length; depth += 1) parents.add(path.join(dir, ...parts.slice(0, depth)));
+    // 'r+': Windows flushes only a handle opened for writing.
+    if (entry.to?.mode.startsWith('100')) await fsyncPath(path.join(dir, entry.path), 'r+');
+  }
+  // Windows cannot open or flush a directory; a removed one has nothing left to flush.
+  for (const parent of parents) await fsyncPath(parent, 'r').catch(() => {});
+}
+
+/** The bytes checkout writes for `file` at `commit` (a symlink: its target), with that commit's own attributes. */
+async function checkoutBytes(dir, commit, file, mode) {
+  const run = async (args) => (await runGit(args, { cwd: dir, encoding: 'buffer', maxBuffer: MAX_GIT_OUTPUT })).stdout;
+  if (mode === '120000') return run(['cat-file', 'blob', `${commit}:${file}`]);
+  const args = ['cat-file', '--filters', `${commit}:${file}`];
+  // --attr-source is git 2.41+.
+  return run([`--attr-source=${commit}`, ...args]).catch(() => run(args));
+}
+
+async function holdsOnly(dir, relative, allowed) {
+  for (const entry of await readdir(path.join(dir, relative), { withFileTypes: true })) {
+    const child = `${relative}/${entry.name}`;
+    if (entry.isDirectory() ? !await holdsOnly(dir, child, allowed) : !allowed.has(child)) return false;
+  }
+  return true;
+}
+
+/**
+ * Is every difference from HEAD our own unfinished checkout `from` -> `to`? Reads only. `{verdict: 'ours', remove}` lists
+ * the files to drop before checking out again; `dirty` = a real tracked edit; `untracked` = something git does not track
+ * is where the checkout writes.
+ */
+async function judgeCheckout(dir, { from, to, head, entries }) {
+  const names = async (args) => (await runGit(args, { cwd: dir, maxBuffer: MAX_GIT_OUTPUT })).stdout.split('\0').filter(Boolean);
+  const paths = new Set(entries.map((entry) => entry.path));
+  const edited = [...await names(['diff', '--cached', '--name-only', '--no-renames', '-z']),
+    ...(head === null ? [] : await names(['diff', '--name-only', '--no-renames', '-z', 'HEAD']))];
+  if (edited.some((file) => !paths.has(file))) return { verdict: 'dirty' };
+  const index = new Map((await names(['ls-files', '-s', '-z'])).map((line) => {
+    const tab = line.indexOf('\t');
+    const [, sha, stage] = line.slice(0, tab).split(' ');
+    return [line.slice(tab + 1), { sha, stage }];
+  }));
+  const remove = [];
+  files: for (const entry of entries) {
+    const staged = index.get(entry.path);
+    if (staged && (staged.stage !== '0' || (staged.sha !== entry.from?.sha && staged.sha !== entry.to?.sha))) return { verdict: 'dirty' };
+    const parts = entry.path.split('/');
+    if (parts.some((part) => part === '..' || part.toLowerCase() === '.git')) return { verdict: 'dirty' };
+    // Never read or delete through a parent that is a link or a file.
+    for (let depth = 1; depth < parts.length; depth += 1) {
+      const parent = parts.slice(0, depth).join('/');
+      const stat = await lstatOrNull(path.join(dir, parent));
+      if (stat === null) continue files;
+      if (stat.isDirectory()) continue;
+      if (paths.has(parent)) continue files;
+      return { verdict: 'untracked', path: parent };
+    }
+    if (entry.from?.mode === '160000' || entry.to?.mode === '160000') continue;
+    const target = path.join(dir, entry.path);
+    const stat = await lstatOrNull(target);
+    if (stat === null) continue;
+    if (stat.isDirectory()) {
+      if (entry.to !== null && !await holdsOnly(dir, entry.path, paths)) return { verdict: 'untracked', path: entry.path };
+      continue;
+    }
+    const link = stat.isSymbolicLink();
+    const content = link ? await readlink(target, { encoding: 'buffer' }) : await readFile(target);
+    const expected = async (commit, side) => (side === null || (link && side.mode !== '120000') ? null
+      : checkoutBytes(dir, commit, entry.path, side.mode));
+    let end = content.length;
+    while (end > 0 && content[end - 1] === 0) end -= 1;
+    const after = await expected(to, entry.to);
+    if (after?.subarray(0, end).equals(content.subarray(0, end)) || (await expected(from, entry.from))?.equals(content)) {
+      remove.push(target);
+      continue;
+    }
+    return staged || entry.from ? { verdict: 'dirty' } : { verdict: 'untracked', path: entry.path };
+  }
+  return { verdict: 'ours', remove };
 }
 
 /** A project id names one direct child of the charts root, never a path. */
@@ -343,10 +473,10 @@ async function runSensor(command, dir) {
 }
 
 /**
- * K7 sync. Named protection: never reset, clean, force or repoint; tracked edits make it `dirty` and a HEAD that is
- * not the accepted baseline makes it `diverged` (nothing moves). Self-exits: a failed step is reported and the next
- * sync tries again; the one state that is not an edit, our own checkout interrupted after it wrote index and work tree
- * but before it moved HEAD (HEAD = baseline, index and work tree = FETCH_HEAD, a descendant), is finished.
+ * K7 sync. Named protection: never overwrite a tracked edit or an untracked file; tracked edits make it `dirty` and a
+ * HEAD that is not the accepted baseline makes it `diverged` (nothing moves). Self-exits: a failed step is reported and
+ * the next sync tries again; our own unfinished checkout (marker ref, a power cut included) is not an edit and is
+ * finished, the one forced checkout there is.
  * HEAD moves only from the baseline. Only the first fetch is depth-1; later fetches keep the previous tip
  * an ancestor of the new one (gate 4's merged-sha check and the structure adapter's `rev-list baseline..HEAD` need that).
  */
@@ -361,11 +491,23 @@ async function chartRepoSync({ cwd, env }) {
   }
   const { url, branch } = meta.repo;
   const git = async (step, args, options = {}) => {
-    try { return (await runGit(args, { cwd: dir, ...options })).stdout.trim(); } catch (error) {
+    try { return (await runGit([...DURABLE_GIT, ...args], { cwd: dir, ...options })).stdout.trim(); } catch (error) {
       throw Object.assign(new Error(String(error?.stderr || error?.message).trim().split('\n')[0]), { step });
     }
   };
-  const optional = (args) => runGit(args, { cwd: dir }).then(({ stdout }) => stdout.trim() || null, () => null);
+  const optional = (args) => git('git', args).then((output) => output || null, () => null);
+  const holds = (args) => git('git', args).then(() => true, () => false);
+  const commitOf = (ref) => optional(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  const saveAccepted = async (tip) => {
+    if (meta.repo.accepted_tip !== tip) await writeTodoChartMeta({ repoRoot: dir, patch: { repo: { url, branch, accepted_tip: tip } } });
+  };
+  // Marker, checkout, fsync of the written files, accepted_tip, marker gone: each durable before the next.
+  const checkoutDurably = async ({ tip, entries, force = false }) => {
+    await git('checkout', ['checkout', '--quiet', ...(force ? ['-f'] : []), '-B', branch, tip]);
+    await fsyncCheckout(dir, entries);
+    await saveAccepted(tip);
+    await git('checkout', ['update-ref', '-d', CHECKOUT_MARKER]);
+  };
   try {
     const exclude = path.join(dir, '.git', 'info', 'exclude');
     const excluded = await readFile(exclude, 'utf8').catch(() => '');
@@ -373,31 +515,56 @@ async function chartRepoSync({ cwd, env }) {
       await mkdir(path.dirname(exclude), { recursive: true });
       await appendFile(exclude, `${excluded === '' || excluded.endsWith('\n') ? '' : '\n'}.lattice/\n`);
     }
+    const lock = await sweepStaleLocks(dir, branch);
     // Charts moved before 0.101.0 kept the baseline in refs/remotes/origin/<branch>.
-    let accepted = meta.repo.accepted_tip ?? await optional(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]);
-    if (await git('status', ['status', '--porcelain', '--untracked-files=no'])) {
-      const interrupted = await optional(['rev-parse', '--verify', '--quiet', 'FETCH_HEAD^{commit}']);
-      const holds = (args) => runGit(args, { cwd: dir }).then(() => true, () => false);
-      if (interrupted === null || accepted === null || accepted !== await optional(['rev-parse', '--verify', '--quiet', 'HEAD'])
+    let accepted = meta.repo.accepted_tip ?? await commitOf(`refs/remotes/origin/${branch}`);
+    let marker = await commitOf(CHECKOUT_MARKER);
+    if (marker === null && await git('status', ['status', '--porcelain', '--untracked-files=no'])) {
+      // A checkout an earlier Lattice left unfinished: index and work tree are FETCH_HEAD, HEAD has not moved.
+      const interrupted = await commitOf('FETCH_HEAD');
+      if (interrupted === null || accepted === null || accepted !== await commitOf('HEAD')
         || !await holds(['merge-base', '--is-ancestor', 'HEAD', interrupted])
         || !await holds(['diff', '--cached', '--quiet', interrupted]) || !await holds(['diff', '--quiet'])) return result('dirty');
-      await git('checkout', ['checkout', '--quiet', '-B', branch, interrupted]);
-      accepted = interrupted;
-      await writeTodoChartMeta({ repoRoot: dir, patch: { repo: { url, branch, accepted_tip: interrupted } } });
+      await git('checkout', ['update-ref', CHECKOUT_MARKER, interrupted]);
+      marker = interrupted;
     }
+    if (marker !== null) {
+      if (lock !== null) return result('failed', { failure: { step: 'lock', message: `${lock} exists` } });
+      const head = await commitOf('HEAD');
+      // Finished (M = accepted) or HEAD moved by someone else: the marker says nothing any more.
+      if (marker === accepted || ![null, accepted, marker].includes(head)) {
+        await git('checkout', ['update-ref', '-d', CHECKOUT_MARKER]);
+      } else {
+        const entries = await changedEntries(dir, accepted, marker);
+        const judged = await judgeCheckout(dir, { from: accepted, to: marker, head, entries });
+        if (judged.verdict === 'dirty') return result('dirty');
+        if (judged.verdict === 'untracked') {
+          return result('failed', { failure: { step: 'checkout', message: `untracked path in the way: ${judged.path}` } });
+        }
+        for (const target of judged.remove) await rm(target, { force: true });
+        await checkoutDurably({ tip: marker, entries, force: true });
+        accepted = marker;
+        meta.repo.accepted_tip = marker;
+      }
+    }
+    if (await git('status', ['status', '--porcelain', '--untracked-files=no'])) return result('dirty');
     // A lazily fetching (promisor) clone fetches each missing blob on every full object walk; never fetch lazily.
     for (const key of ['remote.origin.promisor', 'remote.origin.partialclonefilter', 'extensions.partialclone']) {
       await optional(['config', '--unset-all', key]);
     }
-    const head = await optional(['rev-parse', '--verify', '--quiet', 'HEAD']);
+    const head = await commitOf('HEAD');
     await sweepStaleTmpPacks(dir);
     await git('fetch', ['fetch', '--quiet', ...(head === null ? ['--depth=1'] : []), '--no-tags', url, branch],
       { timeout: FETCH_LIMIT_MS, killSignal: 'SIGTERM' });
+    // No core.fsync component covers the shallow boundary.
+    const shallow = path.join(dir, '.git', 'shallow');
+    if (await lstatOrNull(shallow) !== null) await fsyncPath(shallow, 'r+');
     const tip = await git('fetch', ['rev-parse', 'FETCH_HEAD']);
     if (head !== null && head !== tip && head !== accepted) return result('diverged', { tip, accepted_tip: accepted });
-    if (head !== tip) await git('checkout', ['checkout', '--quiet', '-B', branch, tip]);
-    if (meta.repo.accepted_tip !== tip) {
-      await writeTodoChartMeta({ repoRoot: dir, patch: { repo: { url, branch, accepted_tip: tip } } });
+    if (head === tip) await saveAccepted(tip);
+    else {
+      await git('checkout', ['update-ref', CHECKOUT_MARKER, tip]);
+      await checkoutDurably({ tip, entries: await changedEntries(dir, head, tip) });
     }
     let sensor = await runSensor('sync', dir);
     if (sensor.code === 'LATTICE_SENSOR_NOT_INITIALIZED') sensor = await runSensor('init', dir);
