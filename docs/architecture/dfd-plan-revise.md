@@ -204,7 +204,13 @@ A `todo_plan.v10` plan is revised with a `plan_create_input.v7` desired input; a
 
 A requirement follows its 前工程. In a bound plan, when task P stops feeding task T, T no
 longer requires what P provides. P *feeds* T when the plan has a direct edge P → T or a join
-whose `before` is T names P in `after`.
+whose `before` is T names P in `after`, or a same-plan ledger line P → T is live. A task that
+leaves the plan (`plan revise` removing or replacing it) stops feeding every task.
+
+The result of `predecessor remove` and `plan revise` lists `dropped_requirements: [{task_id,
+feature_id}]`, and a plan note on T names them. `predecessor add` does **not** bring a requirement
+back; the finished chain (`plan backchain --input`) does. A remaining indirect path P → X → T does
+not keep T's requirement: a requirement follows a direct feeder.
 
 ```text
 todo predecessor remove ─┐
@@ -220,10 +226,10 @@ todo retire ─> retire event only (chain and edges unchanged)
 
 | Port (Plan, owner of the chain) | Input | Output / state change | Failure |
 |---|---|---|---|
-| `dropLostRequirements(chain, [{from, to}])` in `plan-backchain.mjs`, pure | Chain and the lost pairs | For each pair, the feature ids that `from` provides leave `to`'s `requires_feature_ids` and the `requires_feature_ids` of every feature `to` provides. Features, providers and goal are untouched. Requirements supplied by `existing` or `unknown` providers, or by a task that is not `from`, stay. A pair with nothing to drop changes nothing. | None. A result no goal reaches any more is the existing advisory finding. |
-| Light revision (`applyPlanRevision`, all callers) | Previous plan, desired plan, internal `drop` pairs (only the stale route below) | `lost` is computed from the two plans, so `todo predecessor remove` and `plan revise` that remove an edge or a join member drop the requirement in the same revision. A requirement that had no feeder before (hand-written chain) is not touched. `unchanged` also requires the successor chain to equal the bound chain. | Existing refusals. |
-| `todo predecessor remove --after P` with no edge P → T left (stale requirement) | Active member and its binding | Order: live edge → existing revision; live ledger dependency → existing tombstone; else P does not feed T but T requires a feature P provides → a revision with `drop: [{from: P, to: T}]`, same result shape (`operation: disconnect`), reason in the plan note; else the existing `DEPENDENCY_NOT_FOUND`. P may be retired. Every task is carried: a done T stays done with its evidence. | A second run finds nothing to drop and answers `DEPENDENCY_NOT_FOUND`. |
-| `todo retire` of a provider | Retire event | The chain is **not** rewritten: the edge is still in the plan, readiness already treats it as satisfied, and the requirement stays with it. When the retired task has same-plan direct dependents, the result's `next_action` also names `todo predecessor remove` for each, which removes the edge and the requirement together. | None added. |
+| `dropLostRequirements(features, tasks, [{from, to}])` in `plan-backchain.mjs`; mutates the copies it is given and returns what it removed | Chain copies and the lost pairs | For each pair, the features whose `provider` is task `from` leave `to`'s `requires_feature_ids` and the `requires_feature_ids` of every feature `to` provides. Features, providers and goal are untouched. Requirements supplied by `existing` or `unknown` providers, or by a task that is not `from`, stay. A pair with nothing to drop changes nothing. | None. A result no goal reaches any more is the existing advisory finding. |
+| Light revision (`applyPlanRevision`, all callers) | Previous plan, desired plan, internal `drop` pairs (only the stale route below) | `lost` is computed from the two plans, so `todo predecessor remove` and `plan revise` that remove an edge, a join member or a task drop the requirement in the same revision. A requirement that had no feeder before (hand-written chain) is not touched unless its provider leaves the plan. `unchanged` is the existing check AND nothing dropped (the chains themselves are not compared: order, continuity and digest differ on a no-op). | Existing refusals. |
+| `todo predecessor remove --after P` with no edge P → T left (stale requirement) | Active member and its binding | Order: archived plan → the existing archived refusal (an archived plan is history and is not edited); live edge → existing revision; else P feeds T by neither join nor ledger but T requires a feature P provides (P may no longer be in the plan) → a revision with `drop: [{from: P, to: T}]`, same result shape (`operation: disconnect`), reason in the plan note; else the existing tombstone route (live ledger line; if the requirement is then stale the result's `next_action` says to run the same command again) or `DEPENDENCY_NOT_FOUND`. P may be retired. Every task is carried: a done T stays done with its evidence. | A second run finds nothing to drop and answers `DEPENDENCY_NOT_FOUND`. |
+| `todo retire` of a provider | Retire event | The chain is **not** rewritten: the edge is still in the plan, readiness already treats it as satisfied, and the requirement stays with it. When the retired task has same-plan direct dependents, the result's `next_action` also names `todo predecessor remove` for each, which removes the edge and the requirement together; a join member is pointed to `plan revise`. | None added. |
 
 State of one requirement (T requires P's result):
 
@@ -232,6 +238,7 @@ State of one requirement (T requires P's result):
 | fed (edge or join) | last feeder removed (`predecessor remove`, `plan revise`, draft `unlink`) | dropped, same published version |
 | fed | one of several feeders removed | fed |
 | fed, P retired | `predecessor remove` | dropped |
+| any | provider task removed or replaced by `plan revise` | dropped |
 | stale (published before this rule, no feeder) | `predecessor remove` | dropped |
 | stale | any other revision | stale (not inferred) |
 

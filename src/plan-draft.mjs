@@ -3,11 +3,11 @@ import { realpath } from 'node:fs/promises';
 import {
   isTodoIdentifier, isTodoRef, isTodoTaskKind, todoSelfDigest,
 } from './todo-contracts.mjs';
-import { TodoStoreError } from './todo-store.mjs';
+import { TodoStoreError, projectTodoCrossPlanDependencies } from './todo-store.mjs';
 import { completeCreateInput } from './todo-authoring-input.mjs';
 import { explainPurpose, purposeRefusal } from './todo-purpose-chain.mjs';
 import {
-  BACKCHAIN_SCHEMA, existingReferenceProblem, readPlanBackchainBinding, sortFindings, taskSignature,
+  BACKCHAIN_SCHEMA, dropLostRequirements, existingReferenceProblem, readPlanBackchainBinding, sortFindings, taskSignature,
 } from './plan-backchain.mjs';
 
 // Goal-side authoring draft (docs/architecture/dfd-plan-draft.md). The AI writes steps downstream-first;
@@ -292,18 +292,17 @@ export async function compilePlanDraft({ repoRoot, draft, draftRef, member, stor
       only(edge, ['from', 'to'], at, ['from', 'to']);
       const index2 = edges.findIndex((e) => e.from.plan_key === planKey && e.to.plan_key === planKey
         && e.from.task_id === edge.from && e.to.task_id === edge.to);
-      if (index2 < 0) fail('unlink_edge_missing', at, { from: edge.from, to: edge.to });
+      if (index2 < 0) {
+        fail('unlink_edge_missing', at, { from: edge.from, to: edge.to,
+          next_action: `The plan has no ${edge.from} -> ${edge.to} edge. To drop a requirement left without it, run \`lattice todo predecessor remove --plan ${planKey} --task ${edge.to} --after ${planKey}/${edge.from} --reason <text>\`.` });
+      }
       edges.splice(index2, 1);
       touched.add(edge.from); touched.add(edge.to);
-      const gone = ctasks.get(edge.from)?.provides_feature_ids ?? [];
-      const to = ctasks.get(edge.to);
-      if (to !== undefined) {
-        to.requires_feature_ids = to.requires_feature_ids.filter((id) => !gone.includes(id));
-        for (const id of to.provides_feature_ids) {
-          const f = features.get(id);
-          f.requires_feature_ids = f.requires_feature_ids.filter((r) => !gone.includes(r));
-        }
-      }
+      const removed = edgeKey({ from: ref(edge.from), to: ref(edge.to) });
+      const stillFed = [...(joinAfter.get(edge.to) ?? []).map((from) => ({ from: ref(from), to: ref(edge.to) })),
+        ...projectTodoCrossPlanDependencies(store?.members ?? [])]
+        .some((e) => e.from.project_id === projectId && edgeKey(e) === removed);
+      if (!stillFed) dropLostRequirements([...features.values()], [...ctasks.values()], [edge]);
     });
   }
 
@@ -478,13 +477,17 @@ export async function draftTemplate({ repoRoot, member, store }) {
   const step = { before: '<downstream task id already in the plan or an earlier step>',
     task: { task_id: '<new task id>', purpose: '<the state reached for the next task or user once this is done; what breaks without it. Not the work steps>', title: '<title>', kind: '<task | bug>', design_memo: '<what to do>', done: '<completion condition>', lane: '<lane, optional>', phase_id: '<phase, optional>', reason: '<why it is added, optional>', owns: [], reads: [] },
     result: { capability: '<what the downstream task needs from this one>', acceptance: '<how to tell it is there>' },
-    after: ['<existing upstream task id to link, optional>'], unlink: [] };
+    after: ['<existing upstream task id to link, optional>'],
+    unlink: [{ from: '<upstream task id of an edge to remove; delete unlink if none>', to: '<downstream task id>' }] };
+  // A result someone already observed takes `existing` in place of `task`; delete this step if none.
+  const observed = { before: step.before, existing: { evidence_ref: '<repo file that records the result>' },
+    result: { capability: '<what the downstream task needs>', acceptance: '<how to tell it is there>' } };
   if (member === null || member === undefined) {
     return { schema: DRAFT_SCHEMA, project_id: projectId, plan_key: '<plan key>',
       goal: { purpose: '<why>', outcome: '<final result>', acceptance: '<how the goal is judged>' },
       final: { task: { task_id: '<goal task id>', purpose: '<the state reached for the user once the goal is done; what breaks without it. Not the work steps>', title: '<title>', design_memo: '<what to do>', done: '<completion condition>' },
         result: { capability: '<the observable result>', acceptance: '<how to tell it is there>' } },
-      steps: [step], observations: [] };
+      steps: [step, observed], observations: [] };
   }
   const binding = await readPlanBackchainBinding({ repoRoot, plan: member.plan });
   const states = new Map(member.tasks.map((task) => [task.task_id, task.status]));
@@ -493,6 +496,6 @@ export async function draftTemplate({ repoRoot, member, store }) {
     ...(binding === null ? {} : { goal: {
       purpose: binding.chain.goal.purpose, outcome: binding.chain.goal.outcome,
       acceptance: binding.chain.goal.acceptance } }),
-    steps: [step], observations: [],
+    steps: [step, observed], observations: [],
     context: { tasks: member.plan.tasks.map(({ task_id: id, title }) => ({ task_id: id, title, state: states.get(id) })) } };
 }

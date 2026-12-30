@@ -297,6 +297,29 @@ export function backchainTaskMemo(chain, taskId) {
   return lines.join('\n');
 }
 
+/**
+ * A requirement follows its 前工程: for each lost pair, what `from` provides leaves `to`'s requirements and
+ * those of every result `to` provides. Mutates the given feature/task objects (pass copies) and returns the
+ * `{task_id, feature_id}` it removed. Providers are read off the feature, so a `from` gone from the plan counts.
+ */
+export function dropLostRequirements(features, tasks, pairs) {
+  const byTask = new Map(tasks.map((task) => [task.task_id, task]));
+  const dropped = new Map();
+  for (const { from, to } of pairs) {
+    const target = byTask.get(to);
+    if (target === undefined) continue;
+    const gone = new Set(features.filter(({ provider: by }) => by.kind === 'task' && by.task_id === from)
+      .map(({ feature_id: id }) => id));
+    for (const holder of [target, ...features.filter(({ feature_id: id }) => target.provides_feature_ids.includes(id))]) {
+      for (const id of holder.requires_feature_ids.filter((required) => gone.has(required))) {
+        dropped.set(`${to}\0${id}`, { task_id: to, feature_id: id });
+      }
+      holder.requires_feature_ids = holder.requires_feature_ids.filter((required) => !gone.has(required));
+    }
+  }
+  return [...dropped.values()];
+}
+
 export function localDesignMemo(memo, chain, taskId) {
   const generated = chain?.tasks.some(({ task_id: id }) => id === taskId)
     ? backchainTaskMemo(chain, taskId) : null;

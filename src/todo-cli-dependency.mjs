@@ -2,7 +2,7 @@ import { publication } from './plan-operation.mjs';
 import { listTodoConnections, validateProspectiveEvent } from './todo-readiness.mjs';
 import { resolveTodoActor } from './todo-authoring-input.mjs';
 import { isTodoIdentifier, todoSelfDigest, todoTaskPin } from './todo-contracts.mjs';
-import { appendTodoEvent, createTodoStoreWriter, TodoStoreError, projectTodoCrossPlanDependencies, readTodoStore } from './todo-store.mjs';
+import { appendTodoEvent, createTodoStoreWriter, TodoStoreError, projectTodoCrossPlanDependencies, readTodoStore, assertTodoPlanNotArchived } from './todo-store.mjs';
 import { externalCycle, readTodoExternalChart, TODO_CHARTS_ROOT_ENV } from './todo-external.mjs';
 import { TODO_PLAN_NOT_HERE, readTodoArchivedPlanOfChart } from './todo-archive-lookup.mjs';
 import { dependencyNoteBody, todoUpdateNoteBody } from './todo-revision-note.mjs';
@@ -20,7 +20,7 @@ const dependencyRef = (store, planKey, taskId) => ({
  * 理由は plan の履歴noteに `dependency <operation> <from>→<to>: <reason>` として残る。
  */
 async function dependencyRevision({
-  repoRoot, env, store, member, operation, fromTaskId, toTaskId, reason,
+  repoRoot, env, store, member, operation, fromTaskId, toTaskId, reason, drop = [],
 }) {
   const { applyPlanRevision, desiredFromPlan } = await import('./plan-revise.mjs');
   const planKey = member.plan.plan_key;
@@ -34,8 +34,9 @@ async function dependencyRevision({
   let applied;
   try {
     applied = await applyPlanRevision({
-      repoRoot, env, input: { schema: 'lattice.plan_revise_input.v1', desired },
-      notes: [{ task_id: fromTaskId,
+      repoRoot, env, input: { schema: 'lattice.plan_revise_input.v1', desired }, drop,
+      // A provider that already left the plan cannot carry a note; the downstream task does.
+      notes: [{ task_id: member.plan.tasks.some(({ task_id: id }) => id === fromTaskId) ? fromTaskId : toTaskId,
         body: dependencyNoteBody(operation, fromTaskId, toTaskId, reason) }],
     });
   } catch (error) {
@@ -50,7 +51,9 @@ async function dependencyRevision({
     schema: 'lattice.todo_dependency_revision_result.v1', project_id: store.project_id,
     plan_key: planKey, operation, from, to, reason, actor: desired.actor,
     plan_version: applied.plan_version, revision_digest: applied.revision.revision_digest,
-    rebound_task_ids: applied.rebound_task_ids, ...(applied.advice === undefined ? {} : { advice: applied.advice }),
+    rebound_task_ids: applied.rebound_task_ids,
+    ...(applied.dropped_requirements === undefined ? {} : { dropped_requirements: applied.dropped_requirements }),
+    ...(applied.advice === undefined ? {} : { advice: applied.advice }),
     result_digest: '',
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');
@@ -313,12 +316,31 @@ export async function dependencyDisconnect(options) {
   if (fromPlanKey === toPlanKey) {
     const store = await readTodoStore({ repoRoot });
     const member = store.members.find(({ plan }) => plan.plan_key === fromPlanKey);
-    if (member !== undefined && samePlanEdge(member, fromTaskId, toTaskId)) {
-      return dependencyRevision({
-        repoRoot, env, store, member, operation: 'disconnect', fromTaskId, toTaskId, reason });
+    if (member === undefined) await assertTodoPlanNotArchived({ repoRoot, planKey: toPlanKey });
+    else {
+      const revision = { repoRoot, env, store, member, operation: 'disconnect', fromTaskId, toTaskId, reason };
+      if (samePlanEdge(member, fromTaskId, toTaskId)) return dependencyRevision(revision);
+      if (await staleRequirement(repoRoot, store, member, fromTaskId, toTaskId)) {
+        return dependencyRevision({ ...revision, drop: [{ from: fromTaskId, to: toTaskId }] });
+      }
     }
   }
   return dependencyDisconnectLedger(options);
+}
+
+/** No edge, join or ledger line P → T is left, yet the bound chain still has T requiring what P provides. */
+async function staleRequirement(repoRoot, store, member, fromTaskId, toTaskId) {
+  const planKey = member.plan.plan_key;
+  const is = (ref, taskId) => ref.plan_key === planKey && ref.task_id === taskId;
+  const fed = [...member.plan.joins.flatMap(({ after, before }) => after.map((from) => ({ from, to: before }))),
+    ...projectTodoCrossPlanDependencies(store.members).filter(({ from }) => from.project_id === store.project_id)]
+    .some(({ from, to }) => is(from, fromTaskId) && is(to, toTaskId));
+  if (fed) return false;
+  const { dropLostRequirements, readPlanBackchainBinding } = await import('./plan-backchain.mjs');
+  const binding = await readPlanBackchainBinding({ repoRoot, plan: member.plan });
+  if (binding === null) return false;
+  return dropLostRequirements(binding.chain.features.map((feature) => ({ ...feature })),
+    binding.chain.tasks.map((task) => ({ ...task })), [{ from: fromTaskId, to: toTaskId }]).length > 0;
 }
 
 // 誤って張った線の除去（tombstone）。端点で一意に生きた接続を特定し、
@@ -366,6 +388,14 @@ async function dependencyDisconnectLedger({
     event_digest: event.event_digest,
     result_digest: '',
   };
+  // Removing a ledger line inside one plan leaves the requirement; a second remove clears it.
+  if (fromPlanKey === toPlanKey && fromProjectId === null) {
+    const after = await readTodoStore({ repoRoot });
+    const member = after.members.find(({ plan }) => plan.plan_key === toPlanKey);
+    if (member !== undefined && await staleRequirement(repoRoot, after, member, fromTaskId, toTaskId)) {
+      result.next_action = `${toPlanKey}/${toTaskId} still requires what ${fromTaskId} provides: run the same \`lattice todo predecessor remove\` again to drop it.`;
+    }
+  }
   result.result_digest = todoSelfDigest(result, 'result_digest');
   return result;
 }

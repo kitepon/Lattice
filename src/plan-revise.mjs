@@ -9,11 +9,11 @@ import { derivePurposeChains, legacyCarriedTaskIds, planForwardEdges } from './t
 import { completeCreateInput, dropDefaultTaskKinds, readAuthoringJsonFile, resolveTodoActor } from './todo-authoring-input.mjs';
 import { validatePlanCreateInput } from './project-cli.mjs';
 import {
-  carriedStartActors, compileBackchainRevision, planSeed, readPlanBackchainBinding, rebindCarriedWork,
+  carriedStartActors, compileBackchainRevision, dropLostRequirements, planSeed, readPlanBackchainBinding, rebindCarriedWork,
 } from './plan-backchain.mjs';
 import {
   applyPhaseTodoRevision, buildTodoPlan, createTodoStoreWriter, readTodoStore, TodoStoreError,
-  assertTodoPlanNotArchived,
+  assertTodoPlanNotArchived, projectTodoCrossPlanDependencies,
 } from './todo-store.mjs';
 import { appendTodoNotes } from './todo-note-store.mjs';
 import { splitTouches } from './todo-declaration.mjs';
@@ -273,17 +273,39 @@ function compileLightRevision({ member, desired, continuity, splitMarks = null }
 }
 
 /**
- * backchain束縛plan(u03p N3): 束縛済みの機能連鎖を後継の元にする。tasksはdesiredの各taskに1件
- * (残るtaskは連鎖の項目を保ち、新しいtaskは空の項目)、continuityは算出値。目標と機能は変えない。
+ * The (from, to) pairs that stop feeding: a direct edge or a join member present before and absent after.
+ * A task that leaves the plan loses every pair. `ledger` edges inside this plan keep feeding.
  */
-function successorBackchain(chain, desired, continuity) {
+function lostFeederPairs(previous, desired, ledger) {
+  const feeding = (plan, extra) => new Map([
+    ...plan.hard_dependencies,
+    ...(plan.joins ?? []).flatMap(({ after, before }) => after.map((from) => ({ from, to: before }))),
+    ...extra,
+  ].filter(({ from, to }) => from.plan_key === previous.plan_key && to.plan_key === previous.plan_key)
+    .map(({ from, to }) => [`${from.task_id}\0${to.task_id}`, { from: from.task_id, to: to.task_id }]));
+  const after = feeding(desired, ledger);
+  const kept = desired.tasks.map(({ task_id: id }) => id);
+  return [
+    ...[...feeding(previous, [])].filter(([key]) => !after.has(key)).map(([, pair]) => pair),
+    ...previous.tasks.filter(({ task_id: id }) => !kept.includes(id))
+      .flatMap(({ task_id: from }) => kept.map((to) => ({ from, to }))),
+  ];
+}
+
+/**
+ * backchain束縛plan(u03p N3): 束縛済みの機能連鎖を後継の元にする。tasksはdesiredの各taskに1件
+ * (残るtaskは連鎖の項目を保ち、新しいtaskは空の項目)、continuityは算出値。目標と機能は変えず、
+ * 供給元を失った必要成果だけを落とす(dfd-plan-revise "Dropped requirements")。
+ */
+function successorBackchain(chain, desired, continuity, pairs) {
   const entries = new Map(chain.tasks.map((entry) => [entry.task_id, entry]));
-  const successor = { ...chain, continuity,
-    tasks: desired.tasks.map(({ task_id: taskId }) => entries.get(taskId)
-      ?? { task_id: taskId, requires_feature_ids: [], provides_feature_ids: [] }),
-    chain_digest: '' };
+  const features = chain.features.map((feature) => ({ ...feature }));
+  const tasks = desired.tasks.map(({ task_id: taskId }) => ({ ...(entries.get(taskId)
+    ?? { task_id: taskId, requires_feature_ids: [], provides_feature_ids: [] }) }));
+  const dropped = dropLostRequirements(features, tasks, pairs);
+  const successor = { ...chain, features, continuity, tasks, chain_digest: '' };
   successor.chain_digest = todoSelfDigest(successor, 'chain_digest');
-  return successor;
+  return { chain: successor, dropped };
 }
 
 export async function planReviseSchema() {
@@ -363,7 +385,7 @@ function unwrapPointers(error) {
 }
 
 export async function applyPlanRevision({
-  repoRoot, input: authored, env = process.env, dryRun = false, notes: extraNotes = [], splitMarks = null,
+  repoRoot, input: authored, env = process.env, dryRun = false, notes: extraNotes = [], splitMarks = null, drop = [],
 }) {
   const bare = isBareCreateInput(authored);
   const wrapped = bare ? { schema: INPUT_SCHEMA, desired: authored } : authored;
@@ -382,17 +404,24 @@ export async function applyPlanRevision({
   catch (error) { throw bare ? unwrapPointers(error) : error; }
   const { desired, continuity } = resolved;
   // 集合の並びは正準化済みなので、同じ内容の別の並びは「変更なし」になる。
-  const unchanged = continuity.every(({ policy }) => policy === 'carry')
+  const samePlan = continuity.every(({ policy }) => policy === 'carry')
     && canonicalizeTodoArtifact(planSeed(desired, null, member.plan, splitMarks))
       === canonicalizeTodoArtifact(planSeed(member.plan, null));
   const binding = await readPlanBackchainBinding({ repoRoot, plan: member.plan });
+  if (binding !== null && splitMarks !== null) fail('plan_revise_split_unsupported', '/', { cause: 'backchain_bound' });
+  const successor = binding === null ? null : successorBackchain(binding.chain, desired, continuity, [
+    ...lostFeederPairs(member.plan, desired, projectTodoCrossPlanDependencies(store.members)
+      .filter(({ from }) => from.project_id === store.project_id)),
+    ...drop,
+  ]);
+  const dropped = successor?.dropped ?? [];
+  const unchanged = samePlan && dropped.length === 0;
   let revision;
   let featureChainFindings = null;
-  if (binding !== null && splitMarks !== null) fail('plan_revise_split_unsupported', '/', { cause: 'backchain_bound' });
   if (binding !== null && !unchanged) {
     ({ revision, findings: featureChainFindings } = await compileBackchainRevision({
       repoRoot, member, authoring: desired,
-      chain: successorBackchain(binding.chain, desired, continuity) }));
+      chain: successor.chain }));
   } else {
     revision = compileLightRevision({ member, desired, continuity, splitMarks });
     if (!unchanged && !validatePhaseTodoRevision(revision)) fail('plan_revise_artifact_invalid', '/');
@@ -403,6 +432,10 @@ export async function applyPlanRevision({
     const notes = unchanged ? [] : [
       ...planRevisionHistoryNotes({ previousPlan: member.plan, successorPlan: revision.desired_plan, continuity }),
       ...extraNotes.map(({ task_id: taskId, body: text }) => ({ scope: 'plan', task_id: taskId, body: text })),
+      ...[...new Set(dropped.map(({ task_id: id }) => id))].map((taskId) => ({ scope: 'plan', task_id: taskId,
+        body: planReviseNoteBody(member.plan.plan_version, revision.desired_plan.plan_version, taskId,
+          `dropped requirements ${dropped.filter(({ task_id: id }) => id === taskId)
+            .map(({ feature_id: id }) => id).join(', ')}`) })),
     ];
     planEffects({ member, revision, unchanged, notes, declarations: touches });
     if (!unchanged) {
@@ -441,6 +474,7 @@ export async function applyPlanRevision({
     ...(featureChainFindings === null ? {} : { feature_chain_findings: featureChainFindings }),
     ...(purposeChains === null ? {} : { purpose_chains: purposeChains }),
     ...(advice === null ? {} : { advice }),
+    ...(dropped.length === 0 ? {} : { dropped_requirements: dropped }),
     ...(declarations === null ? {} : { declarations }),
     result_digest: '',
   };
