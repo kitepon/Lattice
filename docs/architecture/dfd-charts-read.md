@@ -67,6 +67,45 @@ silently:
 | K7 `lattice chart repo bind --url <url> --branch <branch>` | K8 chart | records the binding in `.lattice/chart.json` (`repo: {url, branch, accepted_tip}`) | Invalid url/branch: refused with next_action |
 | K7 `lattice chart repo sync --json` | binding, chart work tree | depth-1 fetch only while the chart has no HEAD, later fetches without `--depth`; fast-forward only from `accepted_tip`, never reset or force; then `sensor sync` (or `init` the first time); `{schema: lattice.chart_repo_result.v1, project_id, status: current/synced/dirty/diverged/failed, tip, accepted_tip, sensor}` | `dirty` (a real tracked edit) / `diverged`: nothing moved, status says which; the one exit from `dirty` is the interrupted own checkout (see the sync row of the binding table); `failed`: the step and its message; the next sync retries |
 
+## K7 sync survives a power cut (chart-repo-sync-power-loss, 2026-12-30)
+
+Cause: git's default `core.fsync` leaves out loose objects, checked-out files are never fsynced, and `runGit` set
+neither, so a power cut left 0-byte objects and files under a durable HEAD. `git status`, the first step, then failed
+on every later sync.
+
+**Write order.** Each step is durable before the next one starts.
+
+| # | Step | How it is made durable | State after a cut here |
+|---|---|---|---|
+| 1 | fetch | every sync git call runs with `-c core.fsync=all -c core.fsyncMethod=fsync`; then `.git/shallow` (no git component covers it) is fsynced | objects complete or absent; leftovers are `tmp_*` and locks |
+| 2 | marker `refs/lattice/checkout` = tip (only when HEAD ≠ tip) | `update-ref` under the same config | M present, checkout not started |
+| 3 | `checkout -B <branch> <tip>` | index and refs by the same config | M present; files of `accepted_tip..M` may be old, new, partial, empty or missing |
+| 4 | fsync every file the checkout wrote and its directories (Node) | `fsync` | M present, files complete |
+| 5 | save `accepted_tip` = tip | Store `atomicWrite` (already fsyncs) | M = `accepted_tip` |
+| 6 | delete M | `update-ref -d` | clean |
+
+**State x event at the start of a sync** (before today's steps). A = `accepted_tip`, M = the marker, P = the paths that
+differ between A and M (all paths of M when A is null).
+
+| State | Next sync | Next state |
+|---|---|---|
+| a lock of ours (`index`, `HEAD`, `refs/heads/<branch>`, `refs/lattice/checkout`, `shallow`, `config`, `packed-refs` `.lock`) older than 10 min | remove it (a live sync git call lives far shorter) | continue |
+| the same lock, younger | the step that needs it answers `failed` | removed by a sync 10 min later |
+| no M | today's flow | — |
+| M, HEAD not in {unborn, A, M} | someone else moved HEAD: delete M | today's flow (`diverged` / `dirty`) |
+| M, every change is ours | remove the files of P and `.git/index`, `checkout -f -B <branch> M`, steps 4-6 | clean at M, then today's flow |
+| M, a real edit | `dirty`, nothing moved, M kept | ours again once the edit is reverted |
+
+"Every change is ours": (a) no tracked path outside P differs from HEAD in the index or the work tree; (b) each index
+entry in P is A's, M's or absent; (c) each work-tree path in P is absent, equal to A's content, or a prefix of M's
+content after trailing NUL bytes are dropped (empty included). Content is compared as checkout writes it
+(`cat-file --filters`; a symlink by its target; a submodule entry is not read). A path with a `..` or `.git` segment
+is never ours (protection: deleting outside the work tree).
+
+Limits: git older than 2.36 ignores `core.fsync` (behaviour as before). Damage already left by an earlier Lattice
+(0-byte objects) has no marker and is not repaired by this. The interrupted-own-checkout exit through `FETCH_HEAD`
+stays for a checkout an earlier Lattice left.
+
 ## Shapes
 
 - `trees: [{tree_id, tasks: [{plan_key, task_id}], total, finished}]` (agreed with Flora 2026-11-14): connected
