@@ -113,6 +113,45 @@ test('need: one drawing task before the callers, an in-progress caller back to p
   assert.deepEqual(display().find(({ task_id: id }) => id === 'A').sources, ['diagrams-A']);
 });
 
+test('need beside a drawing task done without a set: refused until set or retire, and --new repeats as --join', async (context) => {
+  for (const way of ['set', 'retire']) {
+    const { ok, refused, at, show } = await workspace(context);
+    ok('bot-a', 'todo', 'diagrams', 'need', ...at('A'), '--lane', 'bot-d');
+    const again = ['todo', 'diagrams', 'need', ...at('A'), '--lane', 'bot-d', '--new', 'second'];
+    assert.equal(ok('bot-a', ...again).drawing_task_id, 'diagrams-A-2');
+    const repeated = ok('bot-a', ...again, '--also', 'B');
+    assert.deepEqual([repeated.drawing_task_id, repeated.created, show('B').gaps], ['diagrams-A-2', false, ['diagrams-A-2']]);
+    assert.equal(ok('bot-a', ...again).unchanged, true);
+    for (const id of ['diagrams-A', 'diagrams-A-2']) {
+      ok('bot-d', 'todo', 'start', ...at(id));
+      ok('bot-d', 'todo', 'done', ...at(id), '--message', 'no set');
+    }
+    for (const extra of [['--new', 'third'], [], ['--join', 'diagrams-A']]) {
+      const no = refused('bot-a', 'todo', 'diagrams', 'need', ...at('A'), '--lane', 'bot-d', ...extra);
+      assert.equal(no.code, 'DRAWING_TASK_MISSING_SET');
+      assert.match(no.detail.next_action, /diagrams set .*retire/u);
+      assert.doesNotMatch(no.detail.next_action, /out of --also/u);
+    }
+    // Only the --also task has the gap: leaving it out is a way on; a --join that is no gap never names retire.
+    assert.match(refused('bot-r', 'todo', 'diagrams', 'need', ...at('root'), '--lane', 'bot-d', '--also', 'B')
+      .detail.next_action, /leave B out of --also/u);
+    const join = refused('bot-r', 'todo', 'diagrams', 'need', ...at('root'), '--join', 'diagrams-A');
+    assert.equal(join.code, 'DRAWING_TASK_MISSING_SET');
+    assert.doesNotMatch(join.detail.next_action, /retire|--new/u);
+    for (const id of ['diagrams-A', 'diagrams-A-2']) {
+      if (way === 'set') ok('bot-d', 'todo', 'diagrams', 'set', ...at(id), ...REFS);
+      else ok('bot-r', 'todo', 'retire', ...at(id), '--reason', 'closed without a set');
+    }
+    if (way === 'retire') {
+      const { drawing_task_id: id } = ok('bot-a', ...again);
+      ok('bot-d', 'todo', 'start', ...at(id));
+      ok('bot-d', 'todo', 'diagrams', 'set', ...at(id), ...REFS);
+      ok('bot-d', 'todo', 'done', ...at(id), '--message', 'drawn');
+    }
+    assert.deepEqual([show('A').recorded, show('A').gaps], [true, []]);
+  }
+});
+
 test('need on a plan that records purposes: --also pending tasks join the same revision, a cycle is refused', async (context) => {
   const { ok, refused, at, show, status } = await workspace(context, 'lattice.plan_create_input.v7');
   const need = ok('bot-a', 'todo', 'diagrams', 'need', ...at('A'), '--lane', 'bot-d', '--also', 'B,A');

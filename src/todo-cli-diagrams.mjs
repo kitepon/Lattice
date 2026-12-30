@@ -184,11 +184,28 @@ export async function needDiagrams({ repoRoot, env, planKey, taskId, lane = null
     }
     others.push(other);
   }
+  // Another drawing cannot close the gap a done drawing task left: refused before anything is added.
+  const gapsOf = (id) => facts.of(id).gaps.filter((gap) => facts.status.get(gap) === 'done');
+  const callerGaps = gapsOf(task.task_id);
+  const behind = others.filter((other) => gapsOf(other.task.task_id).length > 0).map((other) => other.task.task_id);
+  const dead = [...new Set([...callerGaps, ...behind.flatMap(gapsOf)])].sort();
+  if (dead.length > 0) {
+    const ways = [`set on it (its lane or the plan's creator): ${dead.map((id) => setCommand(planKey, id)).join(' ; ')}`,
+      ...(callerGaps.length === 0 ? [`leave ${behind.join(', ')} out of --also`] : []),
+      `retire it, which cannot be undone, and call need again: ${dead
+        .map((id) => `lattice todo retire --plan ${planKey} --task ${id} --reason <text>`).join(' ; ')}`];
+    throw refuse('DRAWING_TASK_MISSING_SET', 'drawing_task_missing_set', { ...detail, drawing_tasks: dead,
+      next_action: `${dead.join(', ')} is done without a set, and another drawing task cannot close that. Either ${ways.join('; or ')}` });
+  }
   const open = [...facts.marks.keys()].filter((id) => ['pending', 'in-progress', 'blocked'].includes(facts.status.get(id)));
   let drawing = null; // the drawing task to add
   let target; // the drawing task the callers will wait on
   let finished = false;
-  if (join !== null) {
+  // The same `--new` again (a lost answer) joins the drawing task the caller already waits on.
+  const repeated = join === null && reason !== null
+    ? facts.of(task.task_id).gaps.find((id) => open.includes(id) && facts.marks.get(id).reason === reason) : undefined;
+  if (repeated !== undefined) target = repeated;
+  else if (join !== null) {
     const joined = selectTask(store, planKey, join);
     target = joined.task.task_id;
     if (!facts.marks.has(target)) {
@@ -202,7 +219,8 @@ export async function needDiagrams({ repoRoot, env, planKey, taskId, lane = null
     finished = joined.status === 'done';
     if (finished && !facts.records.has(target)) {
       throw refuse('DRAWING_TASK_MISSING_SET', 'drawing_task_missing_set', { ...detail, join: target,
-        next_action: `${setCommand(planKey, target)}, or need --new <reason>` });
+        next_action: `${setCommand(planKey, target)}, or need without --join ${target}`
+          + (open.length > 0 ? ' and with --new <reason>' : '') });
     }
   } else {
     if (open.length > 0 && reason === null) {
