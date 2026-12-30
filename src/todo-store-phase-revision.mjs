@@ -1,7 +1,7 @@
 // Store phase revision: phase V3 revision and phase revision under operation.
 // Part of the Store split (Issue #350); src/todo-store.mjs re-exports the public surface.
 import { fsyncDirectory } from './fs-dir-sync.mjs';
-import { canonicalizeTodoArtifact, digestTodoArtifact, todoSelfDigest, validateTodoManifest } from './todo-contracts.mjs';
+import { exactRecord, canonicalizeTodoArtifact, digestTodoArtifact, todoSelfDigest, validateTodoManifest } from './todo-contracts.mjs';
 import { todoLegacyReconciliationDigest, validatePhaseTodoRevision } from './todo-revision.mjs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -244,7 +244,9 @@ async function applyPhaseTodoRevisionUnderOperation(options) {
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
   const revision = options.revision;
   if (!validatePhaseTodoRevision(revision)) fail('REVISION_INVALID', 'phase_revision_schema_or_digest_invalid');
+  const addedDiagramMarks = options.addedDiagramMarks ?? [];
   if (revision.schema === 'lattice.phase_todo_revision.v3') {
+    if (addedDiagramMarks.length > 0) fail('REVISION_INVALID', 'added_diagram_marks_unsupported');
     return applyPhaseTodoRevisionV3(options, revision, repoRoot);
   }
   return withLock(repoRoot, async () => {
@@ -273,7 +275,15 @@ async function applyPhaseTodoRevisionUnderOperation(options) {
     const base = `${STORE_ROOT_REF}/plans/${revision.plan_key}/${revision.desired_plan.plan_version}`;
     const revisionRef = `${base}/revision.json`; const planRef = `${base}/plan.json`;
     const journalRef = `${base}/journal/active.jsonl`; const snapshotRef = `${base}/snapshot.json`;
-    const carriedChain = carriedPlanScopedChain(store, previous, revision.desired_plan, journalRef, stateMigration);
+    // todo diagrams: a mark rides only on a task this revision adds, so it appears with the same manifest switch.
+    const kept = new Set([...previous.plan.tasks.map(({ task_id: id }) => id),
+      ...stateMigration.map(({ to_task_id: id }) => id)]);
+    const added = new Set(revision.desired_plan.tasks.map(({ task_id: id }) => id).filter((id) => !kept.has(id)));
+    if (!addedDiagramMarks.every((mark) => exactRecord(mark, ['task_id', 'reason']) && added.delete(mark.task_id))) {
+      fail('REVISION_INVALID', 'added_diagram_marks_invalid');
+    }
+    const carriedChain = carriedPlanScopedChain(store, previous, revision.desired_plan, journalRef, stateMigration,
+      { marks: addedDiagramMarks, actor: options.actor, recorded_at: options.recordedAt, provenance: options.provenance ?? null });
     const prospective = store.members.map((member) => member === previous
       ? { ...member, plan: revision.desired_plan, plan_scoped: carriedChain } : member);
     validateMergedGraph(prospective);

@@ -254,6 +254,22 @@ export function projectTodoScheduleConnections(events) {
 }
 
 /**
+ * todo diagrams (dfd-task-diagrams): one plan chain's latest set per task and the drawing marks, keyed by task id. Pure.
+ * Which task is a source, recorded or branched is Plan's rule, not the Store's.
+ */
+export function projectTodoTaskDiagrams(events) {
+  const records = new Map();
+  const marks = new Map();
+  for (const event of events ?? []) {
+    if (event.kind !== 'diagrams_recorded' && event.kind !== 'diagrams_needed') continue;
+    const { task_id: taskId, ...payload } = event.payload;
+    (event.kind === 'diagrams_recorded' ? records : marks).set(taskId, { ...payload, actor: event.actor,
+      recorded_at: event.recorded_at, provenance: event.provenance, event_digest: event.event_digest });
+  }
+  return { records, marks };
+}
+
+/**
  * n2 (Snow White, dfd-connect.md "JSON contract"): the digest of a target task's content as its chart reads it now, over
  * `{title, done_condition, lane, split: {children, function_split}}`: `children` = the sorted ids of the plan's tasks whose
  * `parent_task_id` is the target (what `todo split` extracts), `function_split` = the plan task's mark or null.

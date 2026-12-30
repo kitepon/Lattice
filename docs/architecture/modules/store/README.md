@@ -17,4 +17,5 @@ Diagrams and contracts (canonical, one per role):
 | Function split record | [dfd-store-split.md](../../dfd-store-split.md) |
 | Notes | [dfd-store-notes.md](../../dfd-store-notes.md) |
 | Relations | [dfd-store-relations.md](../../dfd-store-relations.md) |
+| Diagrams of a task (Store part) | [dfd-task-diagrams.md](../../dfd-task-diagrams.md) |
 | Newer schema values | [dfd-store-newer-value.md](../../dfd-store-newer-value.md) |
