@@ -3,12 +3,13 @@
 import { sha256Bytes } from './hash-chain.mjs';
 import { LOCK_WAIT_MS, StoreLockError, withStoreLock } from './store-lock.mjs';
 import { TODO_LIMITS, TODO_NOTE_EVENT_SCHEMA, TODO_PLAN_SCOPED_EVENT_KINDS, exactRecord, validateTodoNoteEvent, todoSelfDigest, validateTodoEvent } from './todo-contracts.mjs';
-import { isPhaseTodoPlanSchema, projectTodoCrossPlanDependencies, projectTodoScheduleConnections } from './todo-store-view.mjs';
+import { isPhaseTodoPlanSchema, projectTodoCrossPlanDependencies, projectTodoScheduleConnections, projectTodoTaskDiagrams } from './todo-store-view.mjs';
 import { lstat, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { CROSS_PLAN_RECOVERY_CLAIMS_REF, MANIFEST_REF, STORE_LOCK_HELD, STORE_ROOT_REF, TodoStoreError, atomicWrite, fail, failUninitialized, protocolStage, requireWriter, canonicalRepoRoot, resolveCanonicalTaskId } from './todo-store-base.mjs';
 import { mergedTaskKey, structuralEvidenceVerifier, structuralImportSourceVerifier } from './todo-store-evidence.mjs';
 import { crossPlanDependencyTask, validateMergedGraph } from './todo-store-graph.mjs';
+import { isDeepStrictEqual } from 'node:util';
 import { PLAN_SCOPED_SEALED_DIRECTORY, canonicalLine, ensurePlanScopedBuffers, planScopedJournalRef } from './todo-store-journal.mjs';
 import { appendTodoNote } from './todo-note-store.mjs';
 import { assertTodoPlanNotArchived, recoverTodoArchive } from './todo-store-archive.mjs';
@@ -306,6 +307,28 @@ function validateConnectionTransition(member, event) {
   return entry.state === 'settled' ? { unchanged: true, target_event_digest: digest } : null;
 }
 
+/**
+ * todo diagrams: Plan's `validateProspectiveEvent` judges the holder and the plan version under this lock. An identical
+ * latest set (or mark) appends nothing. No operation effect kind covers these, so a caller passes no `operation`.
+ */
+async function appendDiagramEvent({ repoRoot, store, member, assertHeld, options, event }) {
+  const taskId = resolveCanonicalTaskId(member.plan, event.payload.task_id);
+  const input = { ...event, payload: { ...event.payload, task_id: taskId },
+    recorded_at: event.recorded_at ?? new Date().toISOString() };
+  const validation = options.validateProspectiveEvent({ store, member, event: input });
+  if (validation?.ok === false) {
+    const { reason, ...detail } = validation.detail;
+    fail(validation.code, reason, detail);
+  }
+  const { records, marks } = projectTodoTaskDiagrams(member.plan_scoped?.events);
+  const latest = (input.kind === 'diagrams_recorded' ? records : marks).get(taskId);
+  const { task_id: _taskId, ...payload } = input.payload;
+  if (latest !== undefined && Object.entries(payload).every(([key, value]) => isDeepStrictEqual(latest[key], value))) {
+    return { unchanged: true, target_event_digest: latest.event_digest };
+  }
+  return appendPlanScopedEvent({ repoRoot, member, assertHeld, options, input });
+}
+
 const CONNECTION_REMOVE_REASONS = new Set(['target_retired', 'target_removed', 'target_content_changed', 'target_reopened']);
 const connectionRefOk = (ref) => ['project_id', 'plan_key', 'task_id'].every((key) => typeof ref?.[key] === 'string' && ref[key] !== '');
 
@@ -435,6 +458,10 @@ async function appendTodoEventUnderOperation(options) {
         ? { ...options.event, payload: { ...options.event.payload,
           task_id: resolveCanonicalTaskId(member.plan, options.event.payload.task_id) } }
         : options.event;
+      if (event.kind === 'diagrams_recorded' || event.kind === 'diagrams_needed') {
+        return { cross_plan_repairs: store.cross_plan_repairs, ...await appendDiagramEvent({
+          repoRoot, store, member, assertHeld, options, event }) };
+      }
       const unchanged = validateConnectionTransition(member, event);
       if (unchanged !== null) return { cross_plan_repairs: store.cross_plan_repairs, ...unchanged };
       return { cross_plan_repairs: store.cross_plan_repairs, ...await appendPlanScopedEvent({
@@ -623,9 +650,10 @@ async function appendPlanScopedEvent({ repoRoot, member, input, assertHeld, opti
  * removed endpoint, a self edge or a duplicate after mapping drops the edge; any other `from` stays as recorded (its
  * own plan's revision is the u03 repair's, another chart's is Plan's). Actor, time and provenance stay the
  * connection's, so the bytes depend only on the predecessor chain and the successor and a resumed transaction rebuilds
- * them. Coordination declarations are not copied (read-time inheritance, a35).
+ * them. The latest diagram set and mark of each kept task travel the same way; `addedMarks`
+ * (`{marks: [{task_id, reason}], actor, recorded_at, provenance}`) marks the tasks this revision adds. Coordination declarations are not copied (read-time inheritance, a35).
  */
-export function carriedPlanScopedChain(store, previous, plan, journalRef, taskMigration) {
+export function carriedPlanScopedChain(store, previous, plan, journalRef, taskMigration, addedMarks = null) {
   // s1: an edge the Store ended (settled / removed) is not carried, as for a schedule 接続: it must not block again.
   const live = new Set(projectTodoCrossPlanDependencies(store.members).filter(({ resolution }) => resolution === null)
     .map(({ event_digest: digest }) => digest));
@@ -665,6 +693,19 @@ export function carriedPlanScopedChain(store, previous, plan, journalRef, taskMi
     pushPlanScopedEvent(successor.plan_scoped, buildPlanScopedEvent(successor, { kind: 'connection_added',
       actor: entry.actor, recorded_at: entry.since, provenance: entry.provenance,
       payload: { task_id: taskId, to: { kind: 'schedule', id: entry.ref }, reason: entry.reason } }));
+  }
+  const push = (input) => pushPlanScopedEvent(successor.plan_scoped, buildPlanScopedEvent(successor, input));
+  const { records, marks } = projectTodoTaskDiagrams(previous.plan_scoped?.events);
+  for (const [kind, entries] of [['diagrams_needed', marks], ['diagrams_recorded', records]]) {
+    for (const [oldId, { actor, recorded_at: recordedAt, provenance, event_digest: _digest, ...payload }] of entries) {
+      const taskId = ids.get(oldId);
+      if (taskId === undefined || taskId === 'removed') continue;
+      push({ kind, actor, recorded_at: recordedAt, provenance, payload: { task_id: taskId, ...payload } });
+    }
+  }
+  for (const { task_id: taskId, reason } of addedMarks?.marks ?? []) {
+    push({ kind: 'diagrams_needed', actor: addedMarks.actor, recorded_at: addedMarks.recorded_at,
+      provenance: addedMarks.provenance, payload: { task_id: taskId, reason } });
   }
   return successor.plan_scoped;
 }

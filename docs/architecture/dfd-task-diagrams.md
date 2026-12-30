@@ -125,6 +125,9 @@ the schema is that chain's own `lattice.todo_event.v3` on every plan version.
   unbound plans alike, and `carriedPlanScopedChain` appends them, so the task and its mark appear with the same manifest switch.
 - An identical `set` again answers `unchanged` and appends nothing.
 - The plan-scoped head already enters `todo display source`, so a host sees each change.
+- Store ports: `appendTodoEvent` with `diagrams_recorded` (Plan's `validateProspectiveEvent` runs under the write lock; identical
+  set = `{unchanged, target_event_digest}`; no `operation`), `applyPhaseTodoRevision({addedDiagramMarks})` (tasks new in the
+  desired plan; refused otherwise and on revision v3), `projectTodoTaskDiagrams(events)` -> `{records, marks}` by task id.
 
 ## The caller in `need`
 

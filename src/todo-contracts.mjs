@@ -22,12 +22,15 @@ export const TODO_EVENT_KINDS = Object.freeze([
   // 接続(他条件に接続): a task waits on a BellTeam schedule outside its own chart. Plan-scoped like the
   // dependency ledger; removed/resolved point at the connection_added digest and each add has at most one end.
   'connection_added', 'connection_removed', 'connection_resolved',
+  // todo diagrams (dfd-task-diagrams): a task's verified set of three diagrams, and the mark of a drawing task.
+  'diagrams_recorded', 'diagrams_needed',
 ]);
 
 /** planへ帰属し、taskにもPhaseにも属さないevent kind。 */
 export const TODO_PLAN_SCOPED_EVENT_KINDS = Object.freeze([
   'coordination_mode', 'cross_plan_dependency', 'cross_plan_dependency_removed',
   'connection_added', 'connection_removed', 'connection_resolved',
+  'diagrams_recorded', 'diagrams_needed',
 ]);
 
 /** The schedule id is opaque to Lattice: printable ASCII without spaces. */
@@ -287,6 +290,11 @@ const nullableDigest = (value) => value === null || isTodoDigest(value);
 export const isTodoDoneMessage = (value) => exactRecord(value, ['message']) && typeof value.message === 'string'
   && value.message.trim().length > 0 && Buffer.byteLength(value.message) <= TODO_LIMITS.noteBodyBytes;
 const nullableText = (value) => value === null || (typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= 16_384);
+/** One verified diagram section: `blob` is the file's Git object id. Which repositories are allowed is the verifier's (Plan's). */
+const diagramReference = (value) => exactRecord(value, ['repository', 'commit', 'path', 'heading', 'blob'])
+  && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(value.repository) && /^[0-9a-f]{40}$/u.test(value.commit)
+  && isTodoRef(value.path) && value.heading !== null && nullableText(value.heading)
+  && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(value.blob);
 /** 設計メモの拒否理由を、本文をerrorへ複製せずAIが訂正できる形で返す。 */
 export function explainTodoDesignMemo(value) {
   const expected = {
@@ -696,6 +704,13 @@ function validPayload(event) {
   if (event.kind === 'connection_resolved') {
     return exactRecord(payload, ['target_event_digest', 'evidence']) && isTodoDigest(payload.target_event_digest)
       && nullableText(payload.evidence) && payload.evidence !== null;
+  }
+  if (event.kind === 'diagrams_recorded') {
+    return exactRecord(payload, ['task_id', 'function', 'data_flow', 'state']) && isTodoIdentifier(payload.task_id)
+      && diagramReference(payload.function) && diagramReference(payload.data_flow) && diagramReference(payload.state);
+  }
+  if (event.kind === 'diagrams_needed') {
+    return exactRecord(payload, ['task_id', 'reason']) && isTodoIdentifier(payload.task_id) && nullableText(payload.reason);
   }
   // rebind: plan改訂でcarryされたin-progress ToDoへ、現plan_versionの明示的start束縛を積み直す
   // （runtime intakeはliteral startだけを束縛に使い、carryを推定しない。ADR 0191）
