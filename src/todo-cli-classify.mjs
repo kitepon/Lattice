@@ -39,6 +39,7 @@ export function writesTodoStore(argv) {
     case 'seam-proposal': return ['compile', 'apply', 'land'].includes(second);
     case 'dependency': return ['connect', 'disconnect'].includes(second);
     case 'predecessor': return ['add', 'remove'].includes(second);
+    case 'diagrams': return ['set', 'need'].includes(second);
     case 'connect': return second === 'condition' && ['add', 'remove', 'resolve'].includes(argv[2]);
     case 'phase': return second !== 'status';
     case 'start': case 'retract': case 'cause': case 'block': case 'unblock': case 'retire': case 'done':
@@ -64,6 +65,7 @@ export async function settleRelations({ repoRoot, planKey }) {
 
 /** g4: the todo commands that write a new plan version (the plan revise command carries on its own in bin/lattice.mjs). */
 export function revisesPlan(argv) {
+  if (argv[0] === 'diagrams') return argv[1] === 'need';
   return ['add', 'update', 'revise', 'revise-phase', 'revise-set', 'split', 'dependency', 'predecessor'].includes(argv[0])
     && !(argv[0] === 'dependency' && !['connect', 'disconnect'].includes(argv[1]))
     && !(argv[0] === 'predecessor' && !['add', 'remove'].includes(argv[1]));

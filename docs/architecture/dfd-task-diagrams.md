@@ -1,6 +1,6 @@
 # Data flow: the diagrams of a task (`todo diagrams`, 2026-12-31)
 
-Status: design, audited 2026-12-31. No code yet. Host contract: BellTeam "no code without the diagrams of its goal"
+Status: design, audited 2026-12-31. Host contract: BellTeam "no code without the diagrams of its goal"
 (audited 2026-12-31). Lattice records and checks; it never refuses a start, an edit or a done because diagrams are missing.
 The host decides what a missing set means. Roles: [function map](function-map.md). Plan module: [module](modules/plan/README.md).
 
@@ -93,6 +93,7 @@ The set of a task. "Recorded" and "waiting" are derived from the chain and the e
 | none | `need --join <drawing task>` | open drawing task | waiting | edges only; an in-progress caller goes back to pending, as with a new one |
 | none | `need --join <drawing task>` | drawing task is done and has a set | recorded | edges only; the caller keeps its start |
 | none | `need --join <task>` | not a drawing task, retired, or done without a set | none | `NOT_A_DRAWING_TASK`, `DRAWING_TASK_RETIRED`, `DRAWING_TASK_MISSING_SET` (names `set` on it, or `need --new`) |
+| any | `need` for a drawing task itself | | same | `TODO_TRANSITION_REFUSED` (`diagrams_need_on_drawing_task`), names `set` |
 | waiting | drawing task records its set and is done | | recorded | inherited through the edge |
 | waiting | drawing task is done without a set | | none | its `done` succeeds and says `diagrams_missing` with the `set` command; its lane may still `set` |
 | waiting | drawing task is retired | | none | `need` or `set` again |
@@ -207,7 +208,7 @@ The machine does not judge whether a diagram is right, current or about this goa
 |---|---|---|
 | Kinds, validators, projection of records and marks, carry, marks in the revision API, `diagrams` passed through the compact view | Store (Ludmilla) | `todo-contracts.mjs` (agreed with Alice), `todo-store-write.mjs`, `todo-store-view.mjs`, `todo-store-revision.mjs`, `todo-store-phase-revision.mjs` |
 | Verifier, fetch | Plan (Alice) | new `diagram-check.mjs`, `diagram-store.mjs`; `bin/lattice.mjs`, `scripts/verify-cli-surface.mjs` |
-| Source and branched rule, commands, start option, done notice, display field, help, seat contract | Plan (Alice) | new `todo-diagrams.mjs`, `todo-cli-diagrams.mjs`; `todo-cli.mjs`, `todo-cli-flags.mjs`, `todo-cli-classify.mjs`, `todo-cli-start.mjs`, `todo-cli-mutate.mjs`, `todo-cli-display.mjs`, `plan-revise.mjs`, `cli-help.mjs`, `seat-contract.md`, Plan's `module.json` |
+| Source and branched rule, commands, start option, done notice, display field, help, seat contract | Plan (Alice) | new `todo-diagrams.mjs`, `todo-cli-diagrams.mjs`; `todo-cli.mjs`, `todo-cli-flags.mjs`, `todo-cli-classify.mjs`, `todo-cli-start.mjs`, `todo-cli-mutate.mjs`, `todo-cli-display.mjs`, `todo-cli-read.mjs`, `plan-revise.mjs`, `cli-help.mjs`, `seat-contract.md`, Plan's `module.json` |
 
 Acceptance: the published 0.140.2 reads a chart holding both events as `newer_lattice_value`; a chart without them keeps every
 byte and every result except the additive display field.

@@ -7,7 +7,7 @@ export const TODO_COMMAND_NAMES = Object.freeze([
   'status', 'show', 'note', 'bindings', 'display', 'independence', 'structure', 'seam-profile', 'seam-proposal',
   'verify', 'repair-eol', 'snapshot', 'gantt', 'dashboard', 'phase', 'migrate', 'start', 'block',
   'unblock', 'retire', 'done', 'reopen', 'update', 'split', 'revise', 'revise-phase', 'revise-set',
-  'retract', 'cause', 'dependency', 'predecessor', 'connect', 'add', 'notice', 'wait', 'blockers', 'waiters', 'waits', 'compact', 'function-split', 'archive',
+  'retract', 'cause', 'diagrams', 'dependency', 'predecessor', 'connect', 'add', 'notice', 'wait', 'blockers', 'waiters', 'waits', 'compact', 'function-split', 'archive',
 ]);
 
 export const DONE_FLAG_SPEC = Object.freeze({
@@ -35,11 +35,15 @@ const CONNECT_FLAG_SPEC = Object.freeze({ known: ['plan', 'task', 'to', 'reason'
 // a18: one spec per write command is both its parser and the explanation of its refusal.
 export const TODO_FLAG_SPECS = Object.freeze({
   start: Object.freeze({
-    known: ['plan', 'task', 'parallel-frontier', 'override-reason', 'serial-confirmed', 'rebind', 'reason'],
+    known: ['plan', 'task', 'parallel-frontier', 'override-reason', 'serial-confirmed', 'rebind', 'reason',
+      'function', 'data-flow', 'state'],
     required: ['plan', 'task'],
     booleans: ['parallel-frontier', 'serial-confirmed', 'rebind'],
   }),
   done: DONE_FLAG_SPEC,
+  'diagrams set': Object.freeze({ known: ['plan', 'task', 'function', 'data-flow', 'state', 'json'], required: ['plan', 'task'], booleans: ['json'] }),
+  'diagrams need': Object.freeze({ known: ['plan', 'task', 'lane', 'also', 'join', 'new', 'json'], required: ['plan', 'task'], booleans: ['json'] }),
+  'diagrams show': Object.freeze({ known: ['plan', 'task', 'json'], required: ['plan', 'task'], booleans: ['json'] }),
   block: REASON_FLAG_SPEC,
   retire: REASON_FLAG_SPEC,
   update: UPDATE_FLAG_SPEC,
@@ -95,13 +99,14 @@ export const WITNESS_TEMPLATE_FLAG_SPEC = Object.freeze({
 
 // a28: command groups, their subcommands and the one a refusal shows as the example.
 const TODO_SUBCOMMANDS = Object.freeze({
+  diagrams: { names: ['set', 'need', 'show'], example: 'set' },
   dependency: { names: ['connect', 'disconnect'], example: 'connect' },
   predecessor: { names: ['add', 'remove'], example: 'add' },
   connect: { names: ['condition', 'priority'], example: 'priority' },
   phase: { names: ['status', 'review', 'accept', 'reject', 'reopen', 'close-unaudited', 'baseline'], example: 'review' },
 });
 
-const GROUP_COMMANDS = ['dependency', 'predecessor', 'connect', 'phase', 'independence', 'note', 'structure', 'function-split', 'archive'];
+const GROUP_COMMANDS = ['diagrams', 'dependency', 'predecessor', 'connect', 'phase', 'independence', 'note', 'structure', 'function-split', 'archive'];
 
 const IDENTIFIER_FLAGS = ['plan', 'task', 'phase', 'from-plan', 'from-task', 'to-plan', 'to-task'];
 

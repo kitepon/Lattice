@@ -10,6 +10,7 @@ import { closedDisplayHistory, compactDisplayStore, decodeHistoryCursor, openDis
 import { splitLabels } from './todo-split-labels.mjs';
 import { TODO_FLAG_SPECS } from './todo-cli-flags.mjs';
 import { waitersFields } from './todo-cli-waiters.mjs';
+import { displayDiagrams } from './todo-diagrams.mjs';
 
 /**
  * xchart: the display envelope plus `external_tasks`, so a host computing readiness from it sees other charts too;
@@ -18,7 +19,8 @@ import { waitersFields } from './todo-cli-waiters.mjs';
 export async function displayRead(repoRoot, env, { compact = false, open = false } = {}) {
   const display = await readTodoStoreForDisplay({ repoRoot });
   const externalTasks = display.store ? (await readTodoExternalTasks(display.store, env)).external_tasks : [];
-  const result = { schema: 'lattice.todo_display_read_result.v1', ...display, external_tasks: externalTasks,
+  const result = { schema: 'lattice.todo_display_read_result.v1', ...display,
+    ...(display.store ? { store: await withDiagrams(display.store) } : {}), external_tasks: externalTasks,
     trees: display.store ? projectTodoTrees(display.store) : [],
     ...(display.store && splitLabels(display.store).length > 0 ? { labels: splitLabels(display.store) } : {}),
     connections: display.store ? await displayConnections(repoRoot, { ...display.store, external_tasks: externalTasks }) : [],
@@ -37,6 +39,14 @@ export async function displayRead(repoRoot, env, { compact = false, open = false
   // oldest-goal focus: additive fields, so the open result schema string (Store) stays v2.
   return withArchive(openDisplayResult({ ...light, next_ready: status?.next_ready ?? null,
     focus_plan_key: status?.focus_plan_key ?? null, focus_goal_card_ids: status?.focus_goal_card_ids ?? [], focus_tree_card_ids: status?.focus_tree_card_ids ?? [] }), past);
+}
+
+/** todo diagrams: `member.diagrams` for the open tasks of each verified member (a raw unverified one has no journal). */
+async function withDiagrams(store) {
+  const { lightRevisionExpresses } = await import('./plan-revise.mjs'); // dynamic: plan-revise reads through this module
+  const verified = store.members.filter((member) => member.journal !== undefined);
+  return { ...store, members: store.members.map((member) => (member.journal === undefined ? member
+    : { ...member, diagrams: displayDiagrams({ member, members: verified, branching: lightRevisionExpresses(member) }) })) };
 }
 
 async function archiveSummary(repoRoot) {
