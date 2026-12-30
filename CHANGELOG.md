@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.140.1 — 2026-12-30
+
+A removed predecessor no longer leaves its requirement behind ([dfd-plan-revise.md](docs/architecture/dfd-plan-revise.md#dropped-requirements)). No Store schema or exit-code change.
+
+- **Fix:** in a plan with a feature chain, `todo predecessor remove` dropped the edge, but the downstream task still listed the removed task's result as required, and nothing could clear it afterwards. `todo predecessor remove` and `plan revise` now drop the requirement in the same revision, unless another edge or a join from the same task still feeds it. Recorded state is kept: a finished task stays finished with its evidence.
+- **Clearing old leftovers:** run `lattice todo predecessor remove --plan <key> --task <id> --after <plan>/<task> --reason <text>` once more for the removed edge. It works when that task is retired or no longer in the plan. An archived plan is refused and stays as it is.
+- **What was dropped is shown:** the result lists `dropped_requirements` and the plan note names them. Adding the edge back does not bring a requirement back; publish the finished chain with `plan backchain --input` for that.
+- **Guidance:** `todo retire` names the command that also drops the requirement, `unlink_edge_missing` points to it, and `plan backchain --template` shows the `unlink` and `existing` step shapes.
+
 ## 0.140.0 — 2026-12-30
 
 A finished plan can leave the disk and come back: four commands over one archived plan ([dfd-store-offload.md](docs/architecture/dfd-store-offload.md)). Nothing runs by itself, and a chart where none of them is used keeps the same files. Upgrade every seat to 0.140.0 before a host calls `todo archive remove`: earlier versions refuse the `archive.json` it writes as made by a newer Lattice.
