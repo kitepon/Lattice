@@ -92,10 +92,12 @@ The set of a task. "Recorded" and "waiting" are derived from the chain and the e
 | none | `need --new <reason>` | | waiting | as the first `need`; the reason is kept in the mark |
 | none | `need --join <drawing task>` | open drawing task | waiting | edges only; an in-progress caller goes back to pending, as with a new one |
 | none | `need --join <drawing task>` | drawing task is done and has a set | recorded | edges only; the caller keeps its start |
-| none | `need --join <task>` | not a drawing task, retired, or done without a set | none | `NOT_A_DRAWING_TASK`, `DRAWING_TASK_RETIRED`, `DRAWING_TASK_MISSING_SET` (names `set` on it, or `need --new`) |
+| none | `need --join <task>` | not a drawing task, retired, or done without a set | none | `NOT_A_DRAWING_TASK`, `DRAWING_TASK_RETIRED`, `DRAWING_TASK_MISSING_SET` (as in the next row) |
+| none | `need` in every form | a gap of the caller or of an `--also` task is a done drawing task: another drawing could not close that gap | none | `DRAWING_TASK_MISSING_SET`, lists them and names both ways on: `set` on it (its lane or the plan's creator), or `todo retire` it and call `need` again |
+| waiting | `need --new <reason>` again | the caller already waits on an open drawing task marked with the same reason | waiting | `unchanged`, so a call whose answer was lost can be repeated |
 | any | `need` for a drawing task itself | | same | `TODO_TRANSITION_REFUSED` (`diagrams_need_on_drawing_task`), names `set` |
 | waiting | drawing task records its set and is done | | recorded | inherited through the edge |
-| waiting | drawing task is done without a set | | none | its `done` succeeds and says `diagrams_missing` with the `set` command; its lane may still `set` |
+| waiting | drawing task is done without a set | | none | its `done` succeeds and says `diagrams_missing` with the `set` command; its lane or the plan's creator may still `set`, or it is retired and `need` called again |
 | waiting | drawing task is retired | | none | `need` or `set` again |
 | waiting | drawing task is retracted | | waiting | its lane is offered it again |
 | recorded | `set` again on the source | caller is the holder or lane of the source task or the creator of the plan; any state except retired | recorded | the latest event counts for every branch; the earlier one stays in the journal |
@@ -171,7 +173,7 @@ The machine does not judge whether a diagram is right, current or about this goa
 
 | Step | Input | Output | Failure |
 |---|---|---|---|
-| Listing | `LATTICE_DIAGRAM_STORES` (root directory) and `LATTICE_DIAGRAM_REPOS` (`owner/repo`, comma-separated), both from the host's environment; a seat cannot pass either | the list for V2 | root unset = standalone: the only repository is the chart's own Git repository (`repo` of `chart.json`, else `remote.origin.url`) with its `refs/remotes/origin/*`, and nothing is fetched |
+| Listing | `LATTICE_DIAGRAM_STORES` (root directory) and `LATTICE_DIAGRAM_REPOS` (`owner/repo`, comma-separated), both from the host's environment; a seat cannot pass either | the list for V2 | root unset = standalone: the only repository is the chart's own Git repository (`repo` of `chart.json`, else `remote.origin.url`) with its `refs/remotes/origin/*`, and nothing is fetched; without `refs/remotes/origin/HEAD` a reference must name its commit |
 | `lattice diagrams fetch --repo <owner/repo> [--limit-seconds <n>] --json` | a listed repository; the credential, if any, comes only through Git's own environment | bare store `<root>/<owner>/<repo>.git`, made on first use; refspec `+refs/heads/*:refs/remotes/origin/*`, `--prune --no-tags`; origin's default branch kept as `refs/remotes/origin/HEAD` | `DIAGRAM_UNREADABLE` (unreachable, time limit: call again), `DIAGRAM_REPO_AUTH_FAILED` (host setting), `DIAGRAM_REPO_NOT_LISTED` |
 
 - The first fetch takes the whole history; the host runs it when it lists the repository, with its own limit. Later ones default to 25 s.
