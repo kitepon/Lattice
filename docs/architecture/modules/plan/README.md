@@ -5,6 +5,7 @@ Owner: Plan (Alice, `bot-97f2d937`). Sources and ports are listed in [module.jso
 | Role | Diagram |
 |---|---|
 | Plan creation and authoring | [dfd-plan-create.md](../../dfd-plan-create.md) |
+| Code chart repo sync (K7), across a power cut | [dfd-charts-read.md](../../dfd-charts-read.md#k7-sync-survives-a-power-cut-chart-repo-sync-power-loss-2026-12-30) |
 | Task start | [dfd-todo-start.md](../../dfd-todo-start.md) |
 | Function split | [dfd-function-split.md](../../dfd-function-split.md) |
 | Startable notices | [dfd-done-notice.md](../../dfd-done-notice.md) |

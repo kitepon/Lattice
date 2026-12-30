@@ -65,7 +65,7 @@ silently:
 | K4 migration (a102, once per chart) | old `.bellteam-chart.json` | `chart set [--name <old name>] --created-by <old createdBy>`: `--name` only when the sidecar has a name (a nameless chart keeps its null name); `--created-by` applies only while `created_by` is null (`unchanged: true` otherwise); then BellTeam deletes the sidecar | Re-running is harmless (`unchanged: true`) |
 | K5 creation | K8 repoRoot missing | the first Store-creating command (`plan create`, `chart set`, and `plan backchain --draft|--input` of a new-plan draft with a `final` goal task, [plan draft](dfd-plan-draft.md)) makes the dir (mode 0700) and `git init`; read commands on a missing chart do not create it | On failure the command removes only a dir it created in this run; a path that is a symlink or not a dir is refused `CHART_PATH_INVALID` (named protection: writes outside the root) and nothing is written |
 | K7 `lattice chart repo bind --url <url> --branch <branch>` | K8 chart | records the binding in `.lattice/chart.json` (`repo: {url, branch, accepted_tip}`) | Invalid url/branch: refused with next_action |
-| K7 `lattice chart repo sync --json` | binding, chart work tree | depth-1 fetch only while the chart has no HEAD, later fetches without `--depth`; fast-forward only from `accepted_tip`, never reset or force; then `sensor sync` (or `init` the first time); `{schema: lattice.chart_repo_result.v1, project_id, status: current/synced/dirty/diverged/failed, tip, accepted_tip, sensor}` | `dirty` (a real tracked edit) / `diverged`: nothing moved, status says which; the one exit from `dirty` is the interrupted own checkout (see the sync row of the binding table); `failed`: the step and its message; the next sync retries |
+| K7 `lattice chart repo sync --json` | binding, chart work tree | depth-1 fetch only while the chart has no HEAD, later fetches without `--depth`; fast-forward only from `accepted_tip`, never reset or force (the one forced checkout finishes our own cut-off one, [across a power cut](#k7-sync-survives-a-power-cut-chart-repo-sync-power-loss-2026-12-30)); then `sensor sync` (or `init` the first time); `{schema: lattice.chart_repo_result.v1, project_id, status: current/synced/dirty/diverged/failed, tip, accepted_tip, sensor}` | `dirty` (a real tracked edit) / `diverged`: nothing moved, status says which; the one exit from `dirty` is the interrupted own checkout (see the sync row of the binding table); `failed`: the step and its message; the next sync retries |
 
 ## K7 sync survives a power cut (chart-repo-sync-power-loss, 2026-12-30)
 
@@ -90,21 +90,36 @@ differ between A and M (all paths of M when A is null).
 | State | Next sync | Next state |
 |---|---|---|
 | a lock of ours (`index`, `HEAD`, `refs/heads/<branch>`, `refs/lattice/checkout`, `shallow`, `config`, `packed-refs` `.lock`) older than 10 min | remove it (a live sync git call lives far shorter) | continue |
-| the same lock, younger | the step that needs it answers `failed` | removed by a sync 10 min later |
+| M and any of those locks, younger | `failed` (step `lock`); nothing read further, removed or checked out (a git child of a killed sync may still be writing) | a sync 10 min later removes the lock |
+| no M, a younger lock | the step that needs it answers `failed` | the same |
 | no M | today's flow | — |
+| no M, but HEAD = A and the index and work tree equal `FETCH_HEAD`, a descendant (a checkout an earlier Lattice left) | set M = `FETCH_HEAD`, then the M rows | M |
+| M = A | the checkout had finished: delete M | today's flow |
 | M, HEAD not in {unborn, A, M} | someone else moved HEAD: delete M | today's flow (`diverged` / `dirty`) |
-| M, every change is ours | remove the files of P and `.git/index`, `checkout -f -B <branch> M`, steps 4-6 | clean at M, then today's flow |
-| M, a real edit | `dirty`, nothing moved, M kept | ours again once the edit is reverted |
+| M, every change is ours | remove the files of P (the index stays), `checkout -f -B <branch> M`, steps 4-6 | clean at M, then today's flow |
+| M, a real tracked edit | `dirty`, nothing moved, M kept | ours again once the edit is reverted |
+| M, an untracked path where the checkout would write | `failed` (step `checkout`, the path named), nothing moved, M kept | ours again once it is moved away |
+
+Every row is re-enterable: a cut or failure inside recovery leaves M, the index, and files that are old, new or absent,
+which the next sync judges again. One sync runs per chart at a time (the host's duty: steps 4-6 hold no git lock).
+A = `accepted_tip`, else `refs/remotes/origin/<branch>` (the baseline the sync already uses).
 
 "Every change is ours": (a) no tracked path outside P differs from HEAD in the index or the work tree; (b) each index
 entry in P is A's, M's or absent; (c) each work-tree path in P is absent, equal to A's content, or a prefix of M's
 content after trailing NUL bytes are dropped (empty included). Content is compared as checkout writes it
-(`cat-file --filters`; a symlink by its target; a submodule entry is not read). A path with a `..` or `.git` segment
-is never ours (protection: deleting outside the work tree).
+(`cat-file --filters` with each side's own `.gitattributes`, `--attr-source`, git 2.41+; older git reads the work
+tree's, so a torn `.gitattributes` can answer `dirty` there). A symlink is compared by its target; a submodule entry is
+not read.
+
+Protection (nothing outside the work tree or untracked is removed): a path in P whose parent is a symlink or not a
+directory counts as absent and is never read or removed (that parent is judged by its own row; one not in P is
+untracked). A directory at a path in P counts as absent and is never removed recursively; where M wants a file there,
+anything inside it that is not in P is untracked. A path with a `..` or `.git` segment is never ours.
 
 Limits: git older than 2.36 ignores `core.fsync` (behaviour as before). Damage already left by an earlier Lattice
-(0-byte objects) has no marker and is not repaired by this. The interrupted-own-checkout exit through `FETCH_HEAD`
-stays for a checkout an earlier Lattice left.
+(0-byte objects) has no marker and is not repaired by this; the bellteam chart damaged on 2026-12-30 is repaired by
+`bug-store-power-loss-20261230/t02-repair`. A change of file mode alone on a path in P is overwritten. No real power
+cut was tested.
 
 ## Shapes
 
@@ -127,7 +142,7 @@ whole); `initializeAuthoredTodoStore({..., chartCreator})` stamps the creator ri
 |---|---|---|
 | `enterAddressedChart({env, argv, cwd})` | `src/chart-cli.mjs`, called by `bin/lattice.mjs` before dispatch | K8: both env vars set → `process.chdir(<root>/<id>)`; every command except help, `--version`, `charts` and the other cwd-free groups. Relative `--input` / `--plan-input` / `--review` values are resolved against the caller's cwd first. K5: `plan create --input` and `chart set` on a missing dir `mkdir` (0700) + `git init`; the bin removes that dir when the command exits non-zero (shortcut: an escaped exception skips the removal; every branch returns a typed exit). Refusals (exit 1, `cli_error.v2`): `CHART_PATH_INVALID` (id not a plain name, or a link / non-directory: writes outside the root), `CHART_NOT_FOUND {project_id, path, next_action}` for any other command on a missing chart (protection: running on the caller's cwd is the wrong chart; self-exit: `chart set` or `plan create` creates it) |
 | `listCharts(env)` / `chartSources(env, ids)` | `src/chart-cli.mjs` | K1/K2 as above; `source` = sha256 of `[display source, chart meta]`; a meta or display-source failure = `source: null` + finding `{project_id, reason}` (K1); K2 has no findings field, so an unreadable chart is `null` there too |
-| `runChartCli({argv, cwd, env, stdout, stderr, created})` | `src/chart-cli.mjs`, `bin/lattice.mjs` `charts`/`chart` branch | K4 `chart set`: `created_by` patch = `--created-by`, else `LATTICE_SEAT_ID` only when K5 created the chart in this run (an existing chart with no creator is not claimed by whoever renames it). `project_id` in results = `LATTICE_PROJECT_ID`, else the repo directory name. K7 `chart repo bind` result: `{schema: lattice.chart_repo_result.v1, project_id, status: 'bound', repo, unchanged}`; invalid url/branch = `CHART_REPO_INVALID {field, rule, next_action}`; a new url or branch resets `accepted_tip` to null. K7 `sync`: adds `.lattice/` to `.git/info/exclude`; `dirty` (tracked edits) before any fetch, except the interrupted own checkout: HEAD = `accepted_tip`, `FETCH_HEAD` (recorded by the sync that was interrupted) descends from HEAD, and the index and the work tree both equal `FETCH_HEAD`'s tree, so the "edits" are that tip itself; the sync then runs `checkout -B <branch> FETCH_HEAD`, saves it as `accepted_tip` and continues (any other tracked change stays `dirty`, nothing moved); unsets promisor config; baseline = `accepted_tip`, else (charts moved before 0.101.0) `refs/remotes/origin/<branch>`; `git fetch --no-tags <url> <branch>`, with `--depth=1` only while HEAD is unborn so the previous tip stays an ancestor of the new one (origin is never touched); HEAD unborn or equal to the baseline → `checkout -B <branch> <tip>`, any other HEAD ≠ tip → `diverged`; new tip saved as `accepted_tip`; then `sensor sync` (`init` when it answers `LATTICE_SENSOR_NOT_INITIALIZED`) on every sync. Result adds `failure: {step, message} | null`; no binding = `failed` with step `bind` |
+| `runChartCli({argv, cwd, env, stdout, stderr, created})` | `src/chart-cli.mjs`, `bin/lattice.mjs` `charts`/`chart` branch | K4 `chart set`: `created_by` patch = `--created-by`, else `LATTICE_SEAT_ID` only when K5 created the chart in this run (an existing chart with no creator is not claimed by whoever renames it). `project_id` in results = `LATTICE_PROJECT_ID`, else the repo directory name. K7 `chart repo bind` result: `{schema: lattice.chart_repo_result.v1, project_id, status: 'bound', repo, unchanged}`; invalid url/branch = `CHART_REPO_INVALID {field, rule, next_action}`; a new url or branch resets `accepted_tip` to null. K7 `sync`: adds `.lattice/` to `.git/info/exclude`; first the lock sweep and the checkout marker ([across a power cut](#k7-sync-survives-a-power-cut-chart-repo-sync-power-loss-2026-12-30)); `dirty` (tracked edits) before any fetch, except the interrupted own checkout: HEAD = `accepted_tip`, `FETCH_HEAD` (recorded by the sync that was interrupted) descends from HEAD, and the index and the work tree both equal `FETCH_HEAD`'s tree, so the "edits" are that tip itself; the sync then sets the marker to `FETCH_HEAD`, finishes it like any cut-off checkout and continues (any other tracked change stays `dirty`, nothing moved); unsets promisor config; baseline = `accepted_tip`, else (charts moved before 0.101.0) `refs/remotes/origin/<branch>`; `git fetch --no-tags <url> <branch>`, with `--depth=1` only while HEAD is unborn so the previous tip stays an ancestor of the new one (origin is never touched); HEAD unborn or equal to the baseline → `checkout -B <branch> <tip>`, any other HEAD ≠ tip → `diverged`; new tip saved as `accepted_tip`; then `sensor sync` (`init` when it answers `LATTICE_SENSOR_NOT_INITIALIZED`) on every sync. Result adds `failure: {step, message} | null`; no binding = `failed` with step `bind` |
 | `runPlanCreate` | `src/project-cli.mjs` | passes `chartCreator: LATTICE_SEAT_ID || null` to `initializeAuthoredTodoStore` (Store does not read env) |
 
 ## Speed
