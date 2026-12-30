@@ -142,7 +142,7 @@ the schema is that chain's own `lattice.todo_event.v3` on every plan version.
   `--also` tasks; the purpose names what those tasks can do then, not the drawing (`isPurposeWorkRestatement`). Its phase is the
   caller's, or that of an `--also` task when it comes before the caller's, so no target's phase gate waits on it. An edge that would close a cycle is refused as in `todo predecessor add`.
 - `need` counts as a plan revision (`writesTodoStore`, `revisesPlan`, `changesChart`), `set` as a store write: witnesses migrate
-  and the drawing task's lane gets its startable notice.
+  and the write returns its notices. A drawing task has no 前工程, so it has no notice of its own: the host's round offers it.
 - Works on a plan bound to a feature chain. Where `lightRevisionExpresses(member)` is false no drawing task can be added: there the
   branched rule does not apply, and `need` answers `DIAGRAMS_NEED_UNSUPPORTED`, naming `set`.
 
