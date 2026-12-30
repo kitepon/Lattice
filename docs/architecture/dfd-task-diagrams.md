@@ -1,6 +1,6 @@
 # Data flow: the diagrams of a task (`todo diagrams`, 2026-12-31)
 
-Status: design, for Eternity's audit. No code yet. Host contract: BellTeam "no code without the diagrams of its goal"
+Status: design, audited 2026-12-31. No code yet. Host contract: BellTeam "no code without the diagrams of its goal"
 (audited 2026-12-31). Lattice records and checks; it never refuses a start, an edit or a done because diagrams are missing.
 The host decides what a missing set means. Roles: [function map](function-map.md). Plan module: [module](modules/plan/README.md).
 
@@ -9,9 +9,11 @@ The host decides what a missing set means. Roles: [function map](function-map.md
 | Word | Meaning |
 |---|---|
 | Set | three verified references (function, data flow, state) recorded on one task by `diagrams_recorded` |
-| Source of a task | the task itself when it has a set; else, on every upstream path in the same plan, the first task with a set. Several paths may give several sources. A retired task is passed through and is never a source |
+| Source, gap | walk every upstream path from the task, the task itself first; each path stops at the first task, retired ones passed through, that has a set (a source) or is a drawing task without one (a gap). A path that ends without either counts for nothing |
+| Recorded | at least one source and no gap |
 | Upstream | hard dependencies, joins and in-chart ledger edges of the same plan; other plans and 接続 do not count |
-| Branched task | an open task (pending, in-progress, blocked) with a parallel open task (neither upstream nor downstream of it) that shares an upstream task with it. A drawing task is never branched and never makes another task branched |
+| Branched task | an open task (pending, in-progress, blocked) with a parallel open task (neither upstream nor downstream of it) that shares an upstream task with it. A drawing task is never branched and is never that parallel task, but it counts as the shared upstream task of the tasks behind it |
+| Holder | the agent of the last `start` of an in-progress task in the current plan version (rebind included, `historical_import` excluded), the rule `todo start` uses. Not the session: an account-slot switch renames it, and a clone is the same Bot |
 | Drawing task | a task carrying the mark `diagrams_needed` |
 | Diagram store | one bare Git repository per listed repository, under a root the host names |
 
@@ -43,7 +45,8 @@ flowchart LR
   Cmd -->|"append under the write lock"| Chain
   Cmd -->|"need: one revision"| Rev --> Chain
   Chain --> Rule
-  Rule --> Disp --> Host
+  Disp --> Rule
+  Rule -->|"member.diagrams"| Host
 ```
 
 ## Data flow
@@ -77,27 +80,33 @@ The set of a task. "Recorded" and "waiting" are derived from the chain and the e
 
 | State | Event | Guard | Next | Result or refusal |
 |---|---|---|---|---|
-| none | `set` | caller holds the task (in-progress, last start by this actor), not branched, V1-V7 pass | recorded | `lattice.todo_diagrams_result.v1` |
+| none | `set` | caller is the holder, not branched, V1-V7 pass | recorded | `lattice.todo_diagrams_result.v1` |
 | none | `set` | a reference fails | none | `DIAGRAMS_REFUSED`, `failures[]` complete |
-| none | `set` | caller does not hold it | none | `DIAGRAMS_NOT_HOLDER`, names `todo start` |
+| none, waiting | `set` on a drawing task, any state except retired | caller is its holder, its lane or the creator of the plan; V1-V7 pass | recorded | also after a done without a set |
+| none | `set` | caller may not | none | `DIAGRAMS_NOT_HOLDER`, names `todo start`; when the task is in progress by this agent without a start in this plan version, `todo start --rebind --reason <text>` |
 | none | `set` | branched | none | `DIAGRAMS_BELONG_UPSTREAM`: parallel tasks, sources with their lanes, drawing tasks of the plan, the `need` command |
-| none | `need` | no open drawing task in the plan | waiting | new drawing task before the caller and the pending `--also` tasks |
+| none, or recorded by an upstream source | `need` | no open drawing task in the plan | waiting | new drawing task before the caller and the pending `--also` tasks |
+| recorded by its own set | `need` | | recorded | `DIAGRAMS_RECORDED`, names `set` |
+| any | `need` for an in-progress task of another holder, or a done, blocked or retired one | | same | `DIAGRAMS_NOT_HOLDER`, or the task-state refusal |
 | none | `need` without `--join` or `--new` | an open drawing task exists | none | `DRAWING_TASK_EXISTS`, lists them |
 | none | `need --new <reason>` | | waiting | as the first `need`; the reason is kept in the mark |
-| none | `need --join <drawing task>` | open drawing task | waiting | edges only |
+| none | `need --join <drawing task>` | open drawing task | waiting | edges only; an in-progress caller goes back to pending, as with a new one |
 | none | `need --join <drawing task>` | drawing task is done and has a set | recorded | edges only; the caller keeps its start |
+| none | `need --join <task>` | not a drawing task, retired, or done without a set | none | `NOT_A_DRAWING_TASK`, `DRAWING_TASK_RETIRED`, `DRAWING_TASK_MISSING_SET` (names `set` on it, or `need --new`) |
 | waiting | drawing task records its set and is done | | recorded | inherited through the edge |
 | waiting | drawing task is done without a set | | none | its `done` succeeds and says `diagrams_missing` with the `set` command; its lane may still `set` |
 | waiting | drawing task is retired | | none | `need` or `set` again |
 | waiting | drawing task is retracted | | waiting | its lane is offered it again |
-| recorded | `set` again on the source | caller is the lane of the source task or the creator of the plan; any state except retired | recorded | the latest event counts for every branch; the earlier one stays in the journal |
+| recorded | `set` again on the source | caller is the holder or lane of the source task or the creator of the plan; any state except retired | recorded | the latest event counts for every branch; the earlier one stays in the journal |
 | recorded | `set` on a branched downstream task | | recorded | `DIAGRAMS_BELONG_UPSTREAM` |
 | recorded | `set` on an unbranched downstream task by its holder | V1-V7 pass | recorded | it becomes its own source |
 | any | plan revision that keeps the task | | same | latest record and mark carried |
 | any | plan revision that removes the task, or `retire` | | none | not a source any more |
 | any | restart, archive read | | same | read from the chain |
-| any | crash during `need` | before the manifest switch | same as before | one revision: nothing half-written; call again |
-| any | crash between start and record in `todo start` with references | | started, none | call `set` |
+| any | crash during `need` | before the manifest switch | same as before | one revision: nothing half-written; call again (id and text of the drawing task come only from the arguments and the plan, so the same call builds the same revision) |
+| any | crash between start and record in `todo start` with references | | started, none | call `set`, or the same `todo start` again |
+| any | `todo start` with references on a task this agent already holds | | as `set` | `unchanged` start, `set` still runs, `diagrams` in the result |
+| any | `todo start` with references that does not start (split hold, refusal) | | same | nothing recorded |
 
 ## Events (Store)
 
@@ -112,26 +121,32 @@ the schema is that chain's own `lattice.todo_event.v3` on every plan version.
 - New kinds only: no known event, plan, manifest or chart-meta shape changes, so a Lattice that does not know them answers
   `UNSUPPORTED_SCHEMA / newer_lattice_value` ([newer value](dfd-store-newer-value.md)), never corrupt.
 - `carriedPlanScopedChain` copies the latest record and the mark of each kept task with its actor and time. A `reset` task keeps both.
-- The revision API takes the marks of the tasks it adds, so the task and its mark appear with the same manifest switch.
+- The revision API takes `addedDiagramMarks` (`[{task_id, reason}]`), apart from `splitMarks` (refused on a plan bound to a feature chain), for bound and
+  unbound plans alike, and `carriedPlanScopedChain` appends them, so the task and its mark appear with the same manifest switch.
 - An identical `set` again answers `unchanged` and appends nothing.
 - The plan-scoped head already enters `todo display source`, so a host sees each change.
 
 ## The caller in `need`
 
-- In-progress caller: the revision migrates it with `reset` (back to pending) inside `withStartRetractionGuard`, as a retract
-  releases its runtime intake. No `start_retracted` is written, so the host records no retract hold.
-- `--also` takes tasks of the same goal. Pending ones get the edge. In-progress ones are never stopped: they come back in
+- In-progress caller: the revision migrates it with `reset` (back to pending) inside `withStartRetractionGuard` (reason
+  `start_retracted`), as a retract releases its runtime intake; without a start in this plan version there is no intake and no
+  guard. Other in-progress tasks are carried and rebound to their own holder. No `start_retracted` is written, so the host records no retract hold.
+- `--also` takes tasks of the same goal; the caller named again is ignored, a done or retired one is refused. Pending ones get the edge. In-progress ones are never stopped: they come back in
   `without_set[]` and join by themselves (`need --join`).
-- `without_set[]` also lists every parallel task of the caller that has no source, so none is forgotten.
+- `without_set[]` also lists every parallel task of the caller that is not recorded, so none is forgotten.
 - `--lane <drawer>` is required for a new drawing task. Title, purpose and design memo are generated from the caller and the
-  `--also` tasks. An edge that would close a cycle is refused as in `todo predecessor add`.
-- Works on a plan bound to a feature chain. A plan that takes no light revision (source-bound, or older than v7) cannot get a
-  drawing task: there the branched rule does not apply and `set` is the way.
+  `--also` tasks; the purpose names what those tasks can do then, not the drawing (`isPurposeWorkRestatement`). Its phase is the
+  caller's, or that of an `--also` task when it comes before the caller's, so no target's phase gate waits on it. An edge that would close a cycle is refused as in `todo predecessor add`.
+- `need` counts as a plan revision (`writesTodoStore`, `revisesPlan`, `changesChart`), `set` as a store write: witnesses migrate
+  and the drawing task's lane gets its startable notice.
+- Works on a plan bound to a feature chain. Where `lightRevisionExpresses(member)` is false no drawing task can be added: there the
+  branched rule does not apply, and `need` answers `DIAGRAMS_NEED_UNSUPPORTED`, naming `set`.
 
 ## The check (V1-V7)
 
 `<ref>` = `[<repository>@][<40-hex commit>:]<path>#<heading>`. Default repository: the one bound to the chart. Default commit: the
-tip of its default branch in the diagram store. `#Parent / Child` names a repeated heading by its path.
+tip of its default branch in the diagram store. `#Parent / Child` names a repeated heading by its path; a heading that
+itself reads `Parent / Child` is tried first. Closing `#` of a heading are ignored. Only ATX headings (`#`) count.
 
 | # | Rule | Failure |
 |---|---|---|
@@ -140,11 +155,11 @@ tip of its default branch in the diagram store. `#Parent / Child` names a repeat
 | V3 | the commit is reachable from `refs/remotes/origin/*` | `commit_not_found` |
 | V4 | the path is a regular Markdown file of that commit, at most 1 MiB (no symlink) | `file_not_found` |
 | V5 | the heading text matches exactly and once, fenced code ignored; the section ends at the next heading of the same or a higher level | `heading_not_found`, `heading_ambiguous` |
-| V6 | function, data flow: a mermaid flowchart or sequence diagram with an edge. State: a mermaid state diagram with an edge, a table with state-transition columns and a data row, or `Stateless: <reason>` | `no_diagram_in_section` |
-| V7 | three different sections, none inside another | `same_section` |
+| V6 | function, data flow: a mermaid `flowchart`, `graph` or sequence diagram with an edge. State: a mermaid state diagram with an edge, a table with state-transition columns and a data row, or `Stateless: <reason>` | `no_diagram_in_section` |
+| V7 | three different sections, none inside another (compared within one repository, commit and path) | `same_section` |
 
-State-transition columns: the header has `State`, `Event` and `Next` or `Next State` (case ignored), in any order, other columns
-allowed. BellTeam's stateful-table header (`Row ID, State, Event, Next State, Exit/Abort, Test ID`) passes; demanding exactly
+State-transition columns: the header has `State`, `Event` and `Next` or `Next State` (case ignored), in any order, backticks
+ignored, other columns allowed; the separator row and at least one data row follow. BellTeam's stateful-table header (`Row ID, State, Event, Next State, Exit/Abort, Test ID`) passes; demanding exactly
 that header would refuse this document and the host contract itself.
 The machine does not judge whether a diagram is right, current or about this goal.
 
@@ -152,12 +167,14 @@ The machine does not judge whether a diagram is right, current or about this goa
 
 | Step | Input | Output | Failure |
 |---|---|---|---|
-| Listing | `LATTICE_DIAGRAM_STORES` (root directory) and `LATTICE_DIAGRAM_REPOS` (`owner/repo`, comma-separated), both from the host's environment; a seat cannot pass either | the list for V2 | root unset = standalone: the only repository is the chart's own Git repository with its `refs/remotes/origin/*`, and nothing is fetched |
-| `lattice diagrams fetch --repo <owner/repo> [--limit-seconds <n>] --json` | a listed repository; the credential, if any, comes only through Git's own environment | bare store `<root>/<owner>/<repo>.git`, made on first use; refspec `+refs/heads/*:refs/remotes/origin/*`, `--prune --no-tags`; origin's default branch noted | `DIAGRAM_UNREADABLE` (unreachable, time limit: call again), `DIAGRAM_REPO_AUTH_FAILED` (host setting) |
+| Listing | `LATTICE_DIAGRAM_STORES` (root directory) and `LATTICE_DIAGRAM_REPOS` (`owner/repo`, comma-separated), both from the host's environment; a seat cannot pass either | the list for V2 | root unset = standalone: the only repository is the chart's own Git repository (`repo` of `chart.json`, else `remote.origin.url`) with its `refs/remotes/origin/*`, and nothing is fetched |
+| `lattice diagrams fetch --repo <owner/repo> [--limit-seconds <n>] --json` | a listed repository; the credential, if any, comes only through Git's own environment | bare store `<root>/<owner>/<repo>.git`, made on first use; refspec `+refs/heads/*:refs/remotes/origin/*`, `--prune --no-tags`; origin's default branch kept as `refs/remotes/origin/HEAD` | `DIAGRAM_UNREADABLE` (unreachable, time limit: call again), `DIAGRAM_REPO_AUTH_FAILED` (host setting) |
 
 - The first fetch takes the whole history; the host runs it when it lists the repository, with its own limit. Later ones default to 25 s.
-- It reads no chart, takes no Store lock and never prompts (`GIT_TERMINAL_PROMPT=0`). The host skips it when every named commit is
-  already present, and runs one fetch per repository at a time.
+- It reads no chart and no working directory (`CWD_FREE_COMMANDS`), takes no Store lock and never prompts (`GIT_TERMINAL_PROMPT=0`).
+  The host skips it only when every reference names a full commit already reachable from the stored default branch: another branch
+  may have been deleted since. It runs one fetch per repository at a time.
+- Making the store is safe to repeat. `tmp_pack_*` files older than an hour, left by a killed fetch, are removed first.
 - A failed fetch leaves the store as it was; `set` still passes when its commits are there.
 - Never the chart checkout: a fetch there writes `FETCH_HEAD` and `.git/shallow`, which [K7 sync](dfd-charts-read.md) reads.
 - GitHub addresses only, https or ssh, compared as `owner/repo`. A URL with a credential in it is refused.
@@ -166,16 +183,16 @@ The machine does not judge whether a diagram is right, current or about this goa
 
 | Port | Command | Result |
 |---|---|---|
-| P1 | `todo diagrams set --plan --task --function --data-flow --state`; `todo start` takes the same three | the record. `todo start` always starts as today and adds `diagrams: {recorded, failures}` |
+| P1 | `todo diagrams set --plan --task --function --data-flow --state`; `todo start` takes the same three. Each is optional to the parser: a missing one is V1's `diagram_missing`, listed with the others | the record. `todo start` starts as today and adds `diagrams: {recorded, failures}`; a branched task gives the failure `DIAGRAMS_BELONG_UPSTREAM` |
 | P2 | `todo diagrams need --plan --task --lane [--also a,b] [--join <task> \| --new <reason>]` | `{drawing_task_id, created, waiting[], without_set[]}` |
 | P3 | `lattice diagrams fetch` | above |
-| P5 | `todo display read` (full, `--compact`, `--open`): each member gets `diagrams: [{task_id, recorded, sources[], branched, drawing}]` for its open tasks; `todo show` adds the references; `todo diagrams show --plan --task` gives one task | additive fields |
+| P5 | `todo display read` (full, `--compact`, `--open`): each member gets `diagrams: [{task_id, recorded, sources[], branched, drawing}]` for its open tasks, added by Plan's `displayRead` to the Store's view before it is compacted; `todo show` adds the references; `todo diagrams show --plan --task` gives one task | additive fields |
 
 ## Guards
 
 | Guard | Protects | Ends by |
 |---|---|---|
-| holder check on `set` | overwriting another seat's record | `todo start`; the source's lane and the plan's creator may replace |
+| holder check on `set` and `need` | overwriting another Bot's record; stopping another Bot's work | `todo start`; the lane of a drawing or source task and the plan's creator may `set` |
 | branched check on `set` | two diverging sets for one goal | `need`, `need --join` |
 | repository list | wrong connection target: the host fetching any address a seat names | the host lists it |
 
@@ -183,9 +200,9 @@ The machine does not judge whether a diagram is right, current or about this goa
 
 | Part | Owner | Files |
 |---|---|---|
-| Kinds, validators, projection of records and marks, carry, marks in the revision API, display fields | Store (Ludmilla) | `todo-contracts.mjs` (agreed with Alice), `todo-store-write.mjs`, `todo-store-view.mjs`, `todo-store-revision.mjs`, `todo-store-phase-revision.mjs` |
-| Verifier, fetch | Plan (Alice) | new `diagram-check.mjs`, `diagram-store.mjs` |
-| Source and branched rule, commands, start option, done notice, help, seat contract | Plan (Alice) | new `todo-diagrams.mjs`, `todo-cli-diagrams.mjs`; `todo-cli-start.mjs`, `cli-help.mjs`, `seat-contract.md` |
+| Kinds, validators, projection of records and marks, carry, marks in the revision API, `diagrams` passed through the compact view | Store (Ludmilla) | `todo-contracts.mjs` (agreed with Alice), `todo-store-write.mjs`, `todo-store-view.mjs`, `todo-store-revision.mjs`, `todo-store-phase-revision.mjs` |
+| Verifier, fetch | Plan (Alice) | new `diagram-check.mjs`, `diagram-store.mjs`; `bin/lattice.mjs`, `scripts/verify-cli-surface.mjs` |
+| Source and branched rule, commands, start option, done notice, display field, help, seat contract | Plan (Alice) | new `todo-diagrams.mjs`, `todo-cli-diagrams.mjs`; `todo-cli.mjs`, `todo-cli-flags.mjs`, `todo-cli-classify.mjs`, `todo-cli-start.mjs`, `todo-cli-mutate.mjs`, `todo-cli-display.mjs`, `plan-revise.mjs`, `cli-help.mjs`, `seat-contract.md`, Plan's `module.json` |
 
 Acceptance: the published 0.140.2 reads a chart holding both events as `newer_lattice_value`; a chart without them keeps every
 byte and every result except the additive display field.
