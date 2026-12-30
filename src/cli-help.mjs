@@ -17,6 +17,7 @@ Commands:
   setup [status]                AI別のMCP登録・製品hook準備・接続確認
   charts <list|source>          LATTICE_CHARTS_ROOT配下の工程表一覧と変更検知（host向け, a101）
   chart <set|repo>              工程表の名前・作成者とコード工程表のrepo（host向け, a101）
+  diagrams fetch                工程の図を置くrepoを取り込む（host向け）
 
 Environment:
   LATTICE_CHARTS_ROOT + LATTICE_PROJECT_ID  両方あれば <root>/<id> の工程表で動く。
@@ -372,6 +373,8 @@ const SUBCOMMAND_USAGE = Object.freeze({
   charts: 'charts list [--json] | source [--project <id>]... [--json]  # LATTICE_CHARTS_ROOT配下の全工程表を1プロセスで読む',
   'charts list': 'charts list [--json]  # lattice.charts_list_result.v1 {charts_root, charts:[{project_id, name, created_by, created_at, source}], findings}',
   'charts source': 'charts source [--project <id>]... [--json]  # lattice.charts_source_result.v1 {charts:{<id>: <source>|null}}（--project無し=全工程表）',
+  diagrams: 'diagrams fetch --repo <owner/repo> [--limit-seconds <n>] [--json]  # lattice.diagrams_fetch_result.v1。LATTICE_DIAGRAM_STORES と LATTICE_DIAGRAM_REPOS はhostが渡す',
+  'diagrams fetch': 'diagrams fetch --repo <owner/repo> [--limit-seconds <n>] [--json]  # 全branchを取り込む（初回は全履歴で制限なし、2回目からは25秒）。失敗: DIAGRAM_UNREADABLE（呼び直す）| DIAGRAM_REPO_AUTH_FAILED（hostの資格情報）| DIAGRAM_REPO_NOT_LISTED',
   chart: 'chart set [--name <text>] [--created-by <id>] [--no-code-lane <lane>[,<lane>...]] [--json] | repo bind --url <url> --branch <branch> [--json] | repo sync [--json]',
   'chart set': 'chart set [--name <text>] [--created-by <id>] [--no-code-lane <lane>[,<lane>...]] [--json]  # lattice.chart_set_result.v1（1つ以上。--no-code-lane はコードを触らない工程のlaneで、enforcedの着手の関門1-3を外す（空文字で消す）。名前は1-40字・制御文字なし。--nameが無ければ名前はそのまま。--created-byは作成者が空の時だけ）',
   'chart repo': 'chart repo bind --url <url> --branch <branch> [--json] | sync [--json]  # lattice.chart_repo_result.v1',

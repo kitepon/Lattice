@@ -168,13 +168,15 @@ The machine does not judge whether a diagram is right, current or about this goa
 | Step | Input | Output | Failure |
 |---|---|---|---|
 | Listing | `LATTICE_DIAGRAM_STORES` (root directory) and `LATTICE_DIAGRAM_REPOS` (`owner/repo`, comma-separated), both from the host's environment; a seat cannot pass either | the list for V2 | root unset = standalone: the only repository is the chart's own Git repository (`repo` of `chart.json`, else `remote.origin.url`) with its `refs/remotes/origin/*`, and nothing is fetched |
-| `lattice diagrams fetch --repo <owner/repo> [--limit-seconds <n>] --json` | a listed repository; the credential, if any, comes only through Git's own environment | bare store `<root>/<owner>/<repo>.git`, made on first use; refspec `+refs/heads/*:refs/remotes/origin/*`, `--prune --no-tags`; origin's default branch kept as `refs/remotes/origin/HEAD` | `DIAGRAM_UNREADABLE` (unreachable, time limit: call again), `DIAGRAM_REPO_AUTH_FAILED` (host setting) |
+| `lattice diagrams fetch --repo <owner/repo> [--limit-seconds <n>] --json` | a listed repository; the credential, if any, comes only through Git's own environment | bare store `<root>/<owner>/<repo>.git`, made on first use; refspec `+refs/heads/*:refs/remotes/origin/*`, `--prune --no-tags`; origin's default branch kept as `refs/remotes/origin/HEAD` | `DIAGRAM_UNREADABLE` (unreachable, time limit: call again), `DIAGRAM_REPO_AUTH_FAILED` (host setting), `DIAGRAM_REPO_NOT_LISTED` |
 
 - The first fetch takes the whole history; the host runs it when it lists the repository, with its own limit. Later ones default to 25 s.
 - It reads no chart and no working directory (`CWD_FREE_COMMANDS`), takes no Store lock and never prompts (`GIT_TERMINAL_PROMPT=0`).
   The host skips it only when every reference names a full commit already reachable from the stored default branch: another branch
   may have been deleted since. It runs one fetch per repository at a time.
-- Making the store is safe to repeat. `tmp_pack_*` files older than an hour, left by a killed fetch, are removed first.
+- Making the store is safe to repeat. `tmp_pack_*` files older than an hour and `*.lock` files older than 10 minutes, left by a
+  killed fetch, are removed first. A repository that is not listed is `DIAGRAM_REPO_NOT_LISTED`; a first fetch that fails removes
+  the store it made.
 - A failed fetch leaves the store as it was; `set` still passes when its commits are there.
 - Never the chart checkout: a fetch there writes `FETCH_HEAD` and `.git/shallow`, which [K7 sync](dfd-charts-read.md) reads.
 - GitHub addresses only, https or ssh, compared as `owner/repo`. A URL with a credential in it is refused.
