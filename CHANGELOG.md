@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.142.1 — 2027-01-01
+
+`lattice diagrams compare` names the right diagram when the called end of a connection does not exist ([dfd-diagrams-compare.md](docs/architecture/dfd-diagrams-compare.md)). No Store schema, finding code or key change.
+
+- **Fix:** for a `callee` that is empty, missing or in a test file, `write` told the reader to edit the diagram of the called module. The connection is drawn in the diagram of its source, so `write` now names that one. The texts for a `caller` and for the `entry` of a port were right and stay as they are.
+
 ## 0.142.0 — 2027-01-01
 
 Lattice can tell where drawn diagrams and the code differ, and `todo start` can show the diagrams of the code a task touches ([dfd-diagrams-compare.md](docs/architecture/dfd-diagrams-compare.md)). It reports only: nothing refuses a start, an edit or a done. No Store schema change; without the new host setting `todo start` answers as before.
