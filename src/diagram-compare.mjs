@@ -29,6 +29,11 @@ const TYPE_KINDS = new Set(['class', 'struct', 'interface', 'enum', 'record', 'p
 const SWIFT_GENERICS = /\b(?:func|struct|class|enum|actor|typealias|init|subscript)\b[^({=\n]*<([^>]*)>|\bassociatedtype\s+(\w+)/gu;
 const MEMBER_KINDS = new Set(['method', 'property', 'field', 'function']);
 const SCRIPT_LIBRARIES = /^(?:(?:node:)?(?:child_process|cluster|worker_threads|net|http|https|http2|tls|dgram)|ws|undici|ssh2|@modelcontextprotocol\/.*)$/u;
+// Imports of a listed library that can open nothing (dfd-diagrams-compare.md).
+const INERT_MODULES = /^@modelcontextprotocol\/sdk\/(?:types(?:\.js)?|validation(?:\.js|\/.*)?)$/u;
+const INERT_NET_NAMES = new Set(['isIP', 'isIPv4', 'isIPv6']);
+const inertImport = ({ spec, names }) => INERT_MODULES.test(spec)
+  || (/^(?:node:)?net$/u.test(spec) && names?.length > 0 && names.every((name) => INERT_NET_NAMES.has(name)));
 const SCRIPT_GLOBALS = new Set(['fetch', 'WebSocket', 'EventSource', 'Worker']);
 const VALUE_KINDS = new Set(['function', 'class', 'variable', 'constant', 'enum']);
 const PYTHON_LIBRARIES = ['subprocess', 'socket', 'multiprocessing', 'http.client', 'http.server', 'urllib.request', 'requests', 'aiohttp', 'websockets'];
@@ -482,7 +487,7 @@ export async function compareDiagrams({ modelPath, checkout }) {
     if (!unit || wired.has(file)) continue;
     let opening = null;
     if (SCRIPT.has(fact.language)) {
-      opening = fact.imports.find((i) => i.spec !== null && !i.type_only && SCRIPT_LIBRARIES.test(i.spec));
+      opening = fact.imports.find((i) => i.spec !== null && !i.type_only && SCRIPT_LIBRARIES.test(i.spec) && !inertImport(i));
       const bound = new Set(fact.imports.filter((i) => !i.type_only).flatMap((i) => i.bound ?? []));
       // `globalThis.X` and `window.X` always name the global; a bare name is hidden only by a value of the file.
       const call = () => fact.calls.find((c) => SCRIPT_GLOBALS.has(c.name)
