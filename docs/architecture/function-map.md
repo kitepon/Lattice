@@ -17,6 +17,7 @@ Store read reuse.
 The [archive flow](dfd-store-archive.md) (audited) owns moving finished trees out of
 the working Store, and the archive index.
 The [task diagrams flow](dfd-task-diagrams.md) owns `todo diagrams`, its check and the diagram stores.
+The [diagram comparison](dfd-diagrams-compare.md) (design, not built) owns `diagrams compare`: drawn connections against code.
 The [offload flow](dfd-store-offload.md) (audited) owns listing, exporting, removing and
 restoring one archived plan, and what each reader answers while its files are away.
 The [runtime flow](dfd-runtime-hold-resume.md) owns hold/source-commit/limited

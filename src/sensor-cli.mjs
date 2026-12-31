@@ -144,7 +144,7 @@ async function runTouched({ from, to, root }, stdout, stderr) {
  * g2: the index (`.lattice/sensor/`, ~143 MB) must not be committed by `git add -A` in a product clone; not a git work tree = nothing to do.
  * Only the index: `.lattice/todo` may be tracked or added in the same repo (ignoring all of `.lattice/` broke `git add .lattice/todo`).
  */
-async function excludeSensorIndex(projectPath) {
+export async function excludeSensorIndex(projectPath) {
   try {
     const { stdout } = await promisify(execFile)(resolveGitExecutable(), ['rev-parse', '--git-path', 'info/exclude'], { cwd: projectPath, windowsHide: true });
     const exclude = path.resolve(projectPath, stdout.trim());
@@ -159,7 +159,7 @@ async function excludeSensorIndex(projectPath) {
   }
 }
 
-function execute(command, projectPath) {
+export function executeSensorCommand(command, projectPath) {
   return new Promise((resolve, reject) => {
     const stderrChunks = [];
     let diagnosticBytes = 0;
@@ -208,7 +208,7 @@ export async function runSensorCli({ argv, stdout, stderr }) {
   }
   try {
     await excludeSensorIndex(request.path);
-    const result = await execute(request.command, request.path);
+    const result = await executeSensorCommand(request.command, request.path);
     if (result.code !== 0 || result.signal) {
       const notInitialized = request.command === 'sync' && /not initialized/u.test(result.stderr);
       writeJson(stderr, {

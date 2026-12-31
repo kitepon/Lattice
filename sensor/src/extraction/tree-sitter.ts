@@ -1498,6 +1498,16 @@ export class TreeSitterExtractor {
       getChildByField(node, 'source')
     ) {
       const parentId = this.nodeStack[this.nodeStack.length - 1];
+      const moduleName = getNodeText(getChildByField(node, 'source')!, this.source).replace(/['"]/g, '');
+      if (moduleName) {
+        this.createNode('import', moduleName, node, { signature: getNodeText(node, this.source).trim() });
+        if (parentId) {
+          this.unresolvedReferences.push({
+            fromNodeId: parentId, referenceName: moduleName, referenceKind: 'imports',
+            line: node.startPosition.row + 1, column: node.startPosition.column,
+          });
+        }
+      }
       if (parentId) this.emitReExportRefs(node, parentId);
     }
     // Vuex MODULE default export — `export default { namespaced, actions: {…},

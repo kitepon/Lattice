@@ -107,6 +107,13 @@ The set of a task. "Recorded" and "waiting" are derived from the chain and the e
 | any | plan revision that removes the task, or `retire` | | none | not a source any more |
 | any | restart, archive read | | same | read from the chain |
 | any | crash during `need` | before the manifest switch | same as before | one revision: nothing half-written; call again (id and text of the drawing task come only from the arguments and the plan, so the same call builds the same revision) |
+| none | `todo start` with a snapshot ([rules](dfd-diagrams-compare.md#todo-start)) and no references | the touched modules are certain (declared functions, or a lane that owns exactly one module) and all moved | recorded | one `diagrams_recorded`, all three kinds naming `module.c4#module` of the first module |
+| none | the same | a module has not moved, or the modules are only a guess | none | shown in `diagram_context`, not recorded |
+| none | the same | the diagram store lacks the snapshot commit | none | started; `failures` names `commit_not_found`; the next `start` or `set` records it |
+| recorded, waiting | the same | | same | nothing is overwritten |
+| none, branched task | the first row, or `set` with three `module.c4#module` references | | recorded | the branched rule does not apply: `module.c4` is one shared model, so nothing can diverge |
+| none | crash between start and record in `todo start` with a snapshot | | started, none | the same `todo start` again records it |
+| recorded | the snapshot is removed, or the module falls back to Converted | | recorded | the record names a commit and stays true |
 | any | crash between start and record in `todo start` with references | | started, none | call `set`, or the same `todo start` again |
 | any | `todo start` with references on a task this agent already holds | | as `set` | `unchanged` start, `set` still runs, `diagrams` in the result |
 | any | `todo start` with references that does not start (split hold, refusal) | | same | nothing recorded |
@@ -159,7 +166,7 @@ itself reads `Parent / Child` is tried first. Closing `#` of a heading are ignor
 | V1 | all three references are given | `diagram_missing` |
 | V2 | the repository is listed | `repository_not_listed` |
 | V3 | the commit is reachable from `refs/remotes/origin/*` | `commit_not_found` |
-| V4 | the path is a regular Markdown file of that commit, at most 1 MiB (no symlink) | `file_not_found` |
+| V4 | the path is a regular Markdown, `.c4` or `.machine.json` file of that commit, at most 1 MiB (no symlink). [How V4 to V6 read the last two](dfd-diagrams-compare.md#references-to-the-new-diagrams) | `file_not_found` |
 | V5 | the heading text matches exactly and once, fenced code ignored; the section ends at the next heading of the same or a higher level | `heading_not_found`, `heading_ambiguous` |
 | V6 | function, data flow: a mermaid `flowchart`, `graph` or sequence diagram with an edge. State: a mermaid state diagram with an edge, a table with state-transition columns and a data row, or `Stateless: <reason>` | `no_diagram_in_section` |
 | V7 | three different sections, none inside another (compared within one repository, commit and path) | `same_section` |

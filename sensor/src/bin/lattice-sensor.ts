@@ -1813,6 +1813,37 @@ program
   });
 
 /**
+ * lattice sensor file-facts — imports, names, edges and declarations of every indexed file, for `lattice diagrams compare`.
+ */
+program
+  .command('file-facts')
+  .description('Print per-file imports, references and declarations (JSON on stdin and stdout)')
+  .option('-p, --path <path>', 'Project path')
+  .action(async (options: { path?: string }) => {
+    const projectPath = resolveProjectPath(options.path);
+    try {
+      if (!isInitialized(projectPath)) {
+        error(`LatticeSensor not initialized in ${projectPath}`);
+        process.exit(1);
+      }
+      const { default: LatticeSensor } = await loadLatticeSensor();
+      const cg = await LatticeSensor.open(projectPath);
+      const chunks: Buffer[] = [];
+      for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+      const request = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as { unindexed?: unknown };
+      const unindexed = Array.isArray(request.unindexed) ? request.unindexed.filter((p): p is string => typeof p === 'string') : [];
+      const { fileFacts } = await import('../graph/file-facts');
+      const files = await fileFacts(cg, projectPath, unindexed);
+      // No process.exit on this path: a large answer must be flushed first.
+      process.stdout.write(JSON.stringify({ schema: 'lattice.sensor_file_facts.v1', files }) + '\n');
+      cg.destroy();
+    } catch (err) {
+      error(`file-facts failed: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  });
+
+/**
  * lattice sensor files [path]
  */
 program

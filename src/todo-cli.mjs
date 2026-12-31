@@ -19,7 +19,7 @@ import { displayHistory, displayRead, historyFlags } from './todo-cli-display.mj
 import { DONE_FLAG_SPEC, NOTE_FLAG_SPEC, PREDECESSOR_FLAG_SPEC, TODO_COMMAND_NAMES, TODO_FLAG_SPECS, WITNESS_TEMPLATE_FLAG_SPEC, dependencyFlags, explainArgumentRefusal, phaseReasonFlags, phaseReopenFlags, readFlags, repeatedFlagValues } from './todo-cli-flags.mjs';
 import { serveGantt } from './todo-cli-gantt-serve.mjs';
 import { bindings } from './todo-cli-git.mjs';
-import { needDiagrams, referencesFrom, setDiagrams, showDiagrams, startWithDiagrams } from './todo-cli-diagrams.mjs';
+import { needDiagrams, referencesFrom, setDiagrams, showDiagrams, startWithDiagramContext, startWithDiagrams } from './todo-cli-diagrams.mjs';
 import { carryIndependenceAfterRevision, independence, independenceCompile, independenceMode, independenceWitnessMigrate, seamProfile, seamProposalCompile } from './todo-cli-independence.mjs';
 import { readEvidenceText, retiredEvidenceFlag } from './todo-cli-input.mjs';
 import { migrate, migrateDryRun } from './todo-cli-migrate.mjs';
@@ -520,10 +520,16 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
       });
     }
     // todo diagrams: references on a start are recorded after it, and never refuse it.
-    if (action !== null && ['function', 'data-flow', 'state'].some((name) => flags[name] !== undefined)) {
+    const given = ['function', 'data-flow', 'state'].some((name) => flags?.[name] !== undefined);
+    if (action !== null && given) {
       const start = action;
       action = async (repoRoot, options) => startWithDiagrams({ repoRoot, env, planKey: flags.plan, taskId: flags.task,
         references: referencesFrom(flags), started: await start(repoRoot, options) });
+    }
+    if (action !== null && flags.rebind !== true) {
+      const start = action;
+      action = async (repoRoot, options) => startWithDiagramContext({ repoRoot, env, planKey: flags.plan,
+        taskId: flags.task, record: !given, started: await start(repoRoot, options) });
     }
   } else if (argv[0] === 'done') {
     const flags = matchFlagCommand(argv, ['done'], DONE_FLAG_SPEC);

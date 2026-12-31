@@ -38,6 +38,10 @@
     "src/sensor-node-runtime.mjs",
     "src/sensor-resolve.mjs",
     "src/sensor-runtime.mjs",
-    "src/sensor-touched.mjs"
+    "src/sensor-touched.mjs",
+    "src/diagram-compare.mjs",
+    "src/csharp-projects.mjs",
+    "test/diagram-compare.test.mjs",
+    "test/diagram-compare-certainty.test.mjs"
   ]
 }
