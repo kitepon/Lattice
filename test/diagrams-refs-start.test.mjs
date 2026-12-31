@@ -80,6 +80,7 @@ test('references: each form passes and each defect is named', async (context) =>
   const moved = 'docs/m/module.c4#module';
   const all = await check({ function: moved, data_flow: moved, state: moved });
   assert.deepEqual([all.failures, all.diagrams.state.commit, all.diagrams.state.heading], [[], commit, 'module']);
+  assert.deepEqual((await check({ function: moved, data_flow: 'docs/d.md#Data flow', state: 'docs/d.md#State' })).failures, []);
   const codeOf = async (kind, ref, over) => (await check({ ...good, [kind]: ref }, over)).failures
     .find((failure) => failure.kind === kind)?.code;
   for (const [kind, ref, code] of [
