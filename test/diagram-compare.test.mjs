@@ -35,10 +35,10 @@ const model = () => ({
   schema: 'diagrams.model.v1', tests: ['test/**'],
   modules: [
     { id: 'a', source: ['a/', 'shared/'] },
-    { id: 'b', source: ['b', 'shared/'], ports: [{ id: 'api', entry: ['b/api.mjs', 'b/impl.mjs#helper'] }, { id: 'later' }] },
-    { id: 'app', source: ['cs/App', 'cs/Odd'], parts: [{ id: 'ui', source: ['cs/App/Ui'] }, { id: 'logic', source: ['cs/App/Logic'] }, { id: 'other', source: ['cs/App/Other'] }] },
-    { id: 'sw', source: ['sw'], parts: [{ id: 'ui', source: ['sw/Ui'] }, { id: 'logic', source: ['sw/Logic'] }] },
-    { id: 'core', source: ['cs/Core'], ports: [{ id: 'lib', entry: ['cs/Core/'] }] },
+    { id: 'b', source: ['b', 'shared/'], ports: [{ id: 'b.api', entry: ['b/api.mjs', 'b/impl.mjs#helper'] }, { id: 'b.later' }] },
+    { id: 'app', source: ['cs/App', 'cs/Odd'], parts: [{ id: 'app.ui', source: ['cs/App/Ui'] }, { id: 'app.logic', source: ['cs/App/Logic'] }, { id: 'app.other', source: ['cs/App/Other'] }] },
+    { id: 'sw', source: ['sw'], parts: [{ id: 'sw.ui', source: ['sw/Ui'] }, { id: 'sw.logic', source: ['sw/Logic'] }] },
+    { id: 'core', source: ['cs/Core'], ports: [{ id: 'core.lib', entry: ['cs/Core/'] }] },
   ],
   connections: [
     { from: 'a', to: 'b.later', kind: 'calls' },
@@ -101,7 +101,9 @@ test('one finding of each code, each unjudged reason, and each finding gone afte
   injected.caller = ['a/main.mjs#main'];
   injected.callee = ['b/impl.mjs#helper'];
   for (const finding of first.findings.filter((f) => f.code === 'connection_not_drawn')) {
-    fixed.connections.push(JSON.parse(finding.write.match(/\{.*\}/u)[0]));
+    const [, from, to] = finding.write.match(/add a calls connection from (\S+) to (\S+), or/u);
+    assert.equal(finding.connection, `${from} -> ${to}`);
+    fixed.connections.push({ from, to, kind: 'calls' });
   }
   fixed.connections.push({ from: 'a', to: 'b.api', kind: 'wire', caller: ['a/net.mjs'], callee: ['b/impl.mjs#helper'] });
   await writeFile(path.join(repo, 'a/load.mjs'), "export const machine = 'idle.machine.json';\n");
@@ -115,9 +117,9 @@ test('an empty end of a wire is anchor_not_found, and a bad model names the plac
   const { run } = await fixture(t);
   // write names the module that owns a missing port, so nobody edits another module's file.
   const portless = model();
-  portless.modules[1].ports = [{ id: 'later' }];
+  portless.modules[1].ports = [{ id: 'b.later' }];
   portless.connections = portless.connections.filter((c) => c.to !== 'b.api');
-  assert.match((await run(portless)).findings.find((f) => f.code === 'connection_not_drawn' && f.module === 'a').write, /^The owner of module b adds a port/u);
+  assert.match((await run(portless)).findings.find((f) => f.code === 'connection_not_drawn' && f.module === 'a').write, /^The owner of module b adds an entry for b\/api\.mjs to a port \(its ports are b\.later\)/u);
   const value = model();
   value.connections.push({ from: 'a', to: 'b.api', kind: 'wire' });
   const result = await run(value);
@@ -136,6 +138,9 @@ test('an empty end of a wire is anchor_not_found, and a bad model names the plac
   const malformed = model();
   malformed.connections.push({ from: 'a', to: 'b.api', kind: 'wire', caller: ['a/net.mjs#'], callee: ['b/impl.mjs'] });
   assert.ok((await run(malformed)).findings.some((f) => f.code === 'boundary_not_drawn' && f.path === 'a/net.mjs'));
+  const short = model();
+  short.modules[1].ports[0].id = 'api';
+  await assert.rejects(run(short), (error) => error.code === 'DIAGRAM_MODEL_INVALID' && error.detail.pointer === '/modules/1/ports/0/id');
   const bad = model();
   bad.connections[0].to = 'b.nothing';
   await assert.rejects(run(bad), (error) => error.code === 'DIAGRAM_MODEL_INVALID' && error.detail.pointer === '/connections/0/to');

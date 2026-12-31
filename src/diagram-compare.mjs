@@ -49,8 +49,7 @@ function validateModel(model) {
   object(model, '');
   if (model.schema !== 'diagrams.model.v1') fail('/schema', 'unknown schema');
   const ids = new Map();
-  const declare = (id, value, pointer) => {
-    if (typeof id !== 'string' || id === '') fail(pointer, 'expected an id');
+  const declare = (value, pointer) => {
     if (ids.has(value.id)) fail(pointer, `id "${value.id}" used twice`);
     ids.set(value.id, value);
   };
@@ -58,16 +57,18 @@ function validateModel(model) {
   const modules = model.modules.map((module, m) => {
     const at = `/modules/${m}`;
     object(module, at);
-    declare(module.id, { id: module.id, type: 'module' }, `${at}/id`);
+    if (typeof module.id !== 'string' || module.id === '') fail(`${at}/id`, 'expected an id');
+    declare({ id: module.id, type: 'module' }, `${at}/id`);
     const out = { id: module.id, external: module.external === true, source: texts(module.source, `${at}/source`), parts: [], ports: [] };
     for (const [field, type] of [['parts', 'part'], ['ports', 'port'], ['stores', 'store']]) {
       list(module[field], `${at}/${field}`).forEach((item, i) => {
         const where = `${at}/${field}/${i}`;
         object(item, where);
-        if (typeof item.id !== 'string' || item.id === '') fail(`${where}/id`, 'expected an id');
-        const entry = { id: `${module.id}.${item.id}`, type, module: module.id,
+        // Ids of parts, ports and stores are the full ones, as `from` and `to` use them.
+        if (typeof item.id !== 'string' || !item.id.startsWith(`${module.id}.`)) fail(`${where}/id`, `expected an id beginning with "${module.id}."`);
+        const entry = { id: item.id, type, module: module.id,
           source: texts(item.source, `${where}/source`), entry: texts(item.entry, `${where}/entry`) };
-        declare(item.id, entry, `${where}/id`);
+        declare(entry, `${where}/id`);
         if (type === 'part') out.parts.push(entry);
         if (type === 'port') out.ports.push(entry);
       });
@@ -360,15 +361,15 @@ export async function compareDiagrams({ modelPath, checkout }) {
       return to.entry.some((entry) => u.covers.some((file) => entryCovers(entry, file)));
     });
     if (drawn) continue;
-    const ports = model.modules.find((m) => m.id === target.module).ports
-      .filter((port) => port.entry.some((entry) => u.covers.some((file) => entryCovers(entry, file)))).map((port) => port.id);
-    const to = source.module === target.module ? target.id : ports[0];
-    const connection = to ? `{"from":"${source.id}","to":"${to}","kind":"calls"}` : '';
+    const ports = model.modules.find((m) => m.id === target.module).ports;
+    const covering = ports.find((port) => port.entry.some((entry) => u.covers.some((file) => entryCovers(entry, file))));
+    const to = source.module === target.module ? target.id : covering?.id;
+    const has = ports.length > 0 ? `its ports are ${ports.map((port) => port.id).join(', ')}` : 'it has no port';
     found('connection_not_drawn', [source.id, target.id, u.to], {
-      module: source.module, path: u.from, line: u.line, connection: to ? `${source.id} -> ${to}` : '',
+      module: source.module, path: u.from, line: u.line, connection: `${source.id} -> ${to ?? target.id}`,
       detail: `${u.from} uses ${u.to} of ${target.id}, and no calls connection from ${source.id} covers it`,
-      write: to ? `In the diagram of module ${source.module} add the connection ${connection}.`
-        : `The owner of module ${target.module} adds a port whose entry names "${u.to}"; then the owner of ${source.module} adds a calls connection from ${source.id} to that port.`,
+      write: to ? `In the diagram of module ${source.module} add a calls connection from ${source.id} to ${to}, or stop using ${u.to}.`
+        : `The owner of module ${target.module} adds an entry for ${u.to} to a port (${has}); then the owner of module ${source.module} adds a calls connection from ${source.id} to that port. Or stop using ${u.to}.`,
     });
   }
 
@@ -416,7 +417,7 @@ export async function compareDiagrams({ modelPath, checkout }) {
     if (reason) { skip(reason[0], module, `${connection} (${reason[1]})`); continue; }
     found('connection_not_in_code', [c.from, c.to], { module, connection,
       detail: `${connection} is drawn as calls, and no file of ${c.from} uses it`,
-      write: `In the diagram of module ${module} remove the connection {"from":"${c.from}","to":"${c.to}","kind":"calls"}.` });
+      write: `In the diagram of module ${module} remove the calls connection from ${c.from} to ${c.to}, or write the code that uses it.` });
   }
 
   // --- boundary_not_drawn --------------------------------------------------------------------------------------------
@@ -449,7 +450,7 @@ export async function compareDiagrams({ modelPath, checkout }) {
     if (!opening) continue;
     found('boundary_not_drawn', [file], { module: unit.module, path: file, line: opening.line,
       detail: `${file} opens a connection (${opening.name}) and no wire connection has a caller in it`,
-      write: `In the diagram of module ${unit.module} add a connection from ${unit.id} with "kind":"wire" and a caller "${file}#<the function that opens it>" (or "${file}" when no function does).` });
+      write: `In the diagram of module ${unit.module} add a wire connection from ${unit.id} whose caller is ${file}#<the function that opens it>, or ${file} when no function does.` });
   }
 
   // --- machine_not_loaded --------------------------------------------------------------------------------------------
