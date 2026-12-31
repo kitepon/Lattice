@@ -181,7 +181,7 @@ A project file with a condition or `Compile Remove` that the reader does not eva
 | `anchor_not_found` | an `entry`, `caller` or `callee` names a symbol or path that does not exist; with the nearest names | port or connection, anchor |
 | `anchor_wrong_owner` | it exists in a file of another module | port or connection, anchor |
 | `boundary_not_drawn` | a file opens a process or network connection (next table) and no `wire` has a `caller` in it | file |
-| `machine_not_loaded` | no tracked file of the owning module or of a module that is an app names the `.machine.json` file; Markdown, `.c4`, tests and the file itself do not count | machine |
+| `machine_not_loaded` | no tracked file names the `.machine.json` file by its file name; Markdown, `.c4`, tests and the file itself do not count | machine |
 
 - A `calls` to a port with an empty `entry` (a module that has not moved, or an external one) gives no `connection_not_in_code`: it is `unjudged` (`port_without_entry`). It also draws no use, so the `connection_not_drawn` of that pair stays until the target's owner writes the `entry`.
 - The source file is not in the key of `connection_not_drawn`: a second file that uses an already undrawn target is the same mismatch.
