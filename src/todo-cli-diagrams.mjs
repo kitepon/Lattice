@@ -3,10 +3,12 @@
 
 import { resolveTodoActor } from './todo-authoring-input.mjs';
 import { todoSelfDigest } from './todo-contracts.mjs';
-import { checkDiagramReferences } from './diagram-check.mjs';
+import { chartRepository, checkDiagramReferences, isModuleSet } from './diagram-check.mjs';
+import { DIAGRAM_SNAPSHOT_ENV, readDiagramSnapshot } from './diagram-snapshot.mjs';
+import { anchorsOf, claimsOf } from './todo-judgment.mjs';
 import {
-  appendTodoEvent, createTodoStoreWriter, readTodoPlanCreatedBy, readTodoStore, resolveTodoStartRetractionBinding,
-  TodoStoreError,
+  appendTodoEvent, createTodoStoreWriter, readTodoPlanCreatedBy, readTodoStore, readTodoWitnessSet,
+  resolveTodoStartRetractionBinding, TodoStoreError,
 } from './todo-store.mjs';
 import { withStartRetractionGuard } from './runtime-pull-intake.mjs';
 import { holderOf, lastStart, projectTaskDiagrams } from './todo-diagrams.mjs';
@@ -44,7 +46,7 @@ function notHolder(member, planKey, taskId, agent) {
 }
 
 /** Who may record a set on this task now: null, or the refusal. `creator` = the plan's creator. */
-function setRefusal({ store, member, taskId, agent, creator }) {
+function setRefusal({ store, member, taskId, agent, creator, shared }) {
   const { plan } = member;
   const planKey = plan.plan_key;
   const task = plan.tasks.find(({ task_id: id }) => id === taskId);
@@ -59,7 +61,7 @@ function setRefusal({ store, member, taskId, agent, creator }) {
     return holds || task.lane === agent || creator === agent ? null : notHolder(member, planKey, taskId, agent);
   }
   const { branched, parallel, sources } = facts.of(taskId);
-  if (branched) {
+  if (branched && !shared) {
     const lane = (id) => plan.tasks.find((other) => other.task_id === id)?.lane ?? null;
     return refuse('DIAGRAMS_BELONG_UPSTREAM', 'diagrams_belong_upstream', { plan_key: planKey, task_id: taskId,
       parallel_tasks: parallel,
@@ -83,13 +85,14 @@ export async function setDiagrams({ repoRoot, env, planKey, taskId, references }
   const { member, task } = selectTask(store, planKey, taskId);
   const agent = resolveTodoActor(env).agent;
   const creator = (await readTodoPlanCreatedBy({ repoRoot, member }))?.agent ?? null;
-  const early = setRefusal({ store, member, taskId: task.task_id, agent, creator });
+  const shared = isModuleSet(references);
+  const early = setRefusal({ store, member, taskId: task.task_id, agent, creator, shared });
   if (early !== null) throw early;
   const { diagrams, failures } = await checkDiagramReferences({ repoRoot, references, env });
   if (diagrams === null) {
     throw refuse('DIAGRAMS_REFUSED', 'diagrams_refused', { plan_key: planKey, task_id: task.task_id, failures,
       next_action: `Fix every failure and run: ${setCommand(planKey, task.task_id)} (ref = [owner/repo@][commit:]path#heading;`
-        + ' push the file first, and fetch with `lattice diagrams fetch` on a host that keeps diagram stores).' });
+        + ' or a .c4 view, .machine.json id, .c4#stateless or module.c4#module; push the file first, and fetch with `lattice diagrams fetch` on a host that keeps diagram stores).' });
   }
   const recorded = await appendTodoEvent({
     repoRoot, writer: createTodoStoreWriter({ caller: 'g5-authoring' }), planKey,
@@ -97,7 +100,7 @@ export async function setDiagrams({ repoRoot, env, planKey, taskId, references }
     validateProspectiveEvent: ({ store: locked, member: current }) => {
       const refusal = current.plan.plan_version !== member.plan.plan_version
         ? refuse('STORE_WRITE_CONFLICT', 'plan_version_changed', { next_action: setCommand(planKey, task.task_id) })
-        : setRefusal({ store: locked, member: current, taskId: task.task_id, agent, creator });
+        : setRefusal({ store: locked, member: current, taskId: task.task_id, agent, creator, shared });
       return refusal === null ? { ok: true }
         : { ok: false, code: refusal.code, detail: { ...refusal.detail, reason: refusal.detail?.reason ?? refusal.message } };
     },
@@ -121,6 +124,114 @@ export async function startWithDiagrams({ repoRoot, env, planKey, taskId, refere
   }
   const { result_digest: _digest, ...rest } = started;
   return sealed({ ...rest, diagrams });
+}
+
+const MAX_FULL_MODULES = 3;
+const MAX_MERMAID_BYTES = 32 * 1024;
+
+/** The module that owns `file`: the longest `source` entry; a tie between two modules owns nothing. */
+function ownerOf(sources, file) {
+  let best = 0;
+  let owners = [];
+  for (const { id, source } of sources) {
+    for (const entry of source ?? []) {
+      const name = String(entry).replace(/\/$/u, '');
+      if (file !== name && !file.startsWith(`${name}/`)) continue;
+      if (name.length > best) [best, owners] = [name.length, [id]];
+      else if (name.length === best && !owners.includes(id)) owners.push(id);
+    }
+  }
+  return owners.length === 1 ? owners[0] : null;
+}
+
+/** The modules a task touches, first rule that gives any: declared functions, recorded diagrams, the lane. */
+function touchedModules({ snapshot, claims, records, lane }) {
+  const known = new Map(snapshot.modules.map((module) => [module.id, module]));
+  const owned = new Map();
+  for (const [file, list] of claims) {
+    const id = ownerOf(snapshot.sources, file);
+    if (known.has(id)) owned.set(id, (owned.get(id) ?? 0) + list.filter(({ access }) => access === 'write').length);
+  }
+  if (owned.size > 0) {
+    return { sure: true, modules: [...owned].sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1)).map(([id]) => known.get(id)) };
+  }
+  const paths = new Set(records.flatMap((record) => [record.function, record.data_flow, record.state].map((ref) => ref.path)));
+  const named = snapshot.modules.filter((module) => paths.has(module.file));
+  if (named.length > 0) return { sure: false, modules: named };
+  const mine = lane ? snapshot.modules.filter((module) => module.botId === lane) : [];
+  return { sure: mine.length === 1, modules: mine };
+}
+
+/** The first modules in full: views, flows through a declared function, neighbours, open findings. */
+function moduleViews(snapshot, modules, functions) {
+  let room = MAX_MERMAID_BYTES;
+  const view = (name) => {
+    const mermaid = snapshot.mermaid[name];
+    if (typeof mermaid !== 'string' || Buffer.byteLength(mermaid) > room) return { view: name, show: `diagrams show ${name}` };
+    room -= Buffer.byteLength(mermaid);
+    return { view: name, mermaid };
+  };
+  return modules.slice(0, MAX_FULL_MODULES).map((module) => ({
+    id: module.id,
+    moved: module.moved === true,
+    function_view: module.functionView ? view(module.functionView) : null,
+    flows: (module.flows ?? []).filter((flow) => flow.anchors?.some((anchor) => functions.has(anchor)))
+      .map((flow) => view(flow.view)),
+    machines: module.machines ?? [],
+    neighbours: (module.neighbours ?? []).map((next) => `${next.direction} ${next.module} ${next.port} ${next.botId ?? '-'}`),
+    findings: snapshot.findings.filter((finding) => finding.modules?.includes(module.id))
+      .map(({ code, detail, write }) => ({ code, detail, write })),
+  }));
+}
+
+/** `record` = the start gave no references of its own, so a moved module may be recorded. */
+async function readDiagramContext({ repoRoot, env, planKey, taskId, record }) {
+  const unavailable = (reason) => ({ status: 'unavailable', reason,
+    message: '`diagrams show` prints them from your clone' });
+  const { snapshot, reason } = await readDiagramSnapshot(env);
+  if (snapshot === undefined) return unavailable(reason);
+  const repository = await chartRepository({ repoRoot, env });
+  if (repository?.toLowerCase() !== snapshot.repository.toLowerCase()) return unavailable('other_repository');
+  const store = await readTodoStore({ repoRoot });
+  const { member, task } = selectTask(store, planKey, taskId);
+  const facts = factsOf(store, member);
+  const { sources, gaps } = facts.of(task.task_id);
+  const witness = await readTodoWitnessSet({ repoRoot, planKey }).catch(() => null);
+  const row = witness?.manual_witness?.[task.task_id];
+  const claims = row === undefined ? new Map() : claimsOf(row);
+  const functions = new Set(anchorsOf(claims).map(({ path: file, symbol }) => `${file}#${symbol}`));
+  const { sure, modules } = touchedModules({ snapshot, claims, lane: task.lane,
+    records: sources.map((id) => facts.records.get(id)) });
+  let recorded = false;
+  let failures = [];
+  if (record && sure && modules.length > 0 && modules.every((module) => module.moved === true)
+    && sources.length === 0 && gaps.length === 0) {
+    const ref = `${snapshot.repository}@${snapshot.commit}:${modules[0].file}#module`;
+    try {
+      await setDiagrams({ repoRoot, env, planKey, taskId: task.task_id,
+        references: { function: ref, data_flow: ref, state: ref } });
+      recorded = true;
+    } catch (error) {
+      if (!(error instanceof TodoStoreError)) throw error;
+      failures = error.detail?.failures ?? [{ code: error.code, next_action: error.detail?.next_action ?? null }];
+    }
+  }
+  return { status: 'available', commit: snapshot.commit, modules: moduleViews(snapshot, modules, functions),
+    other_modules: modules.slice(MAX_FULL_MODULES).map(({ id }) => id), recorded, failures };
+}
+
+/** `todo start` on a host that names a snapshot adds `diagram_context`. No problem with it changes the start. */
+export async function startWithDiagramContext({ repoRoot, env, planKey, taskId, record, started }) {
+  if (!env[DIAGRAM_SNAPSHOT_ENV] || started.kind !== 'start') return started;
+  let context;
+  try {
+    context = await readDiagramContext({ repoRoot, env, planKey, taskId, record });
+  } catch (error) {
+    // The start is already recorded: an unknown failure here is named in the answer, never thrown.
+    context = { status: 'unavailable', reason: 'unreadable', message: String(error?.message ?? error).slice(0, 500) };
+  }
+  const { result_digest: _digest, ...rest } = started;
+  return sealed({ ...rest, diagram_context: context });
 }
 
 const clip = (text, limit) => ([...text].length <= limit ? text : `${[...text].slice(0, limit - 1).join('')}…`);

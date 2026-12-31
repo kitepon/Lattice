@@ -70,6 +70,8 @@
     "scripts/verify-cli-surface.mjs",
     "src/diagram-check.mjs",
     "src/diagram-store.mjs",
+    "src/diagram-snapshot.mjs",
+    "test/diagrams-refs-start.test.mjs",
     "test/diagrams-check-and-stores.test.mjs",
     "src/todo-diagrams.mjs",
     "src/todo-cli-diagrams.mjs",

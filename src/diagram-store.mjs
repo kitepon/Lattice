@@ -150,23 +150,44 @@ export async function fetchDiagramStore({ repository, limitSeconds = null, env }
   return result({ repository: listed, fetched: true, default_branch: branch });
 }
 
-const USAGE = 'diagrams fetch --repo <owner/repo> [--limit-seconds <n>] [--json]';
+const USAGE = {
+  fetch: 'diagrams fetch --repo <owner/repo> [--limit-seconds <n>] [--json]',
+  compare: 'diagrams compare --model <file> --path <checkout> [--json]',
+};
+const FLAGS = { fetch: ['--repo', '--limit-seconds'], compare: ['--model', '--path'] };
 
-export async function runDiagramsCli({ argv, env, stdout, stderr }) {
+/** `compare` = a stand-in for tests; the comparison itself is the code graph's and is loaded when the command runs. */
+export async function runDiagramsCli({ argv, env, stdout, stderr, compare = null }) {
   const words = argv.filter((word) => word !== '--json');
   const flags = {};
-  let valid = words[1] === 'fetch';
+  const command = words[1];
+  let valid = Object.hasOwn(FLAGS, command ?? '');
   for (let index = 2; valid && index < words.length; index += 2) {
     const name = words[index];
-    valid = ['--repo', '--limit-seconds'].includes(name) && words[index + 1] !== undefined && !(name in flags);
+    valid = FLAGS[command].includes(name) && words[index + 1] !== undefined && !(name in flags);
     flags[name] = words[index + 1];
   }
   const limit = flags['--limit-seconds'];
-  valid &&= isRepositoryName(flags['--repo']) && (limit === undefined || /^[1-9][0-9]{0,5}$/u.test(limit));
+  if (command === 'fetch') {
+    valid &&= isRepositoryName(flags['--repo']) && (limit === undefined || /^[1-9][0-9]{0,5}$/u.test(limit));
+  } else valid &&= Boolean(flags['--model'] && flags['--path']);
   const fail = (code, message, detail) => stderr.write(`${JSON.stringify({ schema: 'lattice.cli_error.v2', code, message, detail })}\n`);
   if (!valid) {
-    fail('USAGE', `unsupported command or arguments: ${argv.join(' ')}`, { next_action: `lattice ${USAGE}` });
+    fail('USAGE', `unsupported command or arguments: ${argv.join(' ')}`,
+      { next_action: `lattice ${USAGE[command] ?? Object.values(USAGE).join(' | lattice ')}` });
     return 2;
+  }
+  if (command === 'compare') {
+    try {
+      const run = compare ?? (await import('./diagram-compare.mjs')).compareDiagrams;
+      stdout.write(`${JSON.stringify(await run({ modelPath: path.resolve(flags['--model']),
+        checkout: path.resolve(flags['--path']) }))}\n`);
+      return 0;
+    } catch (error) {
+      if (!['DIAGRAM_MODEL_INVALID', 'DIAGRAM_COMPARE_INDEX_FAILED'].includes(error?.code)) throw error;
+      fail(error.code, error.message, error.detail);
+      return 2;
+    }
   }
   try {
     stdout.write(`${JSON.stringify(await fetchDiagramStore({ repository: flags['--repo'],

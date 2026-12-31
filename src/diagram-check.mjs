@@ -1,10 +1,11 @@
 // The check of a task's three diagram references (V1-V7), on local objects only.
-// docs/architecture/dfd-task-diagrams.md "The check"
+// docs/architecture/dfd-task-diagrams.md "The check", dfd-diagrams-compare.md "References to the new diagrams"
 // The machine does not judge whether a diagram is right, current or about the goal.
 
 import path from 'node:path';
 
 import { diagramStoreConfig, diagramStoreDir, githubRepository, isRepositoryName, listedRepository } from './diagram-store.mjs';
+import { DIAGRAM_SNAPSHOT_ENV, readDiagramSnapshot } from './diagram-snapshot.mjs';
 import { gitSpawnSync } from './git-process.mjs';
 import { readTodoChartMeta } from './todo-store.mjs';
 
@@ -99,6 +100,87 @@ function sectionHasDiagram({ fences, prose }, from, to, kind) {
   return mermaid(true) || hasTransitionTable(own) || own.some(({ line }) => /^\s{0,3}Stateless:\s*\S/u.test(line));
 }
 
+/**
+ * Words, strings and braces of a .c4 file, comments dropped. Not a LikeC4 parser: `diagrams check` validates the model.
+ * `//` after `:` is an unquoted address, not a comment.
+ */
+function c4Tokens(text) {
+  const pattern = /(?<!:)\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|("""|'''|"|')((?:\\[\s\S]|(?!\1)[\s\S])*)(?:\1|$)|(->|<-|\]->|-\[|[{}])|([\p{L}\p{N}_.]+(?:-(?![>[])[\p{L}\p{N}_.]+)*)/gu;
+  const tokens = [];
+  for (const [, quote, string, mark, word] of text.matchAll(pattern)) {
+    if (quote !== undefined) tokens.push({ string });
+    else if (mark !== undefined) tokens.push({ mark });
+    else if (word !== undefined) tokens.push({ word });
+  }
+  return tokens;
+}
+
+/** The tokens of the block that opens at or after `from`. */
+function c4Block(tokens, from) {
+  const start = tokens.findIndex((token, index) => index >= from && token.mark === '{');
+  if (start < 0) return [];
+  let depth = 0;
+  for (let index = start; index < tokens.length; index += 1) {
+    if (tokens[index].mark === '{') depth += 1;
+    else if (tokens[index].mark === '}' && (depth -= 1) === 0) return tokens.slice(start + 1, index);
+  }
+  return tokens.slice(start + 1);
+}
+
+/** V5 and V6 of a .c4 reference: null, or the failure code. */
+function checkC4(kind, id, text) {
+  const tokens = c4Tokens(text);
+  if (kind === 'state') {
+    if (id !== 'stateless') return 'no_diagram_in_section';
+    const found = tokens.flatMap((token, index) => (token.word === 'metadata'
+      ? c4Block(tokens, index).flatMap((entry, at, block) => (entry.word === 'stateless' ? [block[at + 1]] : [])) : []));
+    if (found.length === 0) return 'heading_not_found';
+    if (found.length > 1) return 'heading_ambiguous';
+    return found[0]?.string?.trim() ? null : 'no_diagram_in_section';
+  }
+  const dynamic = kind === 'data_flow';
+  const found = tokens.flatMap((token, index) => {
+    const before = tokens[index - 1]?.word;
+    const next = tokens[index + 2];
+    return token.word === 'view' && (dynamic ? before === 'dynamic' : before !== 'dynamic' && before !== 'deployment')
+      && tokens[index + 1]?.word === id && (next?.mark === '{' || next?.word === 'of' || next?.word === 'extends') ? [index] : [];
+  });
+  if (found.length === 0) return 'heading_not_found';
+  if (found.length > 1) return 'heading_ambiguous';
+  const block = c4Block(tokens, found[0]);
+  const drawn = dynamic ? block.some(({ mark }) => mark === '->' || mark === '<-' || mark === ']->')
+    : block.some(({ word }) => word === 'include');
+  return drawn ? null : 'no_diagram_in_section';
+}
+
+/** V5 and V6 of a .machine.json reference: null, or the failure code. */
+function checkMachine(kind, id, text) {
+  if (kind !== 'state') return 'no_diagram_in_section';
+  let machine;
+  try { machine = JSON.parse(text); } catch { return 'no_diagram_in_section'; }
+  if (machine?.id !== id) return 'heading_not_found';
+  return Object.keys(machine.states ?? {}).length > 0 ? null : 'no_diagram_in_section';
+}
+
+/** `<path>/module.c4#module`: all three kinds of a module that has moved. */
+const namesModule = (parsed) => parsed !== null && parsed.heading === 'module' && path.posix.basename(parsed.path) === 'module.c4';
+
+/** All three references name a module's shared model: nothing can diverge, so the branched rule does not apply. */
+export const isModuleSet = (references) => DIAGRAM_KINDS.every((kind) => namesModule(parseDiagramRef(references[kind])));
+
+/** `moved` is known for the snapshot commit only: `{commit}` to read, or `{code}`. */
+function movedModule(parsed, repository, { snapshot }) {
+  if (snapshot === undefined || snapshot.repository.toLowerCase() !== repository.toLowerCase()) {
+    return { code: 'snapshot_unavailable' };
+  }
+  if (parsed.commit !== null && parsed.commit !== snapshot.commit) {
+    return { code: 'snapshot_commit_differs',
+      next_action: 'For a branch name the views and the machine: <path>.c4#<view id>, <path>.machine.json#<machine id>.' };
+  }
+  return snapshot.modules.some((module) => module.file === parsed.path && module.moved === true)
+    ? { commit: snapshot.commit } : { code: 'module_not_moved' };
+}
+
 function reader(cwd, env, prefix = []) {
   const gitEnv = { ...env, GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1' };
   return (args) => {
@@ -108,38 +190,55 @@ function reader(cwd, env, prefix = []) {
   };
 }
 
+/** The repository of the chart at `repoRoot`: its bound one, else (standalone) named after its own address; or null. */
+export async function chartRepository({ repoRoot, env }) {
+  const bound = (await readTodoChartMeta({ repoRoot })).repo?.url ?? null;
+  if (diagramStoreConfig(env).root !== null) return githubRepository(bound);
+  const url = bound ?? reader(repoRoot, env)(['config', '--get', 'remote.origin.url'])?.trim() ?? '';
+  const tail = url.replace(/\.git\/?$|\/$/u, '').split(/[/:\\]/u).slice(-2).join('/');
+  return githubRepository(url) ?? (isRepositoryName(tail) ? tail
+    : `local/${path.basename(repoRoot).replace(/[^0-9A-Za-z_.-]/gu, '-')}`);
+}
+
 /** Where a named repository (null = the default) is read from: `{repository, git}`, or null when it is not listed. */
 async function sources({ repoRoot, env }) {
   const { root, repositories } = diagramStoreConfig(env);
-  const bound = (await readTodoChartMeta({ repoRoot })).repo?.url ?? null;
+  const own = await chartRepository({ repoRoot, env });
   if (root === null) {
-    // Standalone: the one repository is the chart's own, named after its address.
+    // Standalone: the one repository is the chart's own.
     const git = reader(repoRoot, env);
-    const url = bound ?? git(['config', '--get', 'remote.origin.url'])?.trim() ?? '';
-    const tail = url.replace(/\.git\/?$|\/$/u, '').split(/[/:\\]/u).slice(-2).join('/');
-    const own = githubRepository(url) ?? (isRepositoryName(tail) ? tail
-      : `local/${path.basename(repoRoot).replace(/[^0-9A-Za-z_.-]/gu, '-')}`);
     return (named) => (named === null || named.toLowerCase() === own.toLowerCase() ? { repository: own, git } : null);
   }
   return (named) => {
-    const listed = listedRepository(repositories, named ?? githubRepository(bound));
+    const listed = listedRepository(repositories, named ?? own);
     if (listed === null) return null;
     return { repository: listed, git: reader(repoRoot, env, [`--git-dir=${diagramStoreDir(root, listed)}`]) };
   };
 }
 
-/** One reference through V2-V6: `{record, section}` or `{code}`. */
-function checkOne(kind, parsed, source) {
+/** One reference through V2-V6: `{record, section}` or `{code}`. `snapshot` = the read one, for `#module` only. */
+function checkOne(kind, parsed, source, snapshot) {
   if (source === null) return { code: 'repository_not_listed' };
   const { repository, git } = source;
-  const commit = git(['rev-parse', '--verify', '--quiet', `${parsed.commit ?? 'refs/remotes/origin/HEAD'}^{commit}`])?.trim();
+  const module = namesModule(parsed) ? movedModule(parsed, repository, snapshot) : null;
+  if (module?.code) return module;
+  const wanted = module?.commit ?? parsed.commit ?? 'refs/remotes/origin/HEAD';
+  const commit = git(['rev-parse', '--verify', '--quiet', `${wanted}^{commit}`])?.trim();
   if (!commit || !git(['for-each-ref', '--count=1', `--contains=${commit}`, 'refs/remotes/origin/'])) return { code: 'commit_not_found' };
-  const listing = /\.(?:md|markdown)$/iu.test(parsed.path)
+  const listing = /\.(?:md|markdown|c4|machine\.json)$/iu.test(parsed.path)
     ? git(['--literal-pathspecs', 'ls-tree', '-l', '-z', '--full-tree', commit, '--', parsed.path]) : null;
   const entry = /^100(?:644|755) blob ([0-9a-f]+) +([0-9]+)\t([^\0]*)\0$/u.exec(listing ?? '');
   if (entry === null || entry[3] !== parsed.path || Number(entry[2]) > MAX_FILE_BYTES) return { code: 'file_not_found' };
   const content = git(['cat-file', 'blob', entry[1]]);
   if (content === null) return { code: 'file_not_found' };
+  const record = { repository, commit, path: parsed.path, heading: parsed.heading, blob: entry[1] };
+  if (module !== null) return { record, section: null };
+  const file = JSON.stringify([repository, commit, parsed.path]);
+  const other = /\.c4$/iu.test(parsed.path) ? checkC4 : /\.machine\.json$/iu.test(parsed.path) ? checkMachine : null;
+  if (other !== null) {
+    const code = other(kind, parsed.heading, content.replace(/^\uFEFF/u, ''));
+    return code === null ? { record, section: { file, chain: [parsed.heading] } } : { code };
+  }
   const document = scan(content.replace(/^\uFEFF/u, ''));
   const found = matchHeadings(document.headings, parsed.heading);
   if (found.length === 0) return { code: 'heading_not_found' };
@@ -147,8 +246,7 @@ function checkOne(kind, parsed, source) {
   const [{ level, start, chain }] = found;
   const end = document.headings.find((heading) => heading.start > start && heading.level <= level)?.start ?? document.lines.length;
   if (!sectionHasDiagram(document, start, end, kind)) return { code: 'no_diagram_in_section' };
-  return { record: { repository, commit, path: parsed.path, heading: parsed.heading, blob: entry[1] },
-    section: { file: JSON.stringify([repository, commit, parsed.path]), chain } };
+  return { record, section: { file, chain } };
 }
 
 const contains = (outer, inner) => outer.file === inner.file && outer.chain.length <= inner.chain.length
@@ -160,6 +258,8 @@ const contains = (outer, inner) => outer.file === inner.file && outer.chain.leng
  */
 export async function checkDiagramReferences({ repoRoot, references, env = process.env }) {
   const source = await sources({ repoRoot, env });
+  const snapshot = env[DIAGRAM_SNAPSHOT_ENV] && DIAGRAM_KINDS.some((kind) => namesModule(parseDiagramRef(references[kind])))
+    ? await readDiagramSnapshot(env) : {};
   const failures = [];
   const passed = [];
   for (const kind of DIAGRAM_KINDS) {
@@ -170,12 +270,12 @@ export async function checkDiagramReferences({ repoRoot, references, env = proce
       failures.push({ kind, ref, code: ref === null || ref === '' ? 'diagram_missing' : 'heading_not_found' });
       continue;
     }
-    const checked = checkOne(kind, parsed, source(parsed.repository));
-    if (checked.code) failures.push({ kind, ref, code: checked.code });
+    const checked = checkOne(kind, parsed, source(parsed.repository), snapshot);
+    if (checked.code) failures.push({ kind, ref, ...checked });
     else passed.push({ kind, ref, ...checked });
   }
   for (const [index, { kind, ref, section }] of passed.entries()) {
-    if (passed.slice(0, index).some((earlier) => contains(earlier.section, section) || contains(section, earlier.section))) {
+    if (section !== null && passed.slice(0, index).some((earlier) => earlier.section !== null && contains(earlier.section, section) || contains(section, earlier.section))) {
       failures.push({ kind, ref, code: 'same_section' });
     }
   }
