@@ -176,6 +176,8 @@ The machine does not judge whether a diagram is right, current or about this goa
 | Listing | `LATTICE_DIAGRAM_STORES` (root directory) and `LATTICE_DIAGRAM_REPOS` (`owner/repo`, comma-separated), both from the host's environment; a seat cannot pass either | the list for V2 | root unset = standalone: the only repository is the chart's own Git repository (`repo` of `chart.json`, else `remote.origin.url`) with its `refs/remotes/origin/*`, and nothing is fetched; without `refs/remotes/origin/HEAD` a reference must name its commit |
 | `lattice diagrams fetch --repo <owner/repo> [--limit-seconds <n>] --json` | a listed repository; the credential, if any, comes only through Git's own environment | bare store `<root>/<owner>/<repo>.git`, made on first use; refspec `+refs/heads/*:refs/remotes/origin/*`, `--prune --no-tags`; origin's default branch kept as `refs/remotes/origin/HEAD` | `DIAGRAM_UNREADABLE` (unreachable, time limit: call again), `DIAGRAM_REPO_AUTH_FAILED` (host setting), `DIAGRAM_REPO_NOT_LISTED` |
 
+- At the limit git and its transport helpers stop together: their process group gets `SIGTERM`, then `SIGKILL`; Windows has no
+  group, so `taskkill /T /F` stops the tree from git while git is still alive (forced: a left lock waits for the sweep below).
 - The first fetch takes the whole history; the host runs it when it lists the repository, with its own limit. Later ones default to 25 s.
 - It reads no chart and no working directory (`CWD_FREE_COMMANDS`), takes no Store lock and never prompts (`GIT_TERMINAL_PROMPT=0`).
   The host skips it only when every reference names a full commit already reachable from the stored default branch: another branch

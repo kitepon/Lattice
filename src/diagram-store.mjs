@@ -2,6 +2,7 @@
 // docs/architecture/dfd-task-diagrams.md "Diagram stores and the fetch"
 // It reads no chart, takes no Store lock, never prompts and never prints git's output (a credential may be in it).
 
+import { execFile } from 'node:child_process';
 import { lstat, mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -46,7 +47,7 @@ function refusal(code, message, detail) {
 
 const AUTH_FAILED = /authentication failed|could not read (?:username|password)|terminal prompts disabled|permission denied \(publickey|returned error: 40[13]|repository not found|repository '.*' not found/iu;
 
-/** Run git in its own process group so the limit also stops its transport helpers. */
+/** The limit stops git and its transport helpers: they hold its pipes, so a survivor keeps the call open. */
 function run(args, { env, deadline = null }) {
   return new Promise((resolve) => {
     const grouped = process.platform !== 'win32';
@@ -55,7 +56,13 @@ function run(args, { env, deadline = null }) {
     let stderr = '';
     let timedOut = false;
     const kill = (signal) => {
-      try { if (grouped) process.kill(-child.pid, signal); else child.kill(signal); } catch { /* already gone */ }
+      // Windows has no process group: stop the tree while git is alive, or its helpers are no longer found.
+      if (!grouped) {
+        execFile('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true },
+          (error) => { if (error) child.kill(); });
+        return;
+      }
+      try { process.kill(-child.pid, signal); } catch { /* already gone */ }
     };
     const timers = [];
     if (deadline !== null) {

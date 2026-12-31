@@ -110,7 +110,8 @@ test('standalone reads the chart\'s own origin refs and nothing else', async (co
   assert.match(passed.diagrams.function.repository, /^[^/]+\/origin$/u);
 });
 
-test('a failed or interrupted fetch moves no ref and never prints the credential', async (context) => {
+// Bounded: a limit that leaves a transport helper running never returns.
+test('a failed or interrupted fetch moves no ref and never prints the credential', { timeout: 60_000 }, async (context) => {
   const { stores, through, fetch } = await workspace(context);
   const server = createServer((request, response) => {
     if (request.url.startsWith('/hang')) return;
