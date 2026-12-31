@@ -22,6 +22,10 @@ export interface ImportFact {
   line: number;
   /** Python `from x import a, b`: the imported names (each may be a module file). */
   names?: string[];
+  /** TypeScript `import type` / `export type`: erased, so nothing is loaded or opened. */
+  type_only?: true;
+  /** JS/TS local names the import or `require` binds, so an own `Worker` is not read as the global. */
+  bound?: string[];
 }
 
 export interface FileFacts {
@@ -44,6 +48,38 @@ function literal(node: SyntaxNode | null | undefined): string | null {
   return node.text.slice(1, -1);
 }
 
+const isTyped = (node: SyntaxNode) => node.children.some((c) => c?.type === 'type');
+
+/** `import type`, or a list whose every name is marked `type`. */
+function typeOnly(node: SyntaxNode): boolean {
+  if (isTyped(node)) return true;
+  const clause = node.namedChildren.find((c) => c && (c.type === 'import_clause' || c.type === 'export_clause'));
+  if (!clause) return false;
+  if (clause.type === 'export_clause') return clause.namedChildCount > 0 && clause.namedChildren.every((c) => c !== null && isTyped(c));
+  const parts = clause.namedChildren;
+  const named = parts.length === 1 && parts[0]?.type === 'named_imports' ? parts[0].namedChildren : [];
+  return named.length > 0 && named.every((c) => c !== null && isTyped(c));
+}
+
+/** The local names an import clause or a `require` declarator binds. */
+function boundNames(node: SyntaxNode): string[] {
+  if (node.type === 'call_expression') {
+    let holder = node.parent;
+    while (holder && (holder.type === 'await_expression' || holder.type === 'parenthesized_expression')) holder = holder.parent;
+    const name = holder?.type === 'variable_declarator' ? holder.childForFieldName('name') : null;
+    if (!name) return [];
+    if (name.type === 'identifier') return [name.text];
+    return name.descendantsOfType(['shorthand_property_identifier_pattern', 'identifier']).flatMap((c) => (c ? [c.text] : []));
+  }
+  const clause = node.namedChildren.find((c) => c?.type === 'import_clause');
+  if (!clause) return [];
+  return clause.descendantsOfType(['import_specifier', 'identifier']).flatMap((c) => {
+    if (!c) return [];
+    if (c.type === 'import_specifier') return [(c.childForFieldName('alias') ?? c.childForFieldName('name'))?.text ?? ''];
+    return c.parent?.type === 'import_specifier' ? [] : [c.text];
+  });
+}
+
 function scriptImports(root: SyntaxNode): ImportFact[] {
   const out: ImportFact[] = [];
   const types = ['import_statement', 'export_statement', 'import_require_clause', 'call_expression'];
@@ -53,10 +89,12 @@ function scriptImports(root: SyntaxNode): ImportFact[] {
     if (node.type === 'call_expression') {
       const fn = node.childForFieldName('function');
       if (!fn || !(fn.type === 'import' || (fn.type === 'identifier' && fn.text === 'require'))) continue;
-      out.push({ spec: literal(node.childForFieldName('arguments')?.namedChild(0)), line });
+      out.push({ spec: literal(node.childForFieldName('arguments')?.namedChild(0)), line, bound: boundNames(node) });
     } else {
       const source = node.childForFieldName('source');
-      if (source) out.push({ spec: literal(source), line });
+      if (source) {
+        out.push({ spec: literal(source), line, bound: boundNames(node), ...(typeOnly(node) ? { type_only: true as const } : {}) });
+      }
     }
   }
   return out;

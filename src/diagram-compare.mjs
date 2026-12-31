@@ -158,6 +158,29 @@ function pythonTargets(from, { spec, names = [] }, tracked) {
   return [];
 }
 
+// Comments and trailing commas out, strings untouched: enough to read a tsconfig.
+const parseJsonc = (text) => JSON.parse(text.replace(/^\uFEFF/u, '')
+  .replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//gu, (_, string) => string ?? '')
+  .replace(/("(?:\\.|[^"\\])*")|,(?=\s*[\]}])/gu, (_, string) => string ?? ''));
+
+/**
+ * Whether a JavaScript module name may lead into the repository by another name: `#imports`, a `paths` pattern of a tracked
+ * tsconfig.json or jsconfig.json, or the name of a tracked package.json.
+ */
+async function aliasMatcher(root, tracked) {
+  const names = [];
+  const patterns = [];
+  for (const file of tracked.filter((name) => /(?:^|\/)(?:package|tsconfig|jsconfig)\.json$/u.test(name))) {
+    let value;
+    try { value = parseJsonc(await readFile(path.join(root, file), 'utf8')); } catch { continue; }
+    if (file.endsWith('package.json')) { if (typeof value?.name === 'string') names.push(value.name); continue; }
+    patterns.push(...Object.keys(value?.compilerOptions?.paths ?? {}).map((key) => globRegExp(key.replaceAll('*', '**'))));
+  }
+  // In a `paths` pattern `*` also crosses `/`.
+  return (spec) => spec.startsWith('#') || names.some((name) => spec === name || spec.startsWith(`${name}/`))
+    || patterns.some((pattern) => pattern.test(spec));
+}
+
 /**
  * `compareDiagrams({modelPath, checkout})` → `lattice.diagrams_compare_result.v1`. Throws DiagramCompareError with
  * `DIAGRAM_MODEL_INVALID` or `DIAGRAM_COMPARE_INDEX_FAILED`.
@@ -271,8 +294,11 @@ export async function compareDiagrams({ modelPath, checkout }) {
 
   // --- uses ----------------------------------------------------------------------------------------------------------
   const uses = [];
-  const use = (from, to, line, covers = [to]) => uses.push({ from, to, line, covers });
-  const dynamicPython = new Set();
+  const use = (from, to, line, covers = [to], project = null) => uses.push({ from, to, line, covers, project });
+  // Files holding an import that cannot be followed: nothing they might use is certainly unused.
+  const blind = new Map();
+  const unfollowed = (file, reason, module, where) => { blind.set(file, reason); skip(reason, module, where); };
+  const isAlias = await aliasMatcher(root, everyTracked);
   for (const [file, fact] of facts) {
     const unit = unitOf(file);
     if (unit === null) { if (!NOT_CODE.has(fact.language)) skip('no_owner', '', file); continue; }
@@ -282,21 +308,20 @@ export async function compareDiagrams({ modelPath, checkout }) {
       for (const item of fact.imports) {
         const where = `${file}:${item.line}`;
         if (item.spec === null) skip('computed_import', unit.module, where);
-        else if (item.spec.startsWith('/') || /^file:/u.test(item.spec)) skip('absolute_path', unit.module, where);
+        else if (item.spec.startsWith('/') || /^file:/u.test(item.spec)) unfollowed(file, 'absolute_path', unit.module, where);
         else if (/^\.\.?(?:\/|$)/u.test(item.spec)) {
           const to = scriptTarget(file, item.spec, tracked);
-          if (to) use(file, to, item.line); else if (!everyTracked.includes(path.posix.join(path.posix.dirname(file), item.spec))) skip('path_not_found', unit.module, where);
-        }
+          if (to) use(file, to, item.line); else if (!everyTracked.includes(path.posix.join(path.posix.dirname(file), item.spec))) unfollowed(file, 'path_not_found', unit.module, where);
+        } else if (isAlias(item.spec)) unfollowed(file, 'aliased_import', unit.module, where);
       }
     } else if (fact.language === 'python') {
       for (const item of fact.imports) {
         const targets = pythonTargets(file, item, tracked);
         for (const to of targets) if (to !== file) use(file, to, item.line);
-        if (targets.length === 0 && item.spec?.startsWith('.')) skip('path_not_found', unit.module, `${file}:${item.line}`);
+        if (targets.length === 0 && item.spec?.startsWith('.')) unfollowed(file, 'path_not_found', unit.module, `${file}:${item.line}`);
       }
       if (/\bimportlib\b|\bsys\.path\b|\b__import__\b/u.test(await readFile(path.join(root, file), 'utf8'))) {
-        dynamicPython.add(file);
-        skip('python_dynamic_import', unit.module, file);
+        unfollowed(file, 'python_dynamic_import', unit.module, file);
       }
     } else if (fact.language !== 'csharp' && fact.language !== 'swift' && !NOT_CODE.has(fact.language)) skip('unsupported_language', unit.module, file);
   }
@@ -306,10 +331,10 @@ export async function compareDiagrams({ modelPath, checkout }) {
     if (project.unevaluated) { skip('project_not_evaluated', unit?.module ?? '', project.file); continue; }
     for (const reference of project.references) {
       const target = projects.find((p) => p.file === reference.path);
-      if (target) use(project.file, target.file, reference.line, [target.file, ...target.direct]);
+      if (target) use(project.file, target.file, reference.line, [target.file, ...target.direct], project);
       else if (!tracked.has(reference.path)) skip('path_not_found', unit?.module ?? '', `${project.file}:${reference.line}`);
     }
-    for (const link of project.links) use(project.file, link.path, link.line);
+    for (const link of project.links) use(project.file, link.path, link.line, [link.path], project);
   }
 
   const isNested = (file, decl) => {
@@ -352,8 +377,10 @@ export async function compareDiagrams({ modelPath, checkout }) {
     const target = known(u.to);
     if (!source || !target || source.id === target.id) continue;
     if (source.module === target.module && (source.id === source.module || target.id === target.module)) continue;
+    // A project file in no part says that its module uses the target, not which part: any part's calls draws it.
+    const anyPart = u.project !== null && u.project !== undefined && source.id === source.module;
     const drawn = calls.some((c) => {
-      if (c.from !== source.id && c.from !== source.module) return false;
+      if (c.from !== source.id && c.from !== source.module && !(anyPart && moduleOf(c.from) === source.module)) return false;
       if (source.module === target.module) return c.to === target.id;
       const to = model.ids.get(c.to);
       if (to.type !== 'port' || to.module !== target.module) return false;
@@ -384,17 +411,19 @@ export async function compareDiagrams({ modelPath, checkout }) {
     for (const file of from) {
       const fact = facts.get(file);
       if (fact.parse_error) return ['parse_error', file];
-      if (dynamicPython.has(file)) return ['python_dynamic_import', file];
+      if (blind.has(file)) return [blind.get(file), file];
       if (fact.language !== 'csharp' && fact.language !== 'swift') {
         if (!SCRIPT.has(fact.language) && fact.language !== 'python' && !NOT_CODE.has(fact.language)) return ['unsupported_language', file];
         continue;
       }
       const compiling = compilations.filter((p) => p.direct.has(file));
+      if (compiling.length === 0) return ['no_project', file];
       const broken = compiling.find((p) => p.unevaluated);
       if (broken) return ['project_not_evaluated', broken.file];
       const written = await wordsOf(file);
       for (const target of targets) {
-        if (!compiling.some((p) => p.direct.has(target))) continue;
+        // Also a file of a referenced project.
+        if (!compiling.some((p) => p.compiled.has(target))) continue;
         if (fact.edges.some((edge) => edge.path === target) || facts.get(target)?.decls.some((d) => d.kind !== 'namespace' && written.has(d.name))) {
           return ['absence_uncertain', `${file} -> ${target}`];
         }
@@ -413,7 +442,11 @@ export async function compareDiagrams({ modelPath, checkout }) {
     if (targets.length === 0) continue;
     const covered = new Set(targets);
     if (uses.some((u) => inside(u.from, c.from) && u.covers.some((file) => covered.has(file)))) continue;
-    const reason = await doubt(codeFiles.filter((file) => inside(file, c.from)), targets);
+    const from = codeFiles.filter((file) => inside(file, c.from));
+    // From a part: a project compiling its files references or links the target, without saying which part uses it.
+    const project = model.ids.get(c.from).type === 'part' ? uses.find((u) => u.project !== null
+      && from.some((file) => u.project.direct.has(file)) && u.covers.some((file) => covered.has(file))) : undefined;
+    const reason = project ? ['absence_uncertain', project.from] : await doubt(from, targets);
     if (reason) { skip(reason[0], module, `${connection} (${reason[1]})`); continue; }
     found('connection_not_in_code', [c.from, c.to], { module, connection,
       detail: `${connection} is drawn as calls, and no file of ${c.from} uses it`,
@@ -427,10 +460,13 @@ export async function compareDiagrams({ modelPath, checkout }) {
     if (!unit || wired.has(file)) continue;
     let opening = null;
     if (SCRIPT.has(fact.language)) {
-      opening = fact.imports.find((i) => i.spec !== null && SCRIPT_LIBRARIES.test(i.spec));
+      opening = fact.imports.find((i) => i.spec !== null && !i.type_only && SCRIPT_LIBRARIES.test(i.spec));
+      const bound = new Set(fact.imports.flatMap((i) => i.bound ?? []));
       opening = opening ? { name: opening.spec, line: opening.line } : fact.refs.find((r) => {
         const name = r.name.replace(/^(?:globalThis|window)\./u, '');
-        return r.kind !== 'imports' && SCRIPT_GLOBALS.has(name) && !fact.decls.some((d) => d.name === name);
+        // Only a call or `new` opens one; a type annotation does not, nor does an own or imported name.
+        return (r.kind === 'calls' || r.kind === 'instantiates') && SCRIPT_GLOBALS.has(name)
+          && !bound.has(name) && !fact.decls.some((d) => d.name === name);
       });
     } else if (fact.language === 'python') {
       for (const item of fact.imports) {
