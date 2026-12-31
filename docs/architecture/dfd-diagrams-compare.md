@@ -129,7 +129,8 @@ The set of a task (states of [task diagrams](dfd-task-diagrams.md#state-transiti
 | `modules[].source` | file or directory entries; the longest match owns a file. It carries `source` and `parentSource` of `module.json`. A tie between two modules is `unjudged` (`owner_ambiguous`) |
 | `ports[].entry` | `path#symbol`, **or a whole file `path`, or a directory `path/`**. Without this, the shared C# library would need 72 entries for its Linux use alone |
 | `connections[].caller`, `callee` | `path#symbol`, **or a file `path`** for code at the top level of a file (a child process entry, a script), which has no function to name. A directory is `anchor_not_found`. `callee` stays empty for a `wire` to an external module and for `reads` and `writes`; on any other `injected` or `wire` an empty end is `anchor_not_found` with an empty anchor |
-| `modules[].stores` | `[{ "id": "" }]`. `to` of `reads` and `writes` is `<module>.<store>` |
+| ids | every `id` of a part, port and store is the full one, as `from`, `to` and the keys use it: `b.p_run`, not `p_run`. One that does not begin with the id of its module is `DIAGRAM_MODEL_INVALID` |
+| `modules[].stores` | `[{ "id": "<module>.<store>" }]`; the `to` of `reads` and `writes` |
 | `modules[].title`, `description` | for `who-owns`; not read here |
 | `kind` | `calls`, `injected`, `wire`, `reads`, `writes`, `unclassified`. `unclassified` draws nothing: the pair stays `connection_not_drawn`, so replacing it never adds a finding |
 | `tests` | globs left out on both sides |
@@ -147,7 +148,8 @@ The set of a task (states of [task diagrams](dfd-task-diagrams.md#state-transiti
 }
 ```
 
-`detail` says what differs. `write` says what to add or remove and in whose file: a missing port belongs to the owner of the
+`detail` says what differs. `connection` is `<from> -> <to>`; for an undrawn use that no port covers, `<source unit> -> <target unit>`.
+Text is for a person who edits a diagram: words and ids, no JSON. `write` says what to add or remove and in whose file: a missing port belongs to the owner of the
 target, a missing connection to the owner of the source. When no port of the target covers the used file, `write` names the
 target module and says that its owner adds the `entry`, so nobody edits the file of another module. `key` identifies a finding of one `code` across two commits; it holds neither the code nor a line
 number. It is a list, so the caller can translate the file in it after a rename.
