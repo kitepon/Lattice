@@ -30,6 +30,7 @@ const SWIFT_GENERICS = /\b(?:func|struct|class|enum|actor|typealias|init|subscri
 const MEMBER_KINDS = new Set(['method', 'property', 'field', 'function']);
 const SCRIPT_LIBRARIES = /^(?:(?:node:)?(?:child_process|cluster|worker_threads|net|http|https|http2|tls|dgram)|ws|undici|ssh2|@modelcontextprotocol\/.*)$/u;
 const SCRIPT_GLOBALS = new Set(['fetch', 'WebSocket', 'EventSource', 'Worker']);
+const VALUE_KINDS = new Set(['function', 'class', 'variable', 'constant', 'enum']);
 const PYTHON_LIBRARIES = ['subprocess', 'socket', 'multiprocessing', 'http.client', 'http.server', 'urllib.request', 'requests', 'aiohttp', 'websockets'];
 const CONNECTION_TYPES = {
   csharp: /^(?:Process|HttpClient|ClientWebSocket|Socket|TcpClient|TcpListener|UdpClient|NamedPipe\w*Stream|HttpListener|WebView2)$/u,
@@ -128,12 +129,17 @@ function scriptTarget(from, spec, tracked) {
   const base = path.posix.join(path.posix.dirname(from), spec.replace(/[?#].*$/u, ''));
   if (tracked.has(base)) return base;
   // Extensionless and `.js`-written-for-`.ts` imports: certain only when exactly one file answers.
+  const found = scriptCandidates(base).filter((name) => tracked.has(name));
+  return found.length === 1 ? found[0] : null;
+}
+
+/** The files an import text without its extension may stand for. */
+function scriptCandidates(base) {
   const stem = base.replace(/\.[cm]?jsx?$/u, '');
   const candidates = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', '/index.ts', '/index.tsx', '/index.js', '/index.mjs']
     .map((suffix) => base + suffix);
   if (stem !== base) candidates.push(`${stem}.ts`, `${stem}.tsx`);
-  const found = candidates.filter((name) => tracked.has(name));
-  return found.length === 1 ? found[0] : null;
+  return candidates;
 }
 
 /** The files one Python import names: beside the importing file, relative to its package, or from the repository root. */
@@ -165,20 +171,28 @@ const parseJsonc = (text) => JSON.parse(text.replace(/^\uFEFF/u, '')
 
 /**
  * Whether a JavaScript module name may lead into the repository by another name: `#imports`, a `paths` pattern of a tracked
- * tsconfig.json or jsconfig.json, or the name of a tracked package.json.
+ * tsconfig*.json or jsconfig*.json, a tracked file named from the `baseUrl` of one, or the name of a tracked package.json.
  */
 async function aliasMatcher(root, tracked) {
   const names = [];
   const patterns = [];
-  for (const file of tracked.filter((name) => /(?:^|\/)(?:package|tsconfig|jsconfig)\.json$/u.test(name))) {
+  const bases = [];
+  const files = new Set(tracked);
+  for (const file of tracked.filter((name) => /(?:^|\/)(?:package\.json|(?:tsconfig|jsconfig)[^/]*\.json)$/u.test(name))) {
     let value;
     try { value = parseJsonc(await readFile(path.join(root, file), 'utf8')); } catch { continue; }
     if (file.endsWith('package.json')) { if (typeof value?.name === 'string') names.push(value.name); continue; }
     patterns.push(...Object.keys(value?.compilerOptions?.paths ?? {}).map((key) => globRegExp(key.replaceAll('*', '**'))));
+    const baseUrl = value?.compilerOptions?.baseUrl;
+    if (typeof baseUrl === 'string') bases.push(path.posix.join(path.posix.dirname(file), baseUrl));
   }
+  const fromBase = (spec) => bases.some((base) => {
+    const target = path.posix.join(base, spec);
+    return files.has(target) || scriptCandidates(target).some((name) => files.has(name));
+  });
   // In a `paths` pattern `*` also crosses `/`.
   return (spec) => spec.startsWith('#') || names.some((name) => spec === name || spec.startsWith(`${name}/`))
-    || patterns.some((pattern) => pattern.test(spec));
+    || patterns.some((pattern) => pattern.test(spec)) || fromBase(spec);
 }
 
 /**
@@ -273,6 +287,13 @@ export async function compareDiagrams({ modelPath, checkout }) {
     const absent = a.text === '' || (a.text.includes('#') && anchor === null) || Boolean(miss) || (!tracked.has(file) && !isDirectory)
       || Boolean(a.fileOnly && anchor === null && (isDirectory || a.text.endsWith('/')));
     const fields = { module: a.owner, connection: a.connection, path: anchor?.path ?? file, symbol: anchor?.symbol ?? '' };
+    // A file `tests` leaves out is there, so the text must not say it is missing.
+    if (absent && !tracked.has(file) && !isDirectory && everyTracked.some((name) => isTest(name) && (name === file || name.startsWith(`${file}/`)))) {
+      found('anchor_not_found', [a.subject, a.text], { ...fields,
+        detail: `the ${a.what} names "${a.text}", a test file, which is not compared`,
+        write: `In the diagram of module ${a.owner}, replace the ${a.what} with a path#symbol or file of ${a.owner} that is not a test file.` });
+      continue;
+    }
     if (absent) {
       const near = [...(miss?.nearest ?? []), ...(miss?.elsewhere ?? [])].slice(0, 5).map((n) => `${n.path ?? anchor.path}#${n.qualified ?? n.symbol}`);
       found('anchor_not_found', [a.subject, a.text], { ...fields,
@@ -461,13 +482,11 @@ export async function compareDiagrams({ modelPath, checkout }) {
     let opening = null;
     if (SCRIPT.has(fact.language)) {
       opening = fact.imports.find((i) => i.spec !== null && !i.type_only && SCRIPT_LIBRARIES.test(i.spec));
-      const bound = new Set(fact.imports.flatMap((i) => i.bound ?? []));
-      opening = opening ? { name: opening.spec, line: opening.line } : fact.refs.find((r) => {
-        const name = r.name.replace(/^(?:globalThis|window)\./u, '');
-        // Only a call or `new` opens one; a type annotation does not, nor does an own or imported name.
-        return (r.kind === 'calls' || r.kind === 'instantiates') && SCRIPT_GLOBALS.has(name)
-          && !bound.has(name) && !fact.decls.some((d) => d.name === name);
-      });
+      const bound = new Set(fact.imports.filter((i) => !i.type_only).flatMap((i) => i.bound ?? []));
+      // `globalThis.X` and `window.X` always name the global; a bare name is hidden only by a value of the file.
+      const call = () => fact.calls.find((c) => SCRIPT_GLOBALS.has(c.name)
+        && (c.qualified || (!bound.has(c.name) && !fact.decls.some((d) => VALUE_KINDS.has(d.kind) && d.name === c.name))));
+      opening = opening ? { name: opening.spec, line: opening.line } : call();
     } else if (fact.language === 'python') {
       for (const item of fact.imports) {
         const specs = [item.spec, ...(item.names ?? []).map((name) => `${item.spec}.${name}`)];

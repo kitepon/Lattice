@@ -36,6 +36,11 @@ export interface FileFacts {
   refs: Array<{ name: string; kind: string; line: number }>;
   edges: Array<{ kind: string; path: string; name: string; target_kind: string; line: number }>;
   decls: Array<{ name: string; kind: string; qualified: string }>;
+  /**
+   * JS/TS calls and `new` of a bare name or of `globalThis.X` / `window.X` (`qualified`). References cannot say this:
+   * they drop the receiver of `this.fetch()` and the `window.` of `new window.WebSocket()`.
+   */
+  calls: Array<{ name: string; line: number; qualified?: true }>;
 }
 
 const SCRIPT = new Set<Language>(['javascript', 'jsx', 'typescript', 'tsx']);
@@ -75,6 +80,7 @@ function boundNames(node: SyntaxNode): string[] {
   if (!clause) return [];
   return clause.descendantsOfType(['import_specifier', 'identifier']).flatMap((c) => {
     if (!c) return [];
+    if (c.type === 'import_specifier' && isTyped(c)) return [];
     if (c.type === 'import_specifier') return [(c.childForFieldName('alias') ?? c.childForFieldName('name'))?.text ?? ''];
     return c.parent?.type === 'import_specifier' ? [] : [c.text];
   });
@@ -95,6 +101,28 @@ function scriptImports(root: SyntaxNode): ImportFact[] {
       if (source) {
         out.push({ spec: literal(source), line, bound: boundNames(node), ...(typeOnly(node) ? { type_only: true as const } : {}) });
       }
+    }
+  }
+  return out;
+}
+
+function scriptCalls(root: SyntaxNode): FileFacts['calls'] {
+  const out: FileFacts['calls'] = [];
+  const bare = (node: SyntaxNode | null): SyntaxNode | null => {
+    while (node && ['parenthesized_expression', 'non_null_expression', 'as_expression', 'satisfies_expression'].includes(node.type)) {
+      node = node.namedChild(0);
+    }
+    return node;
+  };
+  for (const node of root.descendantsOfType(['call_expression', 'new_expression'])) {
+    if (!node) continue;
+    const callee = bare(node.childForFieldName(node.type === 'new_expression' ? 'constructor' : 'function'));
+    const line = node.startPosition.row + 1;
+    if (callee?.type === 'identifier') out.push({ name: callee.text, line });
+    else if (callee?.type === 'member_expression') {
+      const object = bare(callee.childForFieldName('object'));
+      const name = callee.childForFieldName('property')?.text;
+      if (name && (object?.text === 'globalThis' || object?.text === 'window')) out.push({ name, line, qualified: true });
     }
   }
   return out;
@@ -134,7 +162,7 @@ export async function fileFacts(host: FileFactsHost, projectRoot: string, uninde
     const own = nodes.get(file.path)!;
     const facts: FileFacts = {
       path: file.path, language: file.language, parse_error: (file.errors?.length ?? 0) > 0,
-      imports: [], refs: [], edges: [], decls: [],
+      imports: [], refs: [], edges: [], decls: [], calls: [],
     };
     if (SCRIPT.has(file.language) || file.language === 'python') {
       const tree = getParser(file.language)?.parse(fs.readFileSync(path.join(projectRoot, file.path), 'utf8'));
@@ -142,6 +170,8 @@ export async function fileFacts(host: FileFactsHost, projectRoot: string, uninde
       else {
         if (tree.rootNode.hasError) facts.parse_error = true;
         facts.imports = file.language === 'python' ? pythonImports(tree.rootNode) : scriptImports(tree.rootNode);
+        // A file the index leaves out is read for its imports only.
+        if (SCRIPT.has(file.language) && have.has(file.path)) facts.calls = scriptCalls(tree.rootNode);
         tree.delete();
       }
     }

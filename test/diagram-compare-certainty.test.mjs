@@ -11,7 +11,7 @@ import { compareDiagrams } from '../src/diagram-compare.mjs';
 const csproj = (items = '') => `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${items}</ItemGroup></Project>\n`;
 const calls = (from, to) => ({ from, to, kind: 'calls' });
 
-async function compare(t, files, modules, connections = []) {
+async function compare(t, files, modules, connections = [], tests = []) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lattice-certainty-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');
@@ -22,9 +22,9 @@ async function compare(t, files, modules, connections = []) {
   execFileSync('git', ['-C', repo, 'init', '-q']);
   execFileSync('git', ['-C', repo, 'add', '-A']);
   const modelPath = path.join(root, 'model.json');
-  await writeFile(modelPath, JSON.stringify({ schema: 'diagrams.model.v1', modules, connections }));
+  await writeFile(modelPath, JSON.stringify({ schema: 'diagrams.model.v1', modules, connections, tests }));
   const result = await compareDiagrams({ modelPath, checkout: repo });
-  return { codes: result.findings.map((f) => [f.code, ...f.key].join(' ')), reasons: result.unjudged.map((u) => u.reason) };
+  return { findings: result.findings, codes: result.findings.map((f) => [f.code, ...f.key].join(' ')), reasons: result.unjudged.map((u) => u.reason) };
 }
 
 const two = (entry) => [{ id: 'a', source: ['a'] }, { id: 'b', source: ['b'], ports: [{ id: 'b.p', entry: [entry] }] }];
@@ -81,4 +81,44 @@ test('a type-only import, a type name and an imported class named like a global 
     'a/real.ts': "import { request } from 'node:http';\nrequest('x');\n",
   }, [{ id: 'a', source: ['a'] }]);
   assert.deepEqual(result.codes, ['boundary_not_drawn a/real.ts']);
+});
+
+test('only a value the file imports or declares hides a global, never a member or a type', async (t) => {
+  const result = await compare(t, {
+    'a/method.mjs': 'export class Client { async fetch(url) { return fetch(url); } }\n',
+    'a/object.mjs': 'export default { async fetch(request) { return fetch(request); } };\n',
+    'a/qualified.mjs': 'export function fetch(url) { return globalThis.fetch(url); }\n',
+    'a/window.mjs': 'export const WebSocket = (url) => new window.WebSocket(url);\n',
+    'a/interface.ts': 'interface Worker { id: string }\nnew Worker("w.js");\n',
+    'a/types.ts': "import type { EventSource } from './t';\nnew EventSource('/e');\n",
+    'a/mixed.ts': "import { type Worker, x } from './t';\nnew Worker(x);\n",
+    'a/t.ts': 'export type EventSource = string;\nexport type Worker = string;\nexport const x = "";\n',
+    'a/own.mjs': 'function fetch(u) { return u; }\nfetch(1);\n',
+    'a/member.mjs': 'export class C { go(o) { this.fetch(); o.fetch(); new o.Worker(); } }\n',
+  }, [{ id: 'a', source: ['a'] }]);
+  assert.deepEqual(result.codes.sort(), ['interface.ts', 'method.mjs', 'mixed.ts', 'object.mjs', 'qualified.mjs', 'types.ts', 'window.mjs']
+    .map((file) => 'boundary_not_drawn a/' + file));
+});
+
+test('tsconfig variants and baseUrl names are aliases', async (t) => {
+  for (const [line, config] of [
+    ["import '@b/b';", { 'tsconfig.base.json': '{"compilerOptions":{"paths":{"@b/*":["./b/*"]}}}' }],
+    ["import 'b/b';", { 'jsconfig.app.json': '{"compilerOptions":{"baseUrl":"."}}' }],
+    ["import 'lib';", { 'a/tsconfig.json': '{"compilerOptions":{"baseUrl":"../b"}}', 'b/lib/index.ts': '\n' }],
+  ]) {
+    const result = await compare(t, { 'a/a.mjs': line + '\n', 'b/b.mjs': '\n', ...config }, two('b/b.mjs'), [calls('a', 'b.p')]);
+    assert.deepEqual(result.codes, [], line);
+    assert.ok(result.reasons.includes('aliased_import'), line);
+  }
+});
+
+test('an anchor in a file that tests leaves out says so', async (t) => {
+  const result = await compare(t, { 'b/b.mjs': '\n', 'b/b.test.mjs': 'export function f() {}\n' },
+    [{ id: 'b', source: ['b'], ports: [{ id: 'b.p', entry: ['b/b.test.mjs#f', 'b/b.test.mjs', 'b/gone.mjs'] }] }], [], ['**/*.test.mjs']);
+  const text = Object.fromEntries(result.findings.map((f) => [f.key[1], f.detail + ' | ' + f.write]));
+  for (const entry of ['b/b.test.mjs#f', 'b/b.test.mjs']) {
+    assert.match(text[entry], /test file, which is not compared/u);
+    assert.doesNotMatch(text[entry], /does not exist/u);
+  }
+  assert.match(text['b/gone.mjs'], /does not exist/u);
 });
