@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.142.2 — 2027-01-01
+
+`lattice diagrams compare` no longer asks for a wire where an import can open nothing ([dfd-diagrams-compare.md](docs/architecture/dfd-diagrams-compare.md)). No Store schema, finding code or key change.
+
+- **Fix:** `boundary_not_drawn` counted every import of a connection library, whatever was imported. A list import or re-export from `net` of only `isIP`, `isIPv4` or `isIPv6`, and any import of `@modelcontextprotocol/sdk/types` or `sdk/validation`, no longer count. On BellTeam six false findings are gone and no other finding changed.
+- **What still counts:** every other import of a listed library, also in a file that has one of the imports above.
+
 ## 0.142.1 — 2027-01-01
 
 `lattice diagrams compare` names the right diagram when the called end of a connection does not exist ([dfd-diagrams-compare.md](docs/architecture/dfd-diagrams-compare.md)). No Store schema, finding code or key change.
