@@ -113,6 +113,11 @@ test('one finding of each code, each unjudged reason, and each finding gone afte
 
 test('an empty end of a wire is anchor_not_found, and a bad model names the place', async (t) => {
   const { run } = await fixture(t);
+  // write names the module that owns a missing port, so nobody edits another module's file.
+  const portless = model();
+  portless.modules[1].ports = [{ id: 'later' }];
+  portless.connections = portless.connections.filter((c) => c.to !== 'b.api');
+  assert.match((await run(portless)).findings.find((f) => f.code === 'connection_not_drawn' && f.module === 'a').write, /^The owner of module b adds a port/u);
   const value = model();
   value.connections.push({ from: 'a', to: 'b.api', kind: 'wire' });
   const result = await run(value);
@@ -120,6 +125,17 @@ test('an empty end of a wire is anchor_not_found, and a bad model names the plac
   const directory = model();
   directory.connections.push({ from: 'a', to: 'b.api', kind: 'wire', caller: ['a/'], callee: ['b/impl.mjs'] });
   assert.deepEqual((await run(directory)).findings.filter((f) => f.code === 'anchor_not_found' && f.key[1] !== 'a/main.mjs#mian').map((f) => f.key[1]), ['a/']);
+  const files = model();
+  files.connections.push({ from: 'a', to: 'b.api', kind: 'wire', caller: ['a/none.mjs'], callee: ['b/impl.mjs/'] },
+    { from: 'a', to: 'b.api', kind: 'wire', caller: ['b/impl.mjs'], callee: ['a/net.mjs#'] },
+    { from: 'a', to: 'b.api', kind: 'wire', caller: ['a/net.mjs#'], callee: ['b/impl.mjs'] });
+  const judged = (await run(files)).findings.filter((f) => f.code.startsWith('anchor_') && f.connection === 'a -> b.api' && !f.key[1].includes('#m'));
+  assert.deepEqual(judged.map((f) => `${f.code} ${f.key[1]}`).sort(), ['anchor_not_found a/net.mjs#', 'anchor_not_found a/none.mjs',
+    'anchor_not_found b/impl.mjs/', 'anchor_wrong_owner b/impl.mjs']);
+  // A malformed "path#" names no caller.
+  const malformed = model();
+  malformed.connections.push({ from: 'a', to: 'b.api', kind: 'wire', caller: ['a/net.mjs#'], callee: ['b/impl.mjs'] });
+  assert.ok((await run(malformed)).findings.some((f) => f.code === 'boundary_not_drawn' && f.path === 'a/net.mjs'));
   const bad = model();
   bad.connections[0].to = 'b.nothing';
   await assert.rejects(run(bad), (error) => error.code === 'DIAGRAM_MODEL_INVALID' && error.detail.pointer === '/connections/0/to');
