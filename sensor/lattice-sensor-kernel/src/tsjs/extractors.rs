@@ -1074,6 +1074,22 @@ impl<'t> Walker<'t> {
         self.emit_import_binding_refs(node, parent);
     }
 
+    pub(super) fn extract_re_export_import(&mut self, node: Node<'t>) {
+        let Some(source_field) = node.child_by_field_name("source") else { return };
+        let module_name: String = self
+            .text(source_field)
+            .chars()
+            .filter(|c| *c != '\'' && *c != '"')
+            .collect();
+        if module_name.is_empty() {
+            return;
+        }
+        let text = self.text(node).trim().to_string();
+        self.create_node("import", &module_name, node, Extra { signature: Some(text), ..Extra::default() });
+        let parent = self.top_row();
+        self.push_ref(parent, &module_name, edge_kind_index("imports").unwrap(), node);
+    }
+
     fn emit_import_binding_refs(&mut self, node: Node<'t>, from_row: u32) {
         let clause = (0..node.named_child_count())
             .filter_map(|i| node.named_child(i))

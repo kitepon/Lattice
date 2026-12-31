@@ -168,8 +168,12 @@ A use needs a drawing when its files belong to different modules, or to differen
 | Python | `import` or `from` that names a file beside the importing file, relative to its package, or from the repository root | yes. `importlib` and a changed `sys.path` are `unjudged` |
 | C#, between projects | `ProjectReference` and linked `Compile Include` (with `Exclude`) of a project that is not a test project. The used file is the referenced project file or the linked file | yes |
 | C#, between parts | an index edge to a **top-level type** that is the only one of its name among the files compiled into that project (own files, linked files, references), and no method, property or field there has that name | only when there is no edge of any kind **and** no name declared in `b` is written in `a` |
-| Swift, between parts | as C#, within the files of the app; a name used as a type parameter anywhere in the app does not count | as C#. `unjudged` until the build measured it on a Mac ([build](#build)) |
+| Swift, between parts | as C#, within the files of the app; a name used as a type parameter anywhere in the app does not count | as C#. [Measured](#measured) against the compiler's index on a Mac: no wrong pair, so it is judged |
 | other languages; absolute paths; paths that name no file | `unjudged` | no |
+
+The `unjudged` reasons are `no_owner`, `owner_ambiguous`, `parse_error`, `computed_import`, `absolute_path`, `path_not_found`,
+`python_dynamic_import`, `project_not_evaluated`, `absence_uncertain`, `port_without_entry` and `unsupported_language`.
+Script files the index leaves out (vendored or built directories) are still read for their imports.
 
 A project file with a condition or `Compile Remove` that the reader does not evaluate makes its C# uses `unjudged`, not guessed.
 
@@ -263,7 +267,9 @@ chart and no task, no Lattice command runs when main moves, and Lattice keeps no
 | C#, edges by kind against the compiler (Roslyn, 2,353 file pairs) | wrong: exact-match 1,073 of 2,067; instance-method 218 of 530; qualified-name 83 of 734; framework 223 of 652. No kind is usable alone |
 | C#, the rule above | 897 file pairs, **0 wrong**; it sees 38 % of the real pairs. Without "no member has that name", 8 of 1,191 were wrong |
 | C#, "no edge and no name" as proof of absence | wrong for 5 of 2,353 file pairs. Between parts of several files it is rarer; an `injected` drawing is the way out |
-| Swift, edges to a type with one definition | all 2,921 stand on a line that writes the name. **Not compared with a compiler**; seven type names are also type parameters, so those are left out |
+| Swift, edges to a type with one definition | all 2,921 stand on a line that writes the name. Seven type names are also type parameters, so those are left out |
+| Swift, the rule above against the compiler's index (BellTeam `aa1dd6e16`, iOS and Mac Catalyst builds, Xcode 27.3) | 511 file pairs, **0 wrong**. Both builds are needed: code under `targetEnvironment` is indexed by one of them only |
+| Build of 2027-01-01 (same commit) | JavaScript 1,470 file pairs, 0 wrong, 0 missing against es-module-lexer; C# 548 type-use pairs, 0 wrong against Roslyn over all seven project compilations; base then head in one checkout equals a fresh one |
 | Python, imports by name | 41 file pairs found by the rule |
 | Time, 4 cores | index of the base 23.5 s; brought forward to the head (44 files) 6.0 s. The result equals a fresh index of the head in files, symbols, edges and references |
 

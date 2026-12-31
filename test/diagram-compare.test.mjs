@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { compareDiagrams } from '../src/diagram-compare.mjs';
+
+const csproj = (items = '') => `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${items}</ItemGroup></Project>\n`;
+const FILES = {
+  'a/main.mjs': "import { helper } from '../b/api.mjs';\nimport '../b/gone.mjs';\nimport '/abs.mjs';\nimport('./' + process.argv[2]);\nexport function main() { helper(); return import(process.argv[2]); }\n",
+  'a/net.mjs': "import { spawn } from 'node:child_process';\nexport function start() { spawn('x'); }\n",
+  'a/broken.mjs': 'export function (\n',
+  'a/tool.py': 'import importlib\nfrom . import other\n',
+  'a/other.py': 'x = 1\n',
+  'a/lib.rs': 'pub fn f() {}\n',
+  'a/idle.machine.json': '{"id":"idle","states":{"one":{}}}\n',
+  'b/api.mjs': "export * from './impl.mjs';\n",
+  'b/impl.mjs': 'export function helper() {}\n',
+  'cs/App/App.csproj': csproj('<ProjectReference Include="..\\Core\\Core.csproj" />'),
+  'cs/App/Ui/Window.cs': 'namespace App; public class Window { public void Open() { var t = new Timer2(); } }\n',
+  'cs/App/Logic/Timer2.cs': 'namespace App; public class Timer2 { }\n',
+  'cs/App/Ui/Mention.cs': 'namespace App; public class Mention { /* Lone */ }\n',
+  'cs/App/Other/Lone.cs': 'namespace App; public class Lone { }\n',
+  'cs/Core/Core.csproj': csproj(),
+  'cs/Core/Thing.cs': 'namespace Core; public class Thing { }\n',
+  'cs/Odd/Odd.csproj': csproj('<Compile Remove="x.cs" />'),
+  'sw/Ui/Screen.swift': 'struct Screen { let model = Model(); func f<Box>(_ b: Box) { _ = Other() } }\n',
+  'sw/Logic/Model.swift': 'struct Model { }\nstruct Box { }\nstruct Other { }\n',
+  'free.mjs': 'export const free = 1;\n',
+  'shared/both.mjs': 'export const both = 1;\n',
+};
+const model = () => ({
+  schema: 'diagrams.model.v1', tests: ['test/**'],
+  modules: [
+    { id: 'a', source: ['a/', 'shared/'] },
+    { id: 'b', source: ['b', 'shared/'], ports: [{ id: 'api', entry: ['b/api.mjs', 'b/impl.mjs#helper'] }, { id: 'later' }] },
+    { id: 'app', source: ['cs/App', 'cs/Odd'], parts: [{ id: 'ui', source: ['cs/App/Ui'] }, { id: 'logic', source: ['cs/App/Logic'] }, { id: 'other', source: ['cs/App/Other'] }] },
+    { id: 'sw', source: ['sw'], parts: [{ id: 'ui', source: ['sw/Ui'] }, { id: 'logic', source: ['sw/Logic'] }] },
+    { id: 'core', source: ['cs/Core'], ports: [{ id: 'lib', entry: ['cs/Core/'] }] },
+  ],
+  connections: [
+    { from: 'a', to: 'b.later', kind: 'calls' },
+    { from: 'b', to: 'core.lib', kind: 'calls' },
+    { from: 'app.ui', to: 'app.other', kind: 'calls' },
+    { from: 'app.ui', to: 'app.logic', kind: 'calls' },
+    { from: 'app.other', to: 'app.ui', kind: 'calls' },
+    { from: 'a', to: 'b.api', kind: 'injected', caller: ['a/main.mjs#mian'], callee: ['a/main.mjs#main'] },
+  ],
+  machines: [{ id: 'idle', module: 'a', file: 'a/idle.machine.json' }],
+});
+
+async function fixture(t) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lattice-compare-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'repo');
+  for (const [name, text] of Object.entries(FILES)) {
+    await mkdir(path.dirname(path.join(repo, name)), { recursive: true });
+    await writeFile(path.join(repo, name), text);
+  }
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
+  git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'base');
+  const run = async (value) => {
+    const modelPath = path.join(root, 'model.json');
+    await writeFile(modelPath, JSON.stringify(value));
+    return compareDiagrams({ modelPath, checkout: repo });
+  };
+  return { repo, git, run };
+}
+
+const codes = (result) => result.findings.map((f) => [f.code, ...f.key].join(' ')).sort();
+
+test('one finding of each code, each unjudged reason, and each finding gone after what write says', async (t) => {
+  const { repo, git, run } = await fixture(t);
+  const first = await run(model());
+  assert.equal(first.schema, 'lattice.diagrams_compare_result.v1');
+  assert.equal(first.index, 'built');
+  // key holds no code: the caller reads key[0] and key[1] as the source and target unit.
+  assert.deepEqual(first.findings.find((f) => f.code === 'connection_not_drawn' && f.module === 'a').key, ['a', 'b', 'b/api.mjs']);
+  assert.deepEqual(codes(first), [
+    'anchor_not_found a -> b.api a/main.mjs#mian',
+    'anchor_wrong_owner a -> b.api a/main.mjs#main',
+    'boundary_not_drawn a/net.mjs',
+    'connection_not_drawn a b b/api.mjs',
+    'connection_not_drawn app core cs/Core/Core.csproj',
+    'connection_not_drawn sw.ui sw.logic sw/Logic/Model.swift',
+    'connection_not_in_code app.other app.ui',
+    'connection_not_in_code b core.lib',
+    'machine_not_loaded idle',
+  ]);
+  assert.deepEqual([...new Set(first.unjudged.map((u) => u.reason))].sort(), ['absence_uncertain', 'absolute_path', 'computed_import',
+    'no_owner', 'owner_ambiguous', 'parse_error', 'path_not_found', 'port_without_entry', 'project_not_evaluated',
+    'python_dynamic_import', 'unsupported_language']);
+  // The certain C# type use is drawn; the file that only writes a name makes the absence uncertain.
+  assert.ok(!codes(first).some((c) => c.includes('app.ui app.logic')));
+
+  const fixed = model();
+  fixed.connections = fixed.connections.filter((c) => !(c.from === 'app.other' || (c.from === 'b' && c.to === 'core.lib')));
+  const injected = fixed.connections.find((c) => c.kind === 'injected');
+  injected.caller = ['a/main.mjs#main'];
+  injected.callee = ['b/impl.mjs#helper'];
+  for (const finding of first.findings.filter((f) => f.code === 'connection_not_drawn')) {
+    fixed.connections.push(JSON.parse(finding.write.match(/\{.*\}/u)[0]));
+  }
+  fixed.connections.push({ from: 'a', to: 'b.api', kind: 'wire', caller: ['a/net.mjs'], callee: ['b/impl.mjs#helper'] });
+  await writeFile(path.join(repo, 'a/load.mjs'), "export const machine = 'idle.machine.json';\n");
+  git('add', '-A'); git('commit', '-qm', 'load');
+  const second = await run(fixed);
+  assert.equal(second.index, 'synced');
+  assert.deepEqual(codes(second), []);
+});
+
+test('an empty end of a wire is anchor_not_found, and a bad model names the place', async (t) => {
+  const { run } = await fixture(t);
+  const value = model();
+  value.connections.push({ from: 'a', to: 'b.api', kind: 'wire' });
+  const result = await run(value);
+  assert.equal(result.findings.filter((f) => f.code === 'anchor_not_found' && f.key[1] === '').length, 1);
+  const directory = model();
+  directory.connections.push({ from: 'a', to: 'b.api', kind: 'wire', caller: ['a/'], callee: ['b/impl.mjs'] });
+  assert.deepEqual((await run(directory)).findings.filter((f) => f.code === 'anchor_not_found' && f.key[1] !== 'a/main.mjs#mian').map((f) => f.key[1]), ['a/']);
+  const bad = model();
+  bad.connections[0].to = 'b.nothing';
+  await assert.rejects(run(bad), (error) => error.code === 'DIAGRAM_MODEL_INVALID' && error.detail.pointer === '/connections/0/to');
+});

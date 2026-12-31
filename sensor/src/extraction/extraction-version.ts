@@ -31,4 +31,5 @@
 // across 54 commits plus its native kernel work.
 // 28 (2026-09-30): upstream sync 49c11fc..7639c78. Upstream reached 27 on its own,
 // so 27 would name upstream-only output; 28 is above both (ADR 0155 Decision 5).
-export const EXTRACTION_VERSION = 28;
+// 29 (2027-01-01): JS/TS `export ... from` records an import node and a module reference, like `import`.
+export const EXTRACTION_VERSION = 29;

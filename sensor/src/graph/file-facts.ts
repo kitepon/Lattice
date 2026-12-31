@@ -1,0 +1,127 @@
+/**
+ * Per-file facts for `lattice diagrams compare`: what a file imports, the names and edges written in it, what it declares.
+ * JavaScript and Python imports are read from the source text, because a resolved edge names the file that DEFINES a symbol,
+ * not the file that is imported. Everything else comes from the index. No rule lives here.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import type { Node as SyntaxNode } from 'web-tree-sitter';
+import { detectLanguage, getParser, loadGrammarsForLanguages } from '../extraction/grammars';
+import type { Edge, FileRecord, Language, Node, UnresolvedReference } from '../types';
+
+export interface FileFactsHost {
+  getFiles(): FileRecord[];
+  getNodesInFile(filePath: string): Node[];
+  getOutgoingEdgesFrom(nodeIds: readonly string[]): Edge[];
+  getUnresolvedReferencesInFile(filePath: string, limit?: number): UnresolvedReference[];
+}
+
+export interface ImportFact {
+  /** Module text as written; null when it is computed at run time. */
+  spec: string | null;
+  line: number;
+  /** Python `from x import a, b`: the imported names (each may be a module file). */
+  names?: string[];
+}
+
+export interface FileFacts {
+  path: string;
+  language: Language;
+  parse_error: boolean;
+  imports: ImportFact[];
+  refs: Array<{ name: string; kind: string; line: number }>;
+  edges: Array<{ kind: string; path: string; name: string; target_kind: string; line: number }>;
+  decls: Array<{ name: string; kind: string; qualified: string }>;
+}
+
+const SCRIPT = new Set<Language>(['javascript', 'jsx', 'typescript', 'tsx']);
+const NOT_A_DECL = new Set(['file', 'import', 'export', 'parameter']);
+
+/** A quoted or substitution-free template literal's text; null = computed. */
+function literal(node: SyntaxNode | null | undefined): string | null {
+  if (!node || (node.type !== 'string' && node.type !== 'template_string')) return null;
+  if (node.namedChildren.some((c) => c && c.type !== 'string_fragment')) return null;
+  return node.text.slice(1, -1);
+}
+
+function scriptImports(root: SyntaxNode): ImportFact[] {
+  const out: ImportFact[] = [];
+  const types = ['import_statement', 'export_statement', 'import_require_clause', 'call_expression'];
+  for (const node of root.descendantsOfType(types)) {
+    if (!node) continue;
+    const line = node.startPosition.row + 1;
+    if (node.type === 'call_expression') {
+      const fn = node.childForFieldName('function');
+      if (!fn || !(fn.type === 'import' || (fn.type === 'identifier' && fn.text === 'require'))) continue;
+      out.push({ spec: literal(node.childForFieldName('arguments')?.namedChild(0)), line });
+    } else {
+      const source = node.childForFieldName('source');
+      if (source) out.push({ spec: literal(source), line });
+    }
+  }
+  return out;
+}
+
+function pythonImports(root: SyntaxNode): ImportFact[] {
+  const out: ImportFact[] = [];
+  const nameOf = (n: SyntaxNode) => (n.type === 'aliased_import' ? n.childForFieldName('name')?.text : n.text);
+  for (const node of root.descendantsOfType(['import_statement', 'import_from_statement'])) {
+    if (!node) continue;
+    const line = node.startPosition.row + 1;
+    const names = node.childrenForFieldName('name').flatMap((n) => (n ? nameOf(n) ?? [] : []));
+    if (node.type === 'import_statement') for (const spec of names) out.push({ spec, line });
+    else out.push({ spec: node.childForFieldName('module_name')?.text ?? null, line, names });
+  }
+  return out;
+}
+
+/**
+ * `unindexed`: script files the caller tracks that the index leaves out (vendored or built directories); their imports are
+ * still written in them, so they are read too.
+ */
+export async function fileFacts(host: FileFactsHost, projectRoot: string, unindexed: string[] = []): Promise<FileFacts[]> {
+  const indexed = host.getFiles();
+  const have = new Set(indexed.map((f) => f.path));
+  const files: Array<Pick<FileRecord, 'path' | 'language' | 'errors'>> = [...indexed,
+    ...unindexed.filter((p) => !have.has(p)).map((p) => ({ path: p, language: detectLanguage(p) }))];
+  await loadGrammarsForLanguages([...new Set(files.map((f) => f.language))].filter((l) => SCRIPT.has(l) || l === 'python'));
+  const byId = new Map<string, Node>();
+  const nodes = new Map<string, Node[]>();
+  for (const file of files) {
+    const own = host.getNodesInFile(file.path);
+    nodes.set(file.path, own);
+    for (const node of own) byId.set(node.id, node);
+  }
+  return files.map((file) => {
+    const own = nodes.get(file.path)!;
+    const facts: FileFacts = {
+      path: file.path, language: file.language, parse_error: (file.errors?.length ?? 0) > 0,
+      imports: [], refs: [], edges: [], decls: [],
+    };
+    if (SCRIPT.has(file.language) || file.language === 'python') {
+      const tree = getParser(file.language)?.parse(fs.readFileSync(path.join(projectRoot, file.path), 'utf8'));
+      if (!tree) facts.parse_error = true;
+      else {
+        if (tree.rootNode.hasError) facts.parse_error = true;
+        facts.imports = file.language === 'python' ? pythonImports(tree.rootNode) : scriptImports(tree.rootNode);
+        tree.delete();
+      }
+    }
+    const seen = new Set<string>();
+    const ref = (name: string, kind: string, line: number) => {
+      const key = `${kind} ${name}`;
+      if (!seen.has(key)) { seen.add(key); facts.refs.push({ name, kind, line }); }
+    };
+    for (const r of host.getUnresolvedReferencesInFile(file.path, Number.MAX_SAFE_INTEGER)) ref(r.referenceName, r.referenceKind, r.line);
+    for (const edge of host.getOutgoingEdgesFrom(own.map((n) => n.id))) {
+      const written = edge.metadata?.refName;
+      if (typeof written === 'string') ref(written, String(edge.metadata?.refKind ?? edge.kind), edge.line ?? 0);
+      const target = byId.get(edge.target);
+      if (target && target.filePath !== file.path) {
+        facts.edges.push({ kind: edge.kind, path: target.filePath, name: target.name, target_kind: target.kind, line: edge.line ?? 0 });
+      }
+    }
+    for (const n of own) if (!NOT_A_DECL.has(n.kind)) facts.decls.push({ name: n.name, kind: n.kind, qualified: n.qualifiedName });
+    return facts;
+  });
+}
