@@ -1,6 +1,6 @@
 # Data flow: compare diagrams with code (`lattice diagrams compare`, 2027-01-01)
 
-Status: **audited 2027-01-01 (conditional pass; the findings D1, D3 and D5 are folded in here), being built** (chart `bellteam/diagram-system-20270101`, d2). Caller's design: BellTeam
+Status: **audited 2027-01-01 (conditional pass; the findings D1, D3 and D5 are folded in here); built in 0.142.0**. Caller's design: BellTeam
 `docs/architecture/modules/diagrams/README.md` at `727eb0c8` (d1, d1b, d1c, Arkranger Red). Audit: a1, both designs together.
 Roles: [function map](function-map.md). Index contract: [code graph](dfd-code-graph-resolve.md). References of a task: [task diagrams](dfd-task-diagrams.md).
 
@@ -166,15 +166,15 @@ A use needs a drawing when its files belong to different modules, or to differen
 
 | Language | Certain use | Is absence certain too |
 |---|---|---|
-| JavaScript, TypeScript | an `import`, `export ... from`, `require` or `import()` with a relative text that names an existing file, code or not | yes. A computed `import()` (5 in BellTeam) is `unjudged`; it is drawn as `injected`, with both functions |
+| JavaScript, TypeScript | an `import`, `export ... from`, `require` or `import()` with a relative text that names an existing file, code or not | yes, unless a file of the source unit has an import that may lead into the repository by another name: an absolute path or a relative path that names no file, or text that starts with `#`, matches a `paths` pattern of a tracked `tsconfig.json` or `jsconfig.json`, or names a tracked `package.json` (`aliased_import`). A computed `import()` (5 in BellTeam) is `unjudged`; it is drawn as `injected`, with both functions |
 | Python | `import` or `from` that names a file beside the importing file, relative to its package, or from the repository root | yes. `importlib` and a changed `sys.path` are `unjudged` |
-| C#, between projects | `ProjectReference` and linked `Compile Include` (with `Exclude`) of a project that is not a test project. The used file is the referenced project file or the linked file | yes |
-| C#, between parts | an index edge to a **top-level type** that is the only one of its name among the files compiled into that project (own files, linked files, references), and no method, property or field there has that name | only when there is no edge of any kind **and** no name declared in `b` is written in `a` |
+| C#, between projects | `ProjectReference` and linked `Compile Include` (with `Exclude`) of a project that is not a test project. The used file is the referenced project file or the linked file. When the project file itself is in no part, a `calls` from any part of its module draws the use | for the module yes. For a `calls` that starts at a part, no: the project says that the module uses it, not which part, so it is `absence_uncertain` when a project with files of that part references or links the target |
+| C#, between parts | an index edge to a **top-level type** that is the only one of its name among the files compiled into that project (own files, linked files, references), and no method, property or field there has that name | only when there is no edge of any kind **and** no name declared in `b` is written in `a`. A C# file that no project compiles proves nothing (`no_project`) |
 | Swift, between parts | as C#, within the files of the app; a name used as a type parameter anywhere in the app does not count | as C#. [Measured](#measured) against the compiler's index on a Mac: no wrong pair, so it is judged |
 | other languages; absolute paths; paths that name no file | `unjudged` | no |
 
 The `unjudged` reasons are `no_owner`, `owner_ambiguous`, `parse_error`, `computed_import`, `absolute_path`, `path_not_found`,
-`python_dynamic_import`, `project_not_evaluated`, `absence_uncertain`, `port_without_entry` and `unsupported_language`.
+`aliased_import`, `no_project`, `python_dynamic_import`, `project_not_evaluated`, `absence_uncertain`, `port_without_entry` and `unsupported_language`.
 Script files the index leaves out (vendored or built directories) are still read for their imports.
 
 A project file with a condition or `Compile Remove` that the reader does not evaluate makes its C# uses `unjudged`, not guessed.
@@ -203,6 +203,7 @@ A project file with a condition or `Compile Remove` that the reader does not eva
 | C# | `Process`, `HttpClient`, `ClientWebSocket`, `Socket`, `TcpClient`, `TcpListener`, `UdpClient`, `NamedPipe*Stream`, `HttpListener`, `WebView2` |
 | Swift | `URLSession`, `Process`, `NWConnection`, `NWListener`, `WKWebView` |
 
+An import of types only (`import type`, `export type`) opens nothing, and a name the file imports or declares itself is not the global of that name.
 Names are read from unresolved references **and** from `refName` of resolved edges, because a project symbol of the same name can
 take the edge. The list belongs to Lattice; an addition is a Lattice release.
 
