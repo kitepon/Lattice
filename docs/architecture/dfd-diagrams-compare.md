@@ -166,7 +166,7 @@ A use needs a drawing when its files belong to different modules, or to differen
 
 | Language | Certain use | Is absence certain too |
 |---|---|---|
-| JavaScript, TypeScript | an `import`, `export ... from`, `require` or `import()` with a relative text that names an existing file, code or not | yes, unless a file of the source unit has an import that may lead into the repository by another name: an absolute path or a relative path that names no file, or text that starts with `#`, matches a `paths` pattern of a tracked `tsconfig.json` or `jsconfig.json`, names a tracked file from the `baseUrl` of one, or names a tracked `package.json` (`aliased_import`). A computed `import()` (5 in BellTeam) is `unjudged`; it is drawn as `injected`, with both functions |
+| JavaScript, TypeScript | an `import`, `export ... from`, `require` or `import()` with a relative text that names an existing file, code or not | yes, unless a file of the source unit has an import that may lead into the repository by another name: an absolute path or a relative path that names no file, or text that starts with `#`, matches a `paths` pattern of a tracked `tsconfig*.json` or `jsconfig*.json` (`tsconfig.base.json` too), names a tracked file from the `baseUrl` of one, or names a tracked `package.json` (`aliased_import`). A computed `import()` (5 in BellTeam) is `unjudged`; it is drawn as `injected`, with both functions |
 | Python | `import` or `from` that names a file beside the importing file, relative to its package, or from the repository root | yes. `importlib` and a changed `sys.path` are `unjudged` |
 | C#, between projects | `ProjectReference` and linked `Compile Include` (with `Exclude`) of a project that is not a test project. The used file is the referenced project file or the linked file. When the project file itself is in no part, a `calls` from any part of its module draws the use | for the module yes. For a `calls` that starts at a part, no: the project says that the module uses it, not which part, so it is `absence_uncertain` when a project with files of that part references or links the target |
 | C#, between parts | an index edge to a **top-level type** that is the only one of its name among the files compiled into that project (own files, linked files, references), and no method, property or field there has that name | only when there is no edge of any kind **and** no name declared in `b` is written in `a`. A C# file that no project compiles proves nothing (`no_project`) |
@@ -203,7 +203,8 @@ A project file with a condition or `Compile Remove` that the reader does not eva
 | C# | `Process`, `HttpClient`, `ClientWebSocket`, `Socket`, `TcpClient`, `TcpListener`, `UdpClient`, `NamedPipe*Stream`, `HttpListener`, `WebView2` |
 | Swift | `URLSession`, `Process`, `NWConnection`, `NWListener`, `WKWebView` |
 
-An import of types only (`import type`, `export type`) opens nothing, and a name the file imports or declares itself is not the global of that name.
+An import of types only (`import type`, `export type`) opens nothing. A value the file imports, or a function, class, variable, constant or enum it declares, is not the global of that name.
+A method, property, field or type of that name, or a type-only import, hides nothing: `fetch(...)` inside a class with a method `fetch` is the global. `globalThis.` and `window.` always name the global.
 Names are read from unresolved references **and** from `refName` of resolved edges, because a project symbol of the same name can
 take the edge. The list belongs to Lattice; an addition is a Lattice release.
 
