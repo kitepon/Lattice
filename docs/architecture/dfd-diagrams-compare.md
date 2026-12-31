@@ -149,7 +149,7 @@ The set of a task (states of [task diagrams](dfd-task-diagrams.md#state-transiti
 
 `detail` says what differs. `write` says what to add or remove and in whose file: a missing port belongs to the owner of the
 target, a missing connection to the owner of the source. When no port of the target covers the used file, `write` names the
-target module and says that its owner adds the `entry`, so nobody edits the file of another module. `key` identifies a finding across two commits and holds no line
+target module and says that its owner adds the `entry`, so nobody edits the file of another module. `key` identifies a finding of one `code` across two commits; it holds neither the code nor a line
 number. It is a list, so the caller can translate the file in it after a rename.
 
 | Failure | Exit | Ends by |
@@ -175,7 +175,7 @@ A project file with a condition or `Compile Remove` that the reader does not eva
 
 ## Findings
 
-| Code | When | Key after the code |
+| Code | When | `key` |
 |---|---|---|
 | `connection_not_drawn` | a use `a -> b` needs a drawing and no `calls` starts at the unit or module of `a` and ends at a port whose `entry` covers `b` (another module) or at the part of `b` (same module) | source unit, target unit, target file |
 | `connection_not_in_code` | a `calls` is drawn and no use matches it, where absence is certain | `from`, `to` |
