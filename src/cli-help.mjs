@@ -18,6 +18,7 @@ Commands:
   charts <list|source>          LATTICE_CHARTS_ROOT配下の工程表一覧と変更検知（host向け, a101）
   chart <set|repo>              工程表の名前・作成者とコード工程表のrepo（host向け, a101）
   diagrams fetch                工程の図を置くrepoを取り込む（host向け）
+  diagrams compare              図のつながりとコードの違いを出す（工程表は要らない）
 
 Environment:
   LATTICE_CHARTS_ROOT + LATTICE_PROJECT_ID  両方あれば <root>/<id> の工程表で動く。
@@ -143,8 +144,10 @@ Write commands:
         # --parallel-frontierと--override-reasonは方針・理由の記録。
         # --serial-confirmedは互換のため受理する。いずれも門ではない
         # --function/--data-flow/--state <ref> を付けると、着手の後に図を記録する（diagrams: {recorded, failures}。着手は断らない）
+        # hostがLATTICE_DIAGRAM_SNAPSHOTを渡すと、触るmoduleの図をdiagram_contextで返す
   diagrams set --plan <key> --task <id> --function <ref> --data-flow <ref> --state <ref>
-        # ref = [owner/repo@][commit:]path#見出し（送信済みの図だけ）。記録できるのは着手中の本人（描く工程と記録済みの工程は担当と作成者も）
+        # ref = [owner/repo@][commit:]path#見出し（送信済みの図だけ）。.c4#<view id>、.c4#stateless、.machine.json#<machine id>、
+        # 移し終えたmoduleは module.c4#module を3つとも指せる。記録できるのは着手中の本人（描く工程と記録済みの工程は担当と作成者も）
   diagrams need --plan <key> --task <id> --lane <drawer> [--also a,b] [--join <task>|--new <reason>]
         # 並行する工程がある時に、上流へ「図を描く工程」を1件置いて待つ（着手中の自分の工程はpendingへ戻る）
   diagrams show --plan <key> --task <id>
@@ -380,6 +383,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
   'charts list': 'charts list [--json]  # lattice.charts_list_result.v1 {charts_root, charts:[{project_id, name, created_by, created_at, source}], findings}',
   'charts source': 'charts source [--project <id>]... [--json]  # lattice.charts_source_result.v1 {charts:{<id>: <source>|null}}（--project無し=全工程表）',
   diagrams: 'diagrams fetch --repo <owner/repo> [--limit-seconds <n>] [--json]  # lattice.diagrams_fetch_result.v1。LATTICE_DIAGRAM_STORES と LATTICE_DIAGRAM_REPOS はhostが渡す',
+  'diagrams compare': 'diagrams compare --model <file> --path <checkout> [--json]  # lattice.diagrams_compare_result.v1 {findings, unjudged}。違いがあってもexit 0。失敗(exit 2): DIAGRAM_MODEL_INVALID | DIAGRAM_COMPARE_INDEX_FAILED',
   'diagrams fetch': 'diagrams fetch --repo <owner/repo> [--limit-seconds <n>] [--json]  # 全branchを取り込む（初回は全履歴で制限なし、2回目からは25秒）。失敗: DIAGRAM_UNREADABLE（呼び直す）| DIAGRAM_REPO_AUTH_FAILED（hostの資格情報）| DIAGRAM_REPO_NOT_LISTED',
   chart: 'chart set [--name <text>] [--created-by <id>] [--no-code-lane <lane>[,<lane>...]] [--json] | repo bind --url <url> --branch <branch> [--json] | repo sync [--json]',
   'chart set': 'chart set [--name <text>] [--created-by <id>] [--no-code-lane <lane>[,<lane>...]] [--json]  # lattice.chart_set_result.v1（1つ以上。--no-code-lane はコードを触らない工程のlaneで、enforcedの着手の関門1-3を外す（空文字で消す）。名前は1-40字・制御文字なし。--nameが無ければ名前はそのまま。--created-byは作成者が空の時だけ）',
