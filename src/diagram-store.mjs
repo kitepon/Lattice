@@ -15,6 +15,10 @@ const STALE_PACK_MS = 60 * 60_000;
 const STALE_LOCK_MS = 10 * 60_000;
 const KILL_GRACE_MS = 5_000;
 
+// Windows searches the cwd before PATH for a bare name (SEC-272).
+const taskkill = (env = process.env) =>
+  path.win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows', 'System32', 'taskkill.exe');
+
 const NAME = /^[0-9A-Za-z_.][0-9A-Za-z_.-]*\/[0-9A-Za-z_.][0-9A-Za-z_.-]*$/u;
 export const isRepositoryName = (value) => typeof value === 'string' && NAME.test(value)
   && !value.split('/').some((part) => part === '.' || part === '..');
@@ -58,7 +62,7 @@ function run(args, { env, deadline = null }) {
     const kill = (signal) => {
       // Windows has no process group: stop the tree while git is alive, or its helpers are no longer found.
       if (!grouped) {
-        execFile('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true },
+        execFile(taskkill(), ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true },
           (error) => { if (error) child.kill(); });
         return;
       }
