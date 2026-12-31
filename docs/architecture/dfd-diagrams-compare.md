@@ -205,7 +205,8 @@ A project file with a condition or `Compile Remove` that the reader does not eva
 
 An import of types only (`import type`, `export type`) opens nothing. A value the file imports, or a function, class, variable, constant or enum it declares, is not the global of that name.
 A method, property, field or type of that name, or a type-only import, hides nothing: `fetch(...)` inside a class with a method `fetch` is the global. `globalThis.` and `window.` always name the global.
-Names are read from unresolved references **and** from `refName` of resolved edges, because a project symbol of the same name can
+JavaScript globals are read from the calls and `new` in the syntax tree, because a reference drops the object in front of the name.
+C# and Swift names are read from unresolved references **and** from `refName` of resolved edges, because a project symbol of the same name can
 take the edge. The list belongs to Lattice; an addition is a Lattice release.
 
 ## References to the new diagrams
