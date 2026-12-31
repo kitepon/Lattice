@@ -14,7 +14,7 @@ refuses what a change adds. Lattice does not parse LikeC4 and does not need it. 
 |---|---|
 | What is compared | Drawn `calls` against **uses written in the source** (an import, a project reference, a type name), both directions; every anchor against the index; every file that opens a process or network connection against the drawn `wire` connections; every machine file against the code that names it |
 | From which index | The sensor index of the checkout, built or brought forward by the command itself. **Not from its resolved edges** for JavaScript and Python: they name the file that defines a symbol, not the file that is imported ([measured](#measured)) |
-| Connections outside the call graph | Drawn with a function at each end (`injected`, `wire`); Lattice checks that both exist and belong to the right module, and that no file with a connection library is left without one. An external module and a store have no code here, so only the `caller` is checked |
+| Connections outside the call graph | Drawn with a function at each end (`injected`, `wire`), or with the file where the code stands outside any function; Lattice checks that both exist and belong to the right module, and that no file with a connection library is left without one. An external module and a store have no code here, so only the `caller` is checked |
 | What may produce a finding | Only a fact that is certain in that direction. The rest is counted under `unjudged` and never becomes a finding |
 | Where a change is refused | In the caller's pull request check only. `compare` exits 0 with or without findings; non-zero means it could not compare |
 | `todo diagrams set` | also takes `<path>.c4#<view id>`, `<path>.c4#stateless`, `<path>.machine.json#<machine id>` and `<path>/module.c4#module` ([rules](#references-to-the-new-diagrams)). No new event, no new Store schema |
@@ -128,7 +128,7 @@ The set of a task (states of [task diagrams](dfd-task-diagrams.md#state-transiti
 |---|---|
 | `modules[].source` | file or directory entries; the longest match owns a file. It carries `source` and `parentSource` of `module.json`. A tie between two modules is `unjudged` (`owner_ambiguous`) |
 | `ports[].entry` | `path#symbol`, **or a whole file `path`, or a directory `path/`**. Without this, the shared C# library would need 72 entries for its Linux use alone |
-| `connections[].caller`, `callee` | `path#symbol`. `callee` stays empty for a `wire` to an external module and for `reads` and `writes`; on any other `injected` or `wire` an empty end is `anchor_not_found` with an empty anchor |
+| `connections[].caller`, `callee` | `path#symbol`, **or a file `path`** for code at the top level of a file (a child process entry, a script), which has no function to name. A directory is `anchor_not_found`. `callee` stays empty for a `wire` to an external module and for `reads` and `writes`; on any other `injected` or `wire` an empty end is `anchor_not_found` with an empty anchor |
 | `modules[].stores` | `[{ "id": "" }]`. `to` of `reads` and `writes` is `<module>.<store>` |
 | `modules[].title`, `description` | for `who-owns`; not read here |
 | `kind` | `calls`, `injected`, `wire`, `reads`, `writes`, `unclassified`. `unclassified` draws nothing: the pair stays `connection_not_drawn`, so replacing it never adds a finding |
@@ -148,7 +148,8 @@ The set of a task (states of [task diagrams](dfd-task-diagrams.md#state-transiti
 ```
 
 `detail` says what differs. `write` says what to add or remove and in whose file: a missing port belongs to the owner of the
-target, a missing connection to the owner of the source. `key` identifies a finding across two commits and holds no line
+target, a missing connection to the owner of the source. When no port of the target covers the used file, `write` names the
+target module and says that its owner adds the `entry`, so nobody edits the file of another module. `key` identifies a finding across two commits and holds no line
 number. It is a list, so the caller can translate the file in it after a rename.
 
 | Failure | Exit | Ends by |
@@ -276,7 +277,7 @@ missing pair in the truth counts against the rule, so "0 wrong" holds.
 | An undrawn connection between two parts of an app can be missed | the C# rule sees 38 % of the file pairs; Swift the same or less. Between modules only computed and absolute imports are missed, and those are counted as `unjudged` |
 | An undrawn `injected` connection | no source text names both ends |
 | A second connection from a file already named by a `wire` | the check is per file |
-| Whether an anchor is the right function | only its existence and owner are checked |
+| Whether an anchor is the right function, or a file is named although a function does it | only its existence and owner are checked |
 
 ## Points for the caller (d1)
 
