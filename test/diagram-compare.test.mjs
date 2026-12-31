@@ -134,6 +134,14 @@ test('an empty end of a wire is anchor_not_found, and a bad model names the plac
   const judged = (await run(files)).findings.filter((f) => f.code.startsWith('anchor_') && f.connection === 'a -> b.api' && !f.key[1].includes('#m'));
   assert.deepEqual(judged.map((f) => `${f.code} ${f.key[1]}`).sort(), ['anchor_not_found a/net.mjs#', 'anchor_not_found a/none.mjs',
     'anchor_not_found b/impl.mjs/', 'anchor_wrong_owner b/impl.mjs']);
+  // A connection stands in its source's diagram, so write names that one for the callee too.
+  const callee = model();
+  callee.tests = ['b/impl.mjs'];
+  callee.connections.push({ from: 'a', to: 'b.api', kind: 'wire', caller: ['a/net.mjs'], callee: ['b/none.mjs', 'b/impl.mjs'] },
+    { from: 'a', to: 'b.api', kind: 'wire', caller: ['a/net.mjs'] });
+  const writes = (await run(callee)).findings.filter((f) => f.code === 'anchor_not_found' && f.module === 'b' && f.connection !== '');
+  assert.deepEqual(writes.map((f) => f.key[1]).sort(), ['', 'b/impl.mjs', 'b/none.mjs']);
+  for (const f of writes) assert.match(f.write, /^In the diagram of module a, .* file of b\b/u);
   // A malformed "path#" names no caller.
   const malformed = model();
   malformed.connections.push({ from: 'a', to: 'b.api', kind: 'wire', caller: ['a/net.mjs#'], callee: ['b/impl.mjs'] });

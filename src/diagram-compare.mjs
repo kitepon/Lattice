@@ -267,7 +267,8 @@ export async function compareDiagrams({ modelPath, checkout }) {
     for (const [end, target] of [['caller', c.from], ['callee', c.to]]) {
       const owner = moduleOf(target);
       // A caller or callee is a function, or a file for code outside any function; never a directory.
-      const base = { fileOnly: true, owner, subject: connection, connection, what: `${end} of ${c.kind} ${connection}` };
+      // The connection stands in the diagram of its source; the file it names belongs to the end.
+      const base = { fileOnly: true, owner, drawnIn: moduleOf(c.from), subject: connection, connection, what: `${end} of ${c.kind} ${connection}` };
       for (const text of c[end]) anchors.push({ ...base, text });
       const needed = (c.kind === 'injected' || c.kind === 'wire') && c[end].length === 0
         && !externalModules.has(owner) && model.ids.get(target).type !== 'store';
@@ -291,14 +292,14 @@ export async function compareDiagrams({ modelPath, checkout }) {
     if (absent && !tracked.has(file) && !isDirectory && everyTracked.some((name) => isTest(name) && (name === file || name.startsWith(`${file}/`)))) {
       found('anchor_not_found', [a.subject, a.text], { ...fields,
         detail: `the ${a.what} names "${a.text}", a test file, which is not compared`,
-        write: `In the diagram of module ${a.owner}, replace the ${a.what} with a path#symbol or file of ${a.owner} that is not a test file.` });
+        write: `In the diagram of module ${a.drawnIn ?? a.owner}, replace the ${a.what} with a path#symbol or file of ${a.owner} that is not a test file.` });
       continue;
     }
     if (absent) {
       const near = [...(miss?.nearest ?? []), ...(miss?.elsewhere ?? [])].slice(0, 5).map((n) => `${n.path ?? anchor.path}#${n.qualified ?? n.symbol}`);
       found('anchor_not_found', [a.subject, a.text], { ...fields,
         detail: a.text === '' ? `the ${a.what} is empty` : `the ${a.what} names "${a.text}", which does not exist${near.length ? `; nearest: ${near.join(', ')}` : ''}`,
-        write: `In the diagram of module ${a.owner}, ${a.text === '' ? 'write' : 'replace'} the ${a.what} with an existing path#symbol or file of ${a.owner}${near.length ? `, for example "${near[0]}"` : ''}.` });
+        write: `In the diagram of module ${a.drawnIn ?? a.owner}, ${a.text === '' ? 'write' : 'replace'} the ${a.what} with an existing path#symbol or file of ${a.owner}${near.length ? `, for example "${near[0]}"` : ''}.` });
       continue;
     }
     if (externalModules.has(a.owner)) continue;
