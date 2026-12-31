@@ -162,8 +162,8 @@ function touchedModules({ snapshot, claims, records, lane }) {
   return { sure: mine.length === 1, modules: mine };
 }
 
-/** The first modules in full: views, flows through a declared function, neighbours, open findings. */
-function moduleViews(snapshot, modules, functions) {
+/** The first modules in full: views, flows through a declared function or file, neighbours, open findings. */
+function moduleViews(snapshot, modules, declared) {
   let room = MAX_MERMAID_BYTES;
   const view = (name) => {
     const mermaid = snapshot.mermaid[name];
@@ -175,7 +175,7 @@ function moduleViews(snapshot, modules, functions) {
     id: module.id,
     moved: module.moved === true,
     function_view: module.functionView ? view(module.functionView) : null,
-    flows: (module.flows ?? []).filter((flow) => flow.anchors?.some((anchor) => functions.has(anchor)))
+    flows: (module.flows ?? []).filter((flow) => flow.anchors?.some((anchor) => declared.has(anchor)))
       .map((flow) => view(flow.view)),
     machines: module.machines ?? [],
     neighbours: (module.neighbours ?? []).map((next) => `${next.direction} ${next.module} ${next.port} ${next.botId ?? '-'}`),
@@ -199,7 +199,8 @@ async function readDiagramContext({ repoRoot, env, planKey, taskId, record }) {
   const witness = await readTodoWitnessSet({ repoRoot, planKey }).catch(() => null);
   const row = witness?.manual_witness?.[task.task_id];
   const claims = row === undefined ? new Map() : claimsOf(row);
-  const functions = new Set(anchorsOf(claims).map(({ path: file, symbol }) => `${file}#${symbol}`));
+  // A flow anchor is `path#symbol`, or a bare path for code at the top level of a file.
+  const declared = new Set([...claims.keys(), ...anchorsOf(claims).map(({ path: file, symbol }) => `${file}#${symbol}`)]);
   const { sure, modules } = touchedModules({ snapshot, claims, lane: task.lane,
     records: sources.map((id) => facts.records.get(id)) });
   let recorded = false;
@@ -216,7 +217,7 @@ async function readDiagramContext({ repoRoot, env, planKey, taskId, record }) {
       failures = error.detail?.failures ?? [{ code: error.code, next_action: error.detail?.next_action ?? null }];
     }
   }
-  return { status: 'available', commit: snapshot.commit, modules: moduleViews(snapshot, modules, functions),
+  return { status: 'available', commit: snapshot.commit, modules: moduleViews(snapshot, modules, declared),
     other_modules: modules.slice(MAX_FULL_MODULES).map(({ id }) => id), recorded, failures };
 }
 

@@ -172,6 +172,19 @@ test('todo start: no snapshot problem stops it, and a moved module is recorded b
   assert.deepEqual([again.recorded, again.failures, again.modules[0].id], [false, [], 'm']);
 });
 
+test('todo start: a flow anchored at a bare file shows for that file or a function in it', async (context) => {
+  const { base, commit, file, ok, start } = await workspace(context);
+  const anchors = { inFile: 'src/m/a.mjs', whole: 'src/m/b.mjs', other: 'src/m/c.mjs', fn: 'src/m/a.mjs#go',
+    fnOfWhole: 'src/m/b.mjs#go' };
+  const views = snapshot(commit);
+  views.modules[0].flows = Object.entries(anchors).map(([view, anchor]) => ({ view, anchors: [anchor] }));
+  await writeFile(file, JSON.stringify(views));
+  ok('bot-a', ['todo', 'independence', 'witness', 'declare', '--plan', 'a', '--task', 'A',
+    '--owns', 'src/m/a.mjs#go,src/m/b.mjs']);
+  const shown = start('bot-a', 'A', { LATTICE_DIAGRAM_SNAPSHOT: file }).diagram_context.modules[0].flows;
+  assert.deepEqual(shown.map(({ view }) => view), ['inFile', 'whole', 'fn']);
+});
+
 test('diagrams compare hands the model and the checkout to the code graph', async () => {
   let out = '';
   let err = '';
