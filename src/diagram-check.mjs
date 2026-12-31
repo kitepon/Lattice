@@ -275,7 +275,8 @@ export async function checkDiagramReferences({ repoRoot, references, env = proce
     else passed.push({ kind, ref, ...checked });
   }
   for (const [index, { kind, ref, section }] of passed.entries()) {
-    if (section !== null && passed.slice(0, index).some((earlier) => earlier.section !== null && contains(earlier.section, section) || contains(section, earlier.section))) {
+    if (section !== null && passed.slice(0, index).some((earlier) => earlier.section !== null
+      && (contains(earlier.section, section) || contains(section, earlier.section)))) {
       failures.push({ kind, ref, code: 'same_section' });
     }
   }
