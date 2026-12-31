@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.142.0 — 2027-01-01
+
+Lattice can tell where drawn diagrams and the code differ, and `todo start` can show the diagrams of the code a task touches ([dfd-diagrams-compare.md](docs/architecture/dfd-diagrams-compare.md)). It reports only: nothing refuses a start, an edit or a done. No Store schema change; without the new host setting `todo start` answers as before.
+
+- **`lattice diagrams compare --model <file> --path <checkout>`** compares a model of the drawn connections (`diagrams.model.v1`) with one checkout. It needs no chart and no server. It finds uses that are not drawn, drawn calls that are not in the code, functions that do not exist or belong to another module, undrawn process and network connections, and state machine files nothing loads. Each finding says what to change and whose diagram it is. It exits 0 with or without findings, and 2 when it could not compare.
+- **What it is sure of:** measured on BellTeam, no wrong pair in JavaScript (1,470), C# (548, against the compiler) and Swift (511, against the compiler index). Whatever it cannot be sure of is counted under `unjudged` and never reported as a finding.
+- **`todo diagrams set`** also takes a view of a `.c4` file, `stateless` in a `.c4` file, a `.machine.json` state machine, and `module.c4#module` for all three kinds at once.
+- **`todo start`** shows the diagrams, neighbours and open findings of the touched modules when the host names a snapshot in `LATTICE_DIAGRAM_SNAPSHOT`. It records `module.c4#module` by itself when the modules are certain and have moved. A missing or broken snapshot never stops a start.
+- **Code graph:** `export ... from` now counts as an import. Existing indexes are rebuilt once on their next update.
+- **Limits:** an undrawn connection between two parts of a C# or Swift app can be missed, because only certain uses count. Whether a drawing names the right function is not judged.
+
 ## 0.141.0 — 2026-12-31
 
 A task can record where its three diagrams are, function, data flow and state ([dfd-task-diagrams.md](docs/architecture/dfd-task-diagrams.md)). Lattice checks and shows them; it never refuses a start, an edit or a done because they are missing. Upgrade every seat before the first use: 0.140.2 and earlier answer `UNSUPPORTED_SCHEMA` (made by a newer Lattice) for a chart that holds such a record. A chart without one keeps every byte.
