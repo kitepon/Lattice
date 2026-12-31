@@ -166,7 +166,7 @@ A use needs a drawing when its files belong to different modules, or to differen
 
 | Language | Certain use | Is absence certain too |
 |---|---|---|
-| JavaScript, TypeScript | an `import`, `export ... from`, `require` or `import()` with a relative text that names an existing file, code or not | yes, unless a file of the source unit has an import that may lead into the repository by another name: an absolute path or a relative path that names no file, or text that starts with `#`, matches a `paths` pattern of a tracked `tsconfig.json` or `jsconfig.json`, or names a tracked `package.json` (`aliased_import`). A computed `import()` (5 in BellTeam) is `unjudged`; it is drawn as `injected`, with both functions |
+| JavaScript, TypeScript | an `import`, `export ... from`, `require` or `import()` with a relative text that names an existing file, code or not | yes, unless a file of the source unit has an import that may lead into the repository by another name: an absolute path or a relative path that names no file, or text that starts with `#`, matches a `paths` pattern of a tracked `tsconfig.json` or `jsconfig.json`, names a tracked file from the `baseUrl` of one, or names a tracked `package.json` (`aliased_import`). A computed `import()` (5 in BellTeam) is `unjudged`; it is drawn as `injected`, with both functions |
 | Python | `import` or `from` that names a file beside the importing file, relative to its package, or from the repository root | yes. `importlib` and a changed `sys.path` are `unjudged` |
 | C#, between projects | `ProjectReference` and linked `Compile Include` (with `Exclude`) of a project that is not a test project. The used file is the referenced project file or the linked file. When the project file itself is in no part, a `calls` from any part of its module draws the use | for the module yes. For a `calls` that starts at a part, no: the project says that the module uses it, not which part, so it is `absence_uncertain` when a project with files of that part references or links the target |
 | C#, between parts | an index edge to a **top-level type** that is the only one of its name among the files compiled into that project (own files, linked files, references), and no method, property or field there has that name | only when there is no edge of any kind **and** no name declared in `b` is written in `a`. A C# file that no project compiles proves nothing (`no_project`) |
@@ -185,7 +185,7 @@ A project file with a condition or `Compile Remove` that the reader does not eva
 |---|---|---|
 | `connection_not_drawn` | a use `a -> b` needs a drawing and no `calls` starts at the unit or module of `a` and ends at a port whose `entry` covers `b` (another module) or at the part of `b` (same module) | source unit, target unit, target file |
 | `connection_not_in_code` | a `calls` is drawn and no use matches it, where absence is certain | `from`, `to` |
-| `anchor_not_found` | an `entry`, `caller` or `callee` names a symbol or path that does not exist; with the nearest names | port or connection, anchor |
+| `anchor_not_found` | an `entry`, `caller` or `callee` names a symbol or path that does not exist, with the nearest names; or a file that `tests` leaves out, and then the text says so | port or connection, anchor |
 | `anchor_wrong_owner` | it exists in a file of another module | port or connection, anchor |
 | `boundary_not_drawn` | a file opens a process or network connection (next table) and no `wire` has a `caller` in it | file |
 | `machine_not_loaded` | no tracked file names the `.machine.json` file by its file name; Markdown, `.c4`, tests and the file itself do not count | machine |
@@ -196,7 +196,7 @@ A project file with a condition or `Compile Remove` that the reader does not eva
 - A file no module owns is `unjudged` (`no_owner`); `who-owns --unowned` already reports it.
 - `calls` is proven per file, not per symbol: the file of the port is used, and `anchor_not_found` proves the symbol exists.
 
-| Language | Opens a connection when it imports or names |
+| Language | Opens a connection when it imports the library, or calls or constructs the global (JavaScript) or names the type |
 |---|---|
 | JavaScript | `child_process`, `cluster`, `worker_threads`, `net`, `http`, `https`, `http2`, `tls`, `dgram` (with or without `node:`), `ws`, `undici`, `ssh2`, `@modelcontextprotocol/*`; `fetch`, `WebSocket`, `EventSource`, `Worker` |
 | Python | `subprocess`, `socket`, `multiprocessing`, `http.client`, `http.server`, `urllib.request`, `requests`, `aiohttp`, `websockets` |
