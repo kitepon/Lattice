@@ -227,7 +227,7 @@ problem with it changes the start.
 |---|---|
 | `status` | `available`, or `unavailable` with `reason` (`missing`, `unreadable`, `too_large`, `schema_unknown`, `other_repository`) and the text "`diagrams show` prints them from your clone" |
 | `commit` | the main commit of the snapshot, so an old one is visible |
-| `modules[]` | at most three in full: function view as Mermaid; flows that pass through a declared function; machine names; one line per neighbour (direction, port, owner); open findings of the module and its connections with the line to write. The rest by name |
+| `modules[]` | at most three in full: function view as Mermaid; flows that pass through a declared function, or through a file named without a function when the task declares that file or a function in it; machine names; one line per neighbour (direction, port, owner); open findings of the module and its connections with the line to write. The rest by name |
 | `recorded`, `failures` | what the start recorded by itself, or why not |
 
 - **Touched modules**, first rule that gives any: owners of the declared `owns` and `reads` functions; modules whose `.c4` file the recorded diagrams name; modules owned by the task's lane.
