@@ -19,6 +19,7 @@ import { displayHistory, displayRead, historyFlags } from './todo-cli-display.mj
 import { DONE_FLAG_SPEC, NOTE_FLAG_SPEC, PREDECESSOR_FLAG_SPEC, TODO_COMMAND_NAMES, TODO_FLAG_SPECS, WITNESS_TEMPLATE_FLAG_SPEC, dependencyFlags, explainArgumentRefusal, phaseReasonFlags, phaseReopenFlags, readFlags, repeatedFlagValues } from './todo-cli-flags.mjs';
 import { serveGantt } from './todo-cli-gantt-serve.mjs';
 import { bindings } from './todo-cli-git.mjs';
+import { needDiagrams, referencesFrom, setDiagrams, showDiagrams, startWithDiagrams } from './todo-cli-diagrams.mjs';
 import { carryIndependenceAfterRevision, independence, independenceCompile, independenceMode, independenceWitnessMigrate, seamProfile, seamProposalCompile } from './todo-cli-independence.mjs';
 import { readEvidenceText, retiredEvidenceFlag } from './todo-cli-input.mjs';
 import { migrate, migrateDryRun } from './todo-cli-migrate.mjs';
@@ -268,6 +269,23 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
       repoRoot, env, fromProjectId: flags['from-project'] ?? null, fromPlanKey: flags['from-plan'], fromTaskId: flags['from-task'],
       toPlanKey: flags['to-plan'], toTaskId: flags['to-task'], reason: flags.reason,
     }));
+  } else if (argv[0] === 'diagrams' && ['set', 'need', 'show'].includes(argv[1])
+    && matchFlagCommand(argv, argv.slice(0, 2), TODO_FLAG_SPECS[`diagrams ${argv[1]}`]) !== null) {
+    const flags = matchFlagCommand(argv, argv.slice(0, 2), TODO_FLAG_SPECS[`diagrams ${argv[1]}`]);
+    const also = typeof flags.also === 'string' ? flags.also.split(',').map((id) => id.trim()) : [];
+    const text = (value) => value === undefined || (typeof value === 'string' && value.trim().length > 0 && value.length <= 1024);
+    if (isTodoIdentifier(flags.plan) && isTodoIdentifier(flags.task)
+      && (flags.lane === undefined || isTodoIdentifier(flags.lane)) && also.every(isTodoIdentifier)
+      && (flags.also === undefined || also.length > 0) && (flags.join === undefined || isTodoIdentifier(flags.join))
+      && text(flags.new) && !(flags.join !== undefined && flags.new !== undefined)) {
+      const target = { planKey: flags.plan, taskId: flags.task };
+      action = {
+        set: (repoRoot) => setDiagrams({ repoRoot, env, ...target, references: referencesFrom(flags) }),
+        need: (repoRoot) => needDiagrams({ repoRoot, env, ...target, lane: flags.lane ?? null, also,
+          join: flags.join ?? null, reason: flags.new ?? null }),
+        show: (repoRoot) => showDiagrams({ repoRoot, ...target }),
+      }[argv[1]];
+    }
   } else if (argv[0] === 'independence' && argv[1] === 'compile') {
     const flags = matchFlagCommand(argv, ['independence', 'compile'], TODO_FLAG_SPECS['independence compile']);
     if (flags !== null && isTodoIdentifier(flags.plan) && isAuthoringPathToken(flags.input)) {
@@ -500,6 +518,12 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
         repoRoot, store, env, planKey: flags.plan, taskId: flags.task,
         overrideReason: typeof flags['override-reason'] === 'string' ? flags['override-reason'] : null,
       });
+    }
+    // todo diagrams: references on a start are recorded after it, and never refuse it.
+    if (action !== null && ['function', 'data-flow', 'state'].some((name) => flags[name] !== undefined)) {
+      const start = action;
+      action = async (repoRoot, options) => startWithDiagrams({ repoRoot, env, planKey: flags.plan, taskId: flags.task,
+        references: referencesFrom(flags), started: await start(repoRoot, options) });
     }
   } else if (argv[0] === 'done') {
     const flags = matchFlagCommand(argv, ['done'], DONE_FLAG_SPEC);

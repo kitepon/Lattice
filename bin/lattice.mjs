@@ -11,7 +11,7 @@ const operation = process.env.LATTICE_OPERATION_ID !== undefined || process.env.
   || (process.argv[2] === 'todo' && process.argv[3] === 'operation');
 let args = withImpliedJson(process.argv.slice(2));
 // 作業ディレクトリを読まないsurface。cwdが消えた席（閉じたworktree）からでも動かす。
-const CWD_FREE_COMMANDS = new Set(['runtime-errors', 'bridge', 'hooks', 'setup', 'factory-diagnostics', 'charts']);
+const CWD_FREE_COMMANDS = new Set(['runtime-errors', 'bridge', 'hooks', 'setup', 'factory-diagnostics', 'charts', 'diagrams']);
 // 内部故障の観測（下のobserveInternalFailure）が終わるのを、exit前に待つための置き場。
 let pendingObservation = Promise.resolve();
 installSqliteExperimentalWarningFilter();
@@ -54,6 +54,9 @@ if (operation) {
     detail: { next_action: 'cd_to_existing_project_directory_then_retry' },
   })}\n`);
   process.exitCode = 1;
+} else if (args[0] === 'diagrams') {
+  const { runDiagramsCli } = await import('../src/diagram-store.mjs');
+  process.exitCode = await runDiagramsCli({ argv: args, env: process.env, stdout: process.stdout, stderr: process.stderr });
 } else if (args[0] === 'charts' || args[0] === 'chart') {
   const { runChartCli } = await import('../src/chart-cli.mjs');
   process.exitCode = await runChartCli({ argv: args, cwd: process.cwd(), env: process.env,

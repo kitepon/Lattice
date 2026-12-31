@@ -17,6 +17,7 @@ Commands:
   setup [status]                AI別のMCP登録・製品hook準備・接続確認
   charts <list|source>          LATTICE_CHARTS_ROOT配下の工程表一覧と変更検知（host向け, a101）
   chart <set|repo>              工程表の名前・作成者とコード工程表のrepo（host向け, a101）
+  diagrams fetch                工程の図を置くrepoを取り込む（host向け）
 
 Environment:
   LATTICE_CHARTS_ROOT + LATTICE_PROJECT_ID  両方あれば <root>/<id> の工程表で動く。
@@ -141,6 +142,12 @@ Write commands:
         # readyならflagなしで着手する。flagの順は問わない。
         # --parallel-frontierと--override-reasonは方針・理由の記録。
         # --serial-confirmedは互換のため受理する。いずれも門ではない
+        # --function/--data-flow/--state <ref> を付けると、着手の後に図を記録する（diagrams: {recorded, failures}。着手は断らない）
+  diagrams set --plan <key> --task <id> --function <ref> --data-flow <ref> --state <ref>
+        # ref = [owner/repo@][commit:]path#見出し（送信済みの図だけ）。記録できるのは着手中の本人（描く工程と記録済みの工程は担当と作成者も）
+  diagrams need --plan <key> --task <id> --lane <drawer> [--also a,b] [--join <task>|--new <reason>]
+        # 並行する工程がある時に、上流へ「図を描く工程」を1件置いて待つ（着手中の自分の工程はpendingへ戻る）
+  diagrams show --plan <key> --task <id>
   retract --plan <key> --task <id> --reason <text>
         # 自分の席が記録したstartを取り消してpendingへ戻す。reopenやimportで開いた工程には
         # 取り消すstartが無いので、doneで閉じる
@@ -372,6 +379,8 @@ const SUBCOMMAND_USAGE = Object.freeze({
   charts: 'charts list [--json] | source [--project <id>]... [--json]  # LATTICE_CHARTS_ROOT配下の全工程表を1プロセスで読む',
   'charts list': 'charts list [--json]  # lattice.charts_list_result.v1 {charts_root, charts:[{project_id, name, created_by, created_at, source}], findings}',
   'charts source': 'charts source [--project <id>]... [--json]  # lattice.charts_source_result.v1 {charts:{<id>: <source>|null}}（--project無し=全工程表）',
+  diagrams: 'diagrams fetch --repo <owner/repo> [--limit-seconds <n>] [--json]  # lattice.diagrams_fetch_result.v1。LATTICE_DIAGRAM_STORES と LATTICE_DIAGRAM_REPOS はhostが渡す',
+  'diagrams fetch': 'diagrams fetch --repo <owner/repo> [--limit-seconds <n>] [--json]  # 全branchを取り込む（初回は全履歴で制限なし、2回目からは25秒）。失敗: DIAGRAM_UNREADABLE（呼び直す）| DIAGRAM_REPO_AUTH_FAILED（hostの資格情報）| DIAGRAM_REPO_NOT_LISTED',
   chart: 'chart set [--name <text>] [--created-by <id>] [--no-code-lane <lane>[,<lane>...]] [--json] | repo bind --url <url> --branch <branch> [--json] | repo sync [--json]',
   'chart set': 'chart set [--name <text>] [--created-by <id>] [--no-code-lane <lane>[,<lane>...]] [--json]  # lattice.chart_set_result.v1（1つ以上。--no-code-lane はコードを触らない工程のlaneで、enforcedの着手の関門1-3を外す（空文字で消す）。名前は1-40字・制御文字なし。--nameが無ければ名前はそのまま。--created-byは作成者が空の時だけ）',
   'chart repo': 'chart repo bind --url <url> --branch <branch> [--json] | sync [--json]  # lattice.chart_repo_result.v1',
@@ -413,7 +422,13 @@ const SUBCOMMAND_USAGE = Object.freeze({
   'todo phase reopen': 'todo phase reopen --plan <key> --phase <id> --reason <text> [--override-reason <text>]',
   'todo phase close-unaudited': 'todo phase close-unaudited --plan <key> --phase <id> --reason <text>',
   'todo phase baseline': 'todo phase baseline --reason <text> [--except <plan_key>]...',
-  'todo start': 'todo start --plan <key> --task <id> [--parallel-frontier|--override-reason <text>]',
+  'todo start': 'todo start --plan <key> --task <id> [--parallel-frontier|--override-reason <text>] [--function <ref> --data-flow <ref> --state <ref>]',
+  'todo diagrams': ['todo diagrams set --plan <key> --task <id> --function <ref> --data-flow <ref> --state <ref>',
+    'todo diagrams need --plan <key> --task <id> --lane <drawer> [--also a,b] [--join <task>|--new <reason>]',
+    'todo diagrams show --plan <key> --task <id>'].join('\n'),
+  'todo diagrams set': 'todo diagrams set --plan <key> --task <id> --function <ref> --data-flow <ref> --state <ref>  # lattice.todo_diagrams_result.v1。ref = [owner/repo@][commit:]path#見出し',
+  'todo diagrams need': 'todo diagrams need --plan <key> --task <id> --lane <drawer> [--also a,b] [--join <task>|--new <reason>]  # lattice.todo_diagrams_need_result.v1 {drawing_task_id, created, waiting, without_set}',
+  'todo diagrams show': 'todo diagrams show --plan <key> --task <id>  # lattice.todo_diagrams_show_result.v1',
   'todo retract': 'todo retract --plan <key> --task <id> --reason <text>',
   'todo block': 'todo block --plan <key> --task <id> --reason <text>'
     + '  # ブロックは最後の手段。待っているものが自分の工程表の工程なら todo predecessor add（前工程）、それ以外で名指しや確認ができるものは todo connect condition add（他条件に接続）を使う',

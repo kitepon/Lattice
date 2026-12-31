@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.141.0 — 2026-12-31
+
+A task can record where its three diagrams are, function, data flow and state ([dfd-task-diagrams.md](docs/architecture/dfd-task-diagrams.md)). Lattice checks and shows them; it never refuses a start, an edit or a done because they are missing. Upgrade every seat before the first use: 0.140.2 and earlier answer `UNSUPPORTED_SCHEMA` (made by a newer Lattice) for a chart that holds such a record. A chart without one keeps every byte.
+
+- **`todo diagrams set`** records three references (`[owner/repo@][commit:]path#heading`) after checking that each names a pushed Markdown section holding the right kind of diagram. A refusal lists every failure. `todo start` takes the same three options and starts even when a reference fails.
+- **`todo diagrams need`** adds one task that draws the diagrams before the tasks that need them. An in-progress caller goes back to pending. `--join` waits on a drawing task that exists; a finished one with diagrams is inherited at once.
+- **`todo diagrams show`**, `todo show` and `todo display read` (additive field `diagrams` per plan) tell whether a task has diagrams and from which task they come.
+- **`lattice diagrams fetch`** (for hosts) keeps one bare Git repository per listed repository, apart from the chart checkout. Without a host setting the chart's own repository is read and nothing is fetched.
+- **Limits:** whether a diagram is right, current or about the goal is not judged. A plan bound to Markdown sources, or older than v7, takes no drawing task.
+
 ## 0.140.2 — 2026-12-30
 
 A power cut during `lattice chart repo sync` no longer stops a code chart from updating ([dfd-charts-read.md](docs/architecture/dfd-charts-read.md#k7-sync-survives-a-power-cut-chart-repo-sync-power-loss-2026-12-30)). No Store schema, result or exit-code change.

@@ -385,7 +385,7 @@ function unwrapPointers(error) {
 }
 
 export async function applyPlanRevision({
-  repoRoot, input: authored, env = process.env, dryRun = false, notes: extraNotes = [], splitMarks = null, drop = [],
+  repoRoot, input: authored, env = process.env, dryRun = false, notes: extraNotes = [], splitMarks = null, drop = [], diagramMarks = [],
 }) {
   const bare = isBareCreateInput(authored);
   const wrapped = bare ? { schema: INPUT_SCHEMA, desired: authored } : authored;
@@ -441,7 +441,7 @@ export async function applyPlanRevision({
     if (!unchanged) {
       applied = await applyPhaseTodoRevision({ ...publication('plan'), repoRoot,
         writer: createTodoStoreWriter({ caller: 'g5-authoring' }), revision,
-        actor: desired.actor, recordedAt: desired.recorded_at,
+        actor: desired.actor, recordedAt: desired.recorded_at, addedDiagramMarks: diagramMarks,
       });
       await appendRevisionHistoryNotes({ repoRoot, revision, actor: desired.actor, notes });
     }

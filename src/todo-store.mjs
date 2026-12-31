@@ -7,6 +7,7 @@ export {
   isPhaseTodoPlanSchema,
   isPhaselessTodoPlanSchema,
   projectTodoCrossPlanDependencies,
+  projectTodoTaskDiagrams,
   todoTaskCarrySemantics,
 } from './todo-store-view.mjs';
 export { archiveFinishedTodoTrees, assertTodoPlanNotArchived, finishedTodoArchivePlanKeys, readTodoArchiveIndex, readTodoArchiveSummary, readTodoArchivedPlan, todoPlanArchivedError } from './todo-store-archive.mjs';

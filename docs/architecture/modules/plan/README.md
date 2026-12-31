@@ -12,6 +12,7 @@ Owner: Plan (Alice, `bot-97f2d937`). Sources and ports are listed in [module.jso
 | Wait graph | [dfd-wait-graph.md](../../dfd-wait-graph.md) |
 | Archive of finished trees: commands and readers | [dfd-store-archive.md](../../dfd-store-archive.md) |
 | Offload of archived plans: commands and readers | [dfd-store-offload.md](../../dfd-store-offload.md) |
+| Diagrams of a task: `todo diagrams`, the check and the diagram stores | [dfd-task-diagrams.md](../../dfd-task-diagrams.md) |
 
 ## Offload commands and readers
 

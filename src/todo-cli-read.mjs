@@ -22,6 +22,8 @@ import { designMemoProjection, taskRelations } from './todo-cli-start.mjs';
 import { derivePurposeChain, liveInPlanEdges } from './todo-purpose-chain.mjs';
 import { waitersFields } from './todo-cli-waiters.mjs';
 import { taskBriefings } from './todo-join-briefing.mjs';
+import { projectTodoTaskDiagrams } from './todo-store.mjs';
+import { diagramDetail } from './todo-cli-diagrams.mjs';
 
 export async function status({ repoRoot, env }) {
   // No plan yet is an empty project, not a broken store: answer zero plans and how to make one.
@@ -114,12 +116,19 @@ export async function todoDetail({ repoRoot, env, planKey, taskId }) {
     ...(relations === null ? {} : { relations }),
     ...(labels.length === 0 ? {} : { labels }),
     ...(splitRecord === undefined ? {} : { split_record: splitRecord }),
+    ...diagramsOf(store, member, task.task_id),
     ...(featureContext === null ? {} : { feature_context: featureContext }),
     ...briefings,
     result_digest: '',
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');
   return result;
+}
+
+/** todo diagrams: the references of a task, on charts whose plan records any. */
+function diagramsOf(store, member, taskId) {
+  const { records, marks } = projectTodoTaskDiagrams(member.plan_scoped?.events);
+  return records.size + marks.size === 0 ? {} : { diagrams: diagramDetail({ store, member, taskId }) };
 }
 
 /** n2: `waiters` (all states) and `waiters_unread` of one task; a failed scan is `waiters: null` + the reason. */

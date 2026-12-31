@@ -2,6 +2,7 @@ import { publication } from './plan-operation.mjs';
 import { retireStateConflict } from './todo-readiness.mjs';
 import { isAuthoringPathToken, resolveTodoActor } from './todo-authoring-input.mjs';
 import { todoSelfDigest } from './todo-contracts.mjs';
+import { projectTodoTaskDiagrams } from './todo-store.mjs';
 import { appendTodoEvent, createTodoStoreWriter, projectTodoCrossPlanDependencies, readTodoStore } from './todo-store.mjs';
 import { withStartRetractionGuard } from './runtime-pull-intake.mjs';
 import { withTodoExternalTasks } from './todo-external.mjs';
@@ -84,6 +85,7 @@ export async function mutate({
     advisory: resolvedAdvisory,
     ...(completionAdvice === null ? {} : { advice: completionAdvice }),
     ...(noteEvent === null ? {} : { note_event: noteEvent }),
+    ...(kind === 'done' && payload === 'authored' ? diagramsMissing(store ?? await readPost(), event) : {}),
     ...(['start', 'done', 'start_retracted'].includes(kind)
       ? await causeFields({ repoRoot, store: taskKindOf(authoredTask) === 'task' ? null : await readPost(),
         planKey: event.plan_key, task: authoredTask }) : {}),
@@ -100,6 +102,15 @@ export async function mutate({
   };
   result.result_digest = todoSelfDigest(result, 'result_digest');
   return result;
+}
+
+/** todo diagrams: a drawing task done without its set still succeeds, and says so with the command. */
+function diagramsMissing(store, event) {
+  const { records, marks } = projectTodoTaskDiagrams(store.members
+    .find(({ descriptor }) => descriptor.plan_key === event.plan_key)?.plan_scoped?.events);
+  return !marks.has(event.task_id) || records.has(event.task_id) ? {} : { diagrams_missing: {
+    next_action: `lattice todo diagrams set --plan ${event.plan_key} --task ${event.task_id}`
+      + ' --function <ref> --data-flow <ref> --state <ref>' } };
 }
 
 /** ブロック is the last resort; its result says what to use first (前工程: predecessor, 接続: connect condition). */
