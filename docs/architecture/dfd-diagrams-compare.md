@@ -1,7 +1,7 @@
 # Data flow: compare diagrams with code (`lattice diagrams compare`, 2027-01-01)
 
 Status: **design, not built** (chart `bellteam/diagram-system-20270101`, d2). Caller's design: BellTeam
-`docs/architecture/modules/diagrams/README.md` at `6655cf82` (d1 and d1b, Arkranger Red). Audit: a1, both designs together.
+`docs/architecture/modules/diagrams/README.md` at `727eb0c8` (d1, d1b, d1c, Arkranger Red). Audit: a1, both designs together.
 Roles: [function map](function-map.md). Index contract: [code graph](dfd-code-graph-resolve.md). References of a task: [task diagrams](dfd-task-diagrams.md).
 
 Lattice reads a model of the drawn connections and one checkout, and says where they differ. It reports; it never refuses a
@@ -116,7 +116,7 @@ The set of a task (states of [task diagrams](dfd-task-diagrams.md#state-transiti
 | recorded, waiting | the same | | same | nothing is overwritten |
 | none, branched task | `todo start` as in the first row, or `set` with `#module` | | recorded | the branched rule keeps two drawings of one goal from diverging; `module.c4` is one shared model, so nothing can diverge |
 | none | crash between start and record | | started, none | the same `todo start` again records it |
-| recorded | the snapshot is removed, or the module falls back to Converted | | recorded | the record names a commit and stays true |
+| recorded | the snapshot is removed, or the module falls back to Converted (a diagram was removed; an open finding does not do that) | | recorded | the record names a commit and stays true |
 
 ## Contract
 
@@ -228,18 +228,18 @@ problem with it changes the start.
 - **Touched modules**, first rule that gives any: owners of the declared `owns` and `reads` functions; modules whose `.c4` file the recorded diagrams name; modules owned by the task's lane.
 - **Recorded by itself** when every touched module has moved and they come from the declaration or from a lane that owns exactly one module. Several modules of a lane are a guess: shown, not recorded. The module with most `owns` functions is named first.
 - **Size**: Mermaid text up to 32 KiB in one answer; a view beyond that is named with its `diagrams show` command.
-- The snapshot needs two fields beside those of d1b: `repository` (`owner/repo`, for the record) and `modules[].file` (path of its `module.c4`). Lattice knows no BellTeam directory.
+- The record needs `repository` (`owner/repo`) and `modules[].file` (path of its `module.c4`) from the snapshot: Lattice knows no BellTeam directory. Its `findings[]` have the shape of the compare findings plus `modules` (both ends). Lattice does not read `new_findings`.
 
 ## New on main
 
-d1b asks for one message to the owners at both ends when a snapshot has a finding on a moved module that the previous one had
+d1b asked for one message to the owners at both ends when a snapshot has a finding on a moved module that the previous one had
 not, through Lattice's notices. That does not fit: a Lattice notice says that a **task became startable**, is derived from the
 journal of a chart, and is returned by the command that caused it ([notices](dfd-done-notice.md)). A finding belongs to no
 chart and no task, no Lattice command runs when main moves, and Lattice keeps no previous snapshot and sends nothing.
 
 | Step | Owner | What |
 |---|---|---|
-| Compare with the previous file | `diagrams snapshot` (Red) | it replaces that file, so it has both: `previous_commit` and `new_findings[]` (keys, moved modules only) go into the new file |
+| Compare with the previous file | `diagrams snapshot` (Red) | it replaces that file, so it has both: `previous_commit` and `new_findings[]` (positions in `findings`, moved modules only) go into the new file |
 | Deliver | BellTeam's lattice module (Flora) | it runs the command and already sends messages to Bots. It keeps the last delivered commit, so a restart neither loses nor repeats a message |
 | Show until it is gone | `todo start` | as above |
 
@@ -275,6 +275,8 @@ missing pair in the truth counts against the rule, so "0 wrong" holds.
 
 ## Points for the caller (d1)
 
+All are in d1c.
+
 1. `entry` also takes a file or a directory (`path/`), and `source` in the model includes `parentSource`.
 2. A computed `import()` is drawn as `injected`.
 3. The snapshot gains `repository`, `modules[].file`, `previous_commit` and `new_findings[]`; delivery moves from Lattice to Flora.
@@ -282,7 +284,7 @@ missing pair in the truth counts against the rule, so "0 wrong" holds.
 5. Pin `@quolu/lattice` in `diagrams/package.json`: base and head then run the same rules, and a Lattice upgrade never makes somebody's change red.
 6. Use one checkout: compare the base, move it to the head, compare again. The second call reuses the index; no option is needed.
 7. When the base has no model (the pull request that introduces it), nothing counts as added.
-8. `sensor touched` reads commits, so "flows to read again" covers committed changes only.
+8. `sensor touched` reads commits; the caller writes the working tree as a commit first. Call it with `--path` on the compare checkout while that commit is its clean HEAD: it then reuses the index. For any other commit it builds a full index of its own.
 
 ## Build
 
