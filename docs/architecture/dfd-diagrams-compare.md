@@ -1,6 +1,6 @@
 # Data flow: compare diagrams with code (`lattice diagrams compare`, 2027-01-01)
 
-Status: **design, not built** (chart `bellteam/diagram-system-20270101`, d2). Caller's design: BellTeam
+Status: **audited 2027-01-01 (conditional pass; the findings D1, D3 and D5 are folded in here), being built** (chart `bellteam/diagram-system-20270101`, d2). Caller's design: BellTeam
 `docs/architecture/modules/diagrams/README.md` at `727eb0c8` (d1, d1b, d1c, Arkranger Red). Audit: a1, both designs together.
 Roles: [function map](function-map.md). Index contract: [code graph](dfd-code-graph-resolve.md). References of a task: [task diagrams](dfd-task-diagrams.md).
 
@@ -14,7 +14,7 @@ refuses what a change adds. Lattice does not parse LikeC4 and does not need it. 
 |---|---|
 | What is compared | Drawn `calls` against **uses written in the source** (an import, a project reference, a type name), both directions; every anchor against the index; every file that opens a process or network connection against the drawn `wire` connections; every machine file against the code that names it |
 | From which index | The sensor index of the checkout, built or brought forward by the command itself. **Not from its resolved edges** for JavaScript and Python: they name the file that defines a symbol, not the file that is imported ([measured](#measured)) |
-| Connections outside the call graph | Drawn with a function at each end (`injected`, `wire`); Lattice checks that both exist and belong to the right module, and that no file with a connection library is left without one |
+| Connections outside the call graph | Drawn with a function at each end (`injected`, `wire`); Lattice checks that both exist and belong to the right module, and that no file with a connection library is left without one. An external module and a store have no code here, so only the `caller` is checked |
 | What may produce a finding | Only a fact that is certain in that direction. The rest is counted under `unjudged` and never becomes a finding |
 | Where a change is refused | In the caller's pull request check only. `compare` exits 0 with or without findings; non-zero means it could not compare |
 | `todo diagrams set` | also takes `<path>.c4#<view id>`, `<path>.c4#stateless`, `<path>.machine.json#<machine id>` and `<path>/module.c4#module` ([rules](#references-to-the-new-diagrams)). No new event, no new Store schema |
@@ -112,7 +112,7 @@ The set of a task (states of [task diagrams](dfd-task-diagrams.md#state-transiti
 |---|---|---|---|---|
 | none | `todo start` with a snapshot | the touched modules are known ([rule](#todo-start)) and all moved | recorded | one `diagrams_recorded`, all three kinds naming `module.c4#module` of the first module |
 | none | the same | a module has not moved, or the modules are only a guess | none | shown, not recorded; the host's gate asks as today |
-| none | the same | the diagram store lacks the snapshot commit | none | started; `failures` names `commit_not_found`; the next fetch and `todo start` or `set` record it |
+| none | the same | the diagram store lacks the snapshot commit | none | started; the host fetches before it puts a snapshot in place, so this is rare. `failures` names `commit_not_found`; the next fetch and `todo start` or `set` record it |
 | recorded, waiting | the same | | same | nothing is overwritten |
 | none, branched task | `todo start` as in the first row, or `set` with `#module` | | recorded | the branched rule keeps two drawings of one goal from diverging; `module.c4` is one shared model, so nothing can diverge |
 | none | crash between start and record | | started, none | the same `todo start` again records it |
@@ -128,9 +128,12 @@ The set of a task (states of [task diagrams](dfd-task-diagrams.md#state-transiti
 |---|---|
 | `modules[].source` | file or directory entries; the longest match owns a file. It carries `source` and `parentSource` of `module.json`. A tie between two modules is `unjudged` (`owner_ambiguous`) |
 | `ports[].entry` | `path#symbol`, **or a whole file `path`, or a directory `path/`**. Without this, the shared C# library would need 72 entries for its Linux use alone |
-| `connections[].caller`, `callee` | `path#symbol` |
+| `connections[].caller`, `callee` | `path#symbol`. `callee` stays empty for a `wire` to an external module and for `reads` and `writes`; on any other `injected` or `wire` an empty end is `anchor_not_found` with an empty anchor |
+| `modules[].stores` | `[{ "id": "" }]`. `to` of `reads` and `writes` is `<module>.<store>` |
+| `modules[].title`, `description` | for `who-owns`; not read here |
 | `kind` | `calls`, `injected`, `wire`, `reads`, `writes`, `unclassified`. `unclassified` draws nothing: the pair stays `connection_not_drawn`, so replacing it never adds a finding |
 | `tests` | globs left out on both sides |
+| a field not listed here | ignored |
 | other `schema`, unknown kind, id used twice, unknown `from` or `to` | `DIAGRAM_MODEL_INVALID` with the JSON pointer |
 
 **Output** `lattice.diagrams_compare_result.v1`:
@@ -180,6 +183,7 @@ A project file with a condition or `Compile Remove` that the reader does not eva
 | `boundary_not_drawn` | a file opens a process or network connection (next table) and no `wire` has a `caller` in it | file |
 | `machine_not_loaded` | no tracked file of the owning module or of a module that is an app names the `.machine.json` file; Markdown, `.c4`, tests and the file itself do not count | machine |
 
+- A `calls` to a port with an empty `entry` (a module that has not moved, or an external one) gives no `connection_not_in_code`: it is `unjudged` (`port_without_entry`). It also draws no use, so the `connection_not_drawn` of that pair stays until the target's owner writes the `entry`.
 - The source file is not in the key of `connection_not_drawn`: a second file that uses an already undrawn target is the same mismatch.
 - A file the index could not parse (`files.errors`) makes the `connection_not_in_code` findings of its unit `unjudged`.
 - A file no module owns is `unjudged` (`no_owner`); `who-owns --unowned` already reports it.
@@ -205,11 +209,11 @@ The verifier of [task diagrams](dfd-task-diagrams.md) (V1 to V7) keeps its rules
 | data_flow | `<path>.c4#<view id>` | the same | exactly one `dynamic view <id>` | its block has a step (`->` or `<-`) |
 | state | `<path>.machine.json#<machine id>` | `.machine.json`, 1 MiB | the file is JSON and its `id` is that id | `states` is not empty |
 | state, none exists | `<path>.c4#stateless` | `.c4`, 1 MiB | exactly one `stateless` in a `metadata` block | its text is not empty |
-| all three at once | `<path>/module.c4#module`, given for each kind | `.c4` in the commit of the snapshot | the snapshot lists that file as a module | the snapshot says `moved` |
+| all three at once | `<path>/module.c4#module`, given for each kind | `.c4` in the commit of the snapshot | the snapshot lists that file as a module | the snapshot says `moved` for it |
 | any | `<path>.md#<heading>` | as today | as today | as today |
 
 - `.c4` is read by a small scanner that skips comments and strings and matches braces. It is no LikeC4 parser: `diagrams check` validates the model.
-- Codes stay the same: `file_not_found`, `heading_not_found`, `heading_ambiguous`, `no_diagram_in_section`. V7 compares file and id, and lets `#module` stand for all three. `#module` adds `snapshot_unavailable` and `module_not_moved`.
+- Codes stay the same: `file_not_found`, `heading_not_found`, `heading_ambiguous`, `no_diagram_in_section`. V7 compares file and id, and lets `#module` stand for all three. `#module` adds `snapshot_unavailable`, `module_not_moved` and `snapshot_commit_differs`: `moved` is known for the snapshot commit only, so a reference that names another commit is refused and the answer names the forms for a branch, `#<view id>` and `#<machine id>`. Without a commit, `#module` takes the snapshot's.
 - The record keeps its shape; `heading` holds the id. Lattice 0.141.0 can therefore read a chart that holds such a record.
 
 ## `todo start`
@@ -220,13 +224,14 @@ problem with it changes the start.
 
 | Field | Content |
 |---|---|
-| `status` | `available`, or `unavailable` with `reason` (`missing`, `unreadable`, `schema_unknown`, `other_repository`) and the text "`diagrams show` prints them from your clone" |
+| `status` | `available`, or `unavailable` with `reason` (`missing`, `unreadable`, `too_large`, `schema_unknown`, `other_repository`) and the text "`diagrams show` prints them from your clone" |
 | `commit` | the main commit of the snapshot, so an old one is visible |
 | `modules[]` | at most three in full: function view as Mermaid; flows that pass through a declared function; machine names; one line per neighbour (direction, port, owner); open findings of the module and its connections with the line to write. The rest by name |
 | `recorded`, `failures` | what the start recorded by itself, or why not |
 
 - **Touched modules**, first rule that gives any: owners of the declared `owns` and `reads` functions; modules whose `.c4` file the recorded diagrams name; modules owned by the task's lane.
 - **Recorded by itself** when every touched module has moved and they come from the declaration or from a lane that owns exactly one module. Several modules of a lane are a guess: shown, not recorded. The module with most `owns` functions is named first.
+- **The file** is a regular file of at most 16 MiB, not a link; Lattice runs nothing to make it. The host makes it in the background, checks it and swaps it in whole.
 - **Size**: Mermaid text up to 32 KiB in one answer; a view beyond that is named with its `diagrams show` command.
 - The record needs `repository` (`owner/repo`) and `modules[].file` (path of its `module.c4`) from the snapshot: Lattice knows no BellTeam directory. Its `findings[]` have the shape of the compare findings plus `modules` (both ends). Lattice does not read `new_findings`.
 
