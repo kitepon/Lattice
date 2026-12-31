@@ -20,7 +20,10 @@ export interface ImportFact {
   /** Module text as written; null when it is computed at run time. */
   spec: string | null;
   line: number;
-  /** Python `from x import a, b`: the imported names (each may be a module file). */
+  /**
+   * Python `from x import a, b`: the imported names (each may be a module file).
+   * JS/TS `import { a } from` / `export { a } from` with no default or namespace: the library's value names, not the aliases.
+   */
   names?: string[];
   /** TypeScript `import type` / `export type`: erased, so nothing is loaded or opened. */
   type_only?: true;
@@ -86,6 +89,14 @@ function boundNames(node: SyntaxNode): string[] {
   });
 }
 
+/** The value names of a plain list; undefined for every other form, which loads the whole module. */
+function listNames(node: SyntaxNode): string[] | undefined {
+  let list = node.namedChildren.find((c) => c?.type === 'export_clause');
+  const clause = node.namedChildren.find((c) => c?.type === 'import_clause');
+  if (clause && clause.namedChildCount === 1 && clause.namedChild(0)?.type === 'named_imports') list = clause.namedChild(0) ?? undefined;
+  return list?.namedChildren.flatMap((c) => (c && c.type !== 'comment' && !isTyped(c) ? [c.childForFieldName('name')?.text ?? ''] : []));
+}
+
 function scriptImports(root: SyntaxNode): ImportFact[] {
   const out: ImportFact[] = [];
   const types = ['import_statement', 'export_statement', 'import_require_clause', 'call_expression'];
@@ -99,7 +110,8 @@ function scriptImports(root: SyntaxNode): ImportFact[] {
     } else {
       const source = node.childForFieldName('source');
       if (source) {
-        out.push({ spec: literal(source), line, bound: boundNames(node), ...(typeOnly(node) ? { type_only: true as const } : {}) });
+        const names = listNames(node);
+        out.push({ spec: literal(source), line, bound: boundNames(node), ...(names ? { names } : {}), ...(typeOnly(node) ? { type_only: true as const } : {}) });
       }
     }
   }

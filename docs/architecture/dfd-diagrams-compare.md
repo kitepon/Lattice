@@ -203,7 +203,16 @@ A project file with a condition or `Compile Remove` that the reader does not eva
 | C# | `Process`, `HttpClient`, `ClientWebSocket`, `Socket`, `TcpClient`, `TcpListener`, `UdpClient`, `NamedPipe*Stream`, `HttpListener`, `WebView2` |
 | Swift | `URLSession`, `Process`, `NWConnection`, `NWListener`, `WKWebView` |
 
-An import of types only (`import type`, `export type`) opens nothing. A value the file imports, or a function, class, variable, constant or enum it declares, is not the global of that name.
+An import of types only (`import type`, `export type`) opens nothing. Neither do these JavaScript imports, because nothing in them can open a connection:
+
+| Import | Opens nothing when |
+|---|---|
+| `net` (with or without `node:`) | it is an `import { ... }` or `export { ... } from` whose every value name is `isIP`, `isIPv4` or `isIPv6`. The name in the library counts, not the local alias; a name marked `type` does not count |
+| `@modelcontextprotocol/sdk/types`, `@modelcontextprotocol/sdk/validation` and paths below `validation/` (with or without `.js`) | always |
+
+Every other import of a listed library still counts: a default, namespace or side-effect import, `export *`, `require`, `import()`, and a list with any other value name. Each import is judged alone, so a file that also imports `connect` or `sdk/client/*` keeps its finding.
+
+A value the file imports, or a function, class, variable, constant or enum it declares, is not the global of that name.
 A method, property, field or type of that name, or a type-only import, hides nothing: `fetch(...)` inside a class with a method `fetch` is the global. `globalThis.` and `window.` always name the global.
 JavaScript globals are read from the calls and `new` in the syntax tree, because a reference drops the object in front of the name.
 C# and Swift names are read from unresolved references **and** from `refName` of resolved edges, because a project symbol of the same name can

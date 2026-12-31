@@ -83,6 +83,35 @@ test('a type-only import, a type name and an imported class named like a global 
   assert.deepEqual(result.codes, ['boundary_not_drawn a/real.ts']);
 });
 
+test('an import of a connection library that can open nothing needs no wire', async (t) => {
+  const sdk = '@modelcontextprotocol/sdk';
+  const inert = {
+    'types.mjs': `import { X } from '${sdk}/types.js';\nexport * from '${sdk}/types';\n`,
+    'ajv.mjs': `import { A } from '${sdk}/validation/ajv';\nimport '${sdk}/validation/index.js';\n`,
+    'isip.mjs': "import { isIP } from 'node:net';\n",
+    'alias.mjs': "import { isIPv4 as connect, isIPv6 } from 'net';\n",
+    'typed.ts': "import { isIP, type Socket } from 'node:net';\n",
+    'export.mjs': "export { isIP } from 'node:net';\n",
+  };
+  const open = {
+    'with.mjs': "import { connect, isIP } from 'net';\n",
+    'as.mjs': "import { connect as isIP } from 'net';\n",
+    'default.mjs': "import net, { isIP } from 'net';\n",
+    'namespace.mjs': "import * as net from 'net';\n",
+    'side.mjs': "import 'net';\n",
+    'star.mjs': "export * from 'net';\n",
+    'require.cjs': "const { isIP } = require('net');\n",
+    'dynamic.mjs': "await import('net');\n",
+    'client.mjs': `import { Client } from '${sdk}/client/index.js';\n`,
+    'server.mjs': `import { Server } from '${sdk}/server/index.js';\n`,
+    'mixed.mjs': `import { X } from '${sdk}/types.js';\nimport { Client } from '${sdk}/client/index.js';\n`,
+    'mixed-net.mjs': "import { isIP } from 'net';\nimport { connect } from 'net';\n",
+  };
+  const files = Object.fromEntries(Object.entries({ ...inert, ...open }).map(([name, text]) => [`a/${name}`, text]));
+  const result = await compare(t, files, [{ id: 'a', source: ['a'] }]);
+  assert.deepEqual(result.codes.sort(), Object.keys(open).map((file) => `boundary_not_drawn a/${file}`).sort());
+});
+
 test('only a value the file imports or declares hides a global, never a member or a type', async (t) => {
   const result = await compare(t, {
     'a/method.mjs': 'export class Client { async fetch(url) { return fetch(url); } }\n',
