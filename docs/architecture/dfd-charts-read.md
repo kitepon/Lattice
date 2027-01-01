@@ -174,7 +174,7 @@ Trees (K3) in 0.100.0. K1, K2, K4, K5, K7, K8 in 0.101.0. Wait-graph `wait_alert
 
 ## Small reads: cost follows the question
 
-A command about one plan loads that plan and the plans it names. A command about several charts reads them at the same time; the answer is assembled in chart id order.
+A command about one plan loads that plan and the plans it names.
 
 ### Function
 
@@ -182,9 +182,7 @@ A command about one plan loads that plan and the plans it names. A command about
 flowchart LR
   Show["todoDetail"] --> Plan["readStoreForPlan"]
   Notes["listNotes"] --> Plan
-  Source["chartSources / listCharts"] --> Observe["observeCharts"]
-  Observe --> Read["readChart (each chart, together)"]
-  Observe --> Links["chartLinks (outgoing edges, together)"]
+  Show --> Waiters["listTodoConnectionWaiters (that plan only)"]
 ```
 
 ### Data flow
@@ -195,7 +193,6 @@ flowchart LR
   Own -- "plan keys named by that plan" --> Named["Store readTodoStoreReadOnly(planKeys)"]
   Own -- "the Store refuses (crash-left state)" --> Full["Store readTodoStore (recovers)"]
   Named --> Answer["same answer as a read of the whole chart"]
-  Charts["chart ids"] --> Tokens["one change token each, assembled in id order"]
 ```
 
 ### State

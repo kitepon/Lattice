@@ -18,9 +18,9 @@ const byText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
  * waits on. A waiter: `{project_id, plan_key, task_id, kind: 'task', state, state_reason?, reason, since, event_digest}`
  * (project/plan/task name the WAITING task; `state` is the 接続's judgment against the target now). An unreadable chart
  * is named in `unread`, never read as "no waiters". `open`: the caller keeps only waiting ones, so targets in archived
- * plans are left out.
+ * plans are left out. `planKey`: only waiters on that plan's tasks.
  */
-export async function listTodoConnectionWaiters(store, env, { repoRoot = null, open = false } = {}) {
+export async function listTodoConnectionWaiters(store, env, { repoRoot = null, open = false, planKey = null } = {}) {
   const root = env?.[TODO_CHARTS_ROOT_ENV];
   const waiters = new Map();
   // No charts root = a single chart: there is no other chart to wait from (not an unread chart).
@@ -57,7 +57,7 @@ export async function listTodoConnectionWaiters(store, env, { repoRoot = null, o
     const past = [...archived.plans.values()].flatMap(({ tasks }) => tasks.flatMap(({ waits_on: waitsOn }) => waitsOn))
       .filter((edge) => !known.has(edge.event_digest));
     for (const edge of [...outgoing.edges, ...past]) {
-      if (edge.from.project_id !== store.project_id) continue;
+      if (edge.from.project_id !== store.project_id || (planKey !== null && edge.from.plan_key !== planKey)) continue;
       const target = states.get(`${edge.from.plan_key}\0${edge.from.task_id}`);
       const key = `${edge.from.plan_key}\0${edge.from.task_id}`;
       if (open && target === undefined && await isArchived(edge.from.plan_key)) continue;
