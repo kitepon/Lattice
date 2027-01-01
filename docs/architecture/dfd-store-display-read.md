@@ -212,6 +212,10 @@ byte stays in the read, so a flipped bit is still found. After the change the re
 parsing the files, replay, and the projections; the checkpoint rewrite (37.8 MB on bellteam: one serialization, digest, write with
 fsync) happens only when the source changed.
 
+The head also answers "another source": when it still describes the checkpoint file on disk but names a different source
+digest, the checkpoint is replaced without being read back. Only a head that does not describe the file (absent,
+damaged, or the file changed by another writer) makes the read open and compare the checkpoint.
+
 ## Current raw-member read
 
 The raw path belongs to public `readTodoStoreForDisplay`, in the same export
