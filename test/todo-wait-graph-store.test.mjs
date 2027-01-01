@@ -8,9 +8,9 @@ import test from 'node:test';
 
 import { withStoreLock } from '../src/store-lock.mjs';
 import {
-  listChartsUnderRoot, observeChartWaitToken, readWaitGraphIndex, replaceWaitGraphSlices, resolveWaitGraphPaths,
+  chartWaitTokenOf, listChartsUnderRoot, observeChartWaitToken, readTodoStoreDisplaySource, readWaitGraphIndex, replaceWaitGraphSlices, resolveWaitGraphPaths,
   swapWaitGraphChartSlice,
-} from '../src/todo-wait-graph-store.mjs';
+} from '../src/todo-store.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/lattice.mjs');
 const recomputeGlobal = (charts) => ({ deadlocks: [{ id: 'count-' + Object.keys(charts).length }], broken_waits: [], unread_charts: [] });
@@ -53,6 +53,12 @@ test('read: absent and corrupt answer a status, never throw', async (context) =>
   assert.deepEqual(await readWaitGraphIndex({ repoRoot: root, env }), { status: 'corrupt', index: null, error: 'json_invalid' });
   await writeFile(indexPath, JSON.stringify({ schema: 'other', charts: {} }));
   assert.equal((await readWaitGraphIndex({ repoRoot: root, env })).error, 'schema_invalid');
+});
+
+test('token: an already-read display source gives the token observeChartWaitToken gives', async (context) => {
+  const { dir } = await fixture(context);
+  const source = await readTodoStoreDisplaySource({ repoRoot: dir('alpha') });
+  assert.equal(chartWaitTokenOf(source), await observeChartWaitToken({ repoRoot: dir('alpha') }));
 });
 
 test('swap: a matching token is installed, the global part recomputed, and a corrupt index is replaced atomically', async (context) => {
