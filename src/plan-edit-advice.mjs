@@ -63,9 +63,11 @@ const WHY = {
   planned_provider_has_observation: (f) => `its result was matched to the observation ${f.evidence_ref}`,
   completed_result_matches_planned: (f) => `${f.completed_task} already completed a result with the identical capability and acceptance and recorded completion evidence (an evidence file or message alone does not prove equivalence)`,
 };
+/** Identical declared text is a hint, not proof of duplicate work; the open-tree notice says the same. */
+export const IDENTICAL_RESULT_PROPOSAL = 'nothing is to be done if each task covers a different part; retire one only if they are the same work';
 const PROPOSE = (planKey) => ({
   unused_output: (f) => `if it has no other purpose, retire it (lattice todo retire --plan ${planKey} --task ${f.task_id} --reason <text>); otherwise link a task that needs its result`,
-  duplicate_result: () => 'keep one provider of the result and retire or re-link the other',
+  duplicate_result: () => IDENTICAL_RESULT_PROPOSAL,
   completed_result_matches_planned: (f) => `compare the completion evidence of ${f.completed_task} with this task's scope (version, environment, behavior); if it already covers the result, retire this task`,
   planned_provider_has_observation: () => 'compare that observation with the planned result (version, environment, behavior); if it already covers the result, retire the planned task',
 });
