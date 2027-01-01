@@ -40,7 +40,7 @@ export async function waitersFields(store, env, options = {}) {
   // A single chart (no charts root) has no other chart to wait from: results keep their shape, `todo waiters` answers empty.
   if (options.always !== true && !(typeof env?.[TODO_CHARTS_ROOT_ENV] === 'string' && env[TODO_CHARTS_ROOT_ENV] !== '')) return {};
   try {
-    const { waiters, unread } = await listTodoConnectionWaiters(store, env, { repoRoot: options.repoRoot, open: options.open === true });
+    const { waiters, unread } = await listTodoConnectionWaiters(store, env, { repoRoot: options.repoRoot, open: options.open === true, planKey: options.planKey ?? null });
     return { waiters: waitersByTask(waiters, options), waiters_unread: unread };
   } catch (error) {
     return { waiters: null, waiters_unavailable: error?.detail?.reason ?? error?.message ?? 'waiters_unreadable' };

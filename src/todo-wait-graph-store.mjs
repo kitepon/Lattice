@@ -47,10 +47,14 @@ export async function readWaitGraphIndex({ repoRoot, env = process.env } = {}) {
   return { status: 'ok', index };
 }
 
+/** The wait token of an already-read display source (`readTodoStoreDisplaySource`), so its holder reads the chart once. */
+export function chartWaitTokenOf(source) {
+  return createHash('sha256').update(JSON.stringify(source)).digest('hex');
+}
+
 /** Cheap freshness token of one chart: a digest of its display source (file reads only, no Store lock, no replay). */
 export async function observeChartWaitToken({ repoRoot }) {
-  const source = await readTodoStoreDisplaySource({ repoRoot });
-  return createHash('sha256').update(JSON.stringify(source)).digest('hex');
+  return chartWaitTokenOf(await readTodoStoreDisplaySource({ repoRoot }));
 }
 
 /** `{charts: [{project_id, repoRoot}], findings}`: the same discovery as `charts list` (direct children holding a Store manifest). */

@@ -18,4 +18,5 @@ Diagrams and contracts (canonical, one per role):
 | Notes | [dfd-store-notes.md](../../dfd-store-notes.md) |
 | Relations | [dfd-store-relations.md](../../dfd-store-relations.md) |
 | Diagrams of a task (Store part) | [dfd-task-diagrams.md](../../dfd-task-diagrams.md) |
+| Wait graph index and wait token (Store part) | [dfd-wait-graph.md](../../dfd-wait-graph.md) |
 | Newer schema values | [dfd-store-newer-value.md](../../dfd-store-newer-value.md) |

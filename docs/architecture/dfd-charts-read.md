@@ -171,3 +171,35 @@ Measured before the bound (0.134.0, copy of production, `work` evidence in the c
 ## Release
 
 Trees (K3) in 0.100.0. K1, K2, K4, K5, K7, K8 in 0.101.0. Wait-graph `wait_alerts` pull port in 0.128.0.
+
+## Small reads: cost follows the question
+
+A command about one plan loads that plan and the plans it names. A chart's display source is read once per command: it makes both the change token and the wait graph's freshness token.
+
+### Function
+
+```mermaid
+flowchart LR
+  Show["todoDetail"] --> Plan["readStoreForPlan"]
+  Notes["listNotes"] --> Plan
+  Show --> Waiters["listTodoConnectionWaiters (that plan only)"]
+  Source["chartSources / listCharts"] --> Alerts["hostWaitAlerts (takes the tokens)"]
+  Alerts --> Refresh["refreshWaitGraph"]
+```
+
+### Data flow
+
+```mermaid
+flowchart LR
+  Key["plan key"] --> Own["Store readTodoStoreReadOnly(planKeys)"]
+  Own -- "plan keys named by that plan" --> Named["Store readTodoStoreReadOnly(planKeys)"]
+  Own -- "the Store refuses (crash-left state)" --> Full["Store readTodoStore (recovers)"]
+  Named --> Answer["same answer as a read of the whole chart"]
+  Display["display source of each chart, read once"] --> Change["change token"]
+  Display -- "Store chartWaitTokenOf" --> Fresh{"wait graph slice current?"}
+  Fresh -- no --> Rebuild["read the token again, then the Store, and rebuild the slice"]
+```
+
+### State
+
+Stateless: these reads keep nothing between calls.

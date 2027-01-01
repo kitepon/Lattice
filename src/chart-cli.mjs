@@ -14,7 +14,7 @@ import { isTodoIdentifier } from './todo-contracts.mjs';
 import { TODO_CHARTS_ROOT_ENV } from './todo-external.mjs';
 import { hostWaitAlerts, linkNeighborhood } from './todo-wait-graph.mjs';
 import {
-  readTodoChartMeta, readTodoOutgoingConnections, readTodoStoreDisplaySource, TodoStoreError, writeTodoChartMeta,
+  chartWaitTokenOf, readTodoChartMeta, readTodoOutgoingConnections, readTodoStoreDisplaySource, TodoStoreError, writeTodoChartMeta,
 } from './todo-store.mjs';
 
 export const PROJECT_ID_ENV = 'LATTICE_PROJECT_ID';
@@ -349,7 +349,7 @@ export async function listCharts(env) {
     charts.push({ project_id: id, name: chart.meta?.name ?? null, created_by: chart.meta?.created_by ?? null,
       created_at: chart.meta?.created_at ?? null, source: chartToken(chart, links.get(id)) });
   }
-  return { schema: 'lattice.charts_list_result.v1', charts_root: root, charts, findings, ...await waitAlertsField(env) };
+  return { schema: 'lattice.charts_list_result.v1', charts_root: root, charts, findings, ...await waitAlertsField(env, observed) };
 }
 
 /** K2 `lattice.charts_source_result.v1`; no ids = every chart; an id with no chart (or unreadable) is null. */
@@ -368,12 +368,15 @@ export async function chartSources(env, ids) {
     const present = root !== null && isChartId(id) && await lstatOrNull(path.join(root, id, MANIFEST)) !== null;
     charts[id] = present && observed.has(id) ? chartToken(observed.get(id), links.get(id)) : null;
   }
-  return { schema: 'lattice.charts_source_result.v1', charts, ...await waitAlertsField(env, scope === null ? null : new Set(scope)) };
+  return { schema: 'lattice.charts_source_result.v1', charts, ...await waitAlertsField(env, observed, scope === null ? null : new Set(scope)) };
 }
 
 /** Host pull port (dfd-wait-graph.md F7b): top-level wait_alerts only when a deadlock or broken wait exists. */
-async function waitAlertsField(env, only = null) {
-  const { wait_alerts: alerts, wait_alerts_unavailable: unavailable } = await hostWaitAlerts({ env, only });
+async function waitAlertsField(env, observed, only = null) {
+  // The display sources just read for the change tokens also say whether each wait-graph slice is current.
+  const tokens = new Map([...observed].filter(([, { display }]) => display !== null)
+    .map(([id, { display }]) => [id, chartWaitTokenOf(display)]));
+  const { wait_alerts: alerts, wait_alerts_unavailable: unavailable } = await hostWaitAlerts({ env, only, tokens });
   if (alerts === null) return unavailable === undefined ? {} : { wait_alerts_unavailable: unavailable };
   return alerts.deadlocks.length + alerts.broken_waits.length === 0 ? {} : { wait_alerts: alerts };
 }
