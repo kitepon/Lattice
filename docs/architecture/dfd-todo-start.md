@@ -70,6 +70,8 @@ Five advisory-only guidance reasons (formerly INDEPENDENCE_UNVERIFIED refusals, 
 No next_action, no status projection in start result (projectTodoStatus output discarded).
 Error lattice.cli_error.v2 (stderr): schema, code, message (typedFailure 220); detail{reason,...} (TodoStoreError 75-82); lookup adds requested_task_id, matching_task_ids; internalFailure adds stack_excerpt, error_name. Pre-append refusals do not write lifecycle state; an I/O failure after journal append may leave partial persistence (steps 22–24). Dashboard setup may already have side effects (step 5). Arg failures: typedArgumentFailure (260) with detail.command, next_action, exit 2.
 
+On an addressed chart whose HEAD is unborn, `todo start` first writes [the chart's first commit](dfd-charts-read.md#a-charts-first-commit-own-chart-first-commit-2027-01-01), before anything reads HEAD.
+
 ## Ordering is part of the product contract
 
 Owner correction received 2026-11-07 JST supersedes the proposal to make phase
