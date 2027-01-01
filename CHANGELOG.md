@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.142.4 — 2027-01-02
+
+Small commands and the diagram comparison cost what their answer needs ([dfd-charts-read.md](docs/architecture/dfd-charts-read.md#small-reads-cost-follows-the-question)), and a read that meets a write is no longer refused. No Store schema, command or result key change. Apart from that fix, the answers are the same as those of 0.142.3.
+
+- **`todo show`, `todo note list`:** load the plan you ask about and the plans it names, not every plan of the chart.
+- **`charts source`, `charts list`:** read each chart once. The change token and the check for `wait_alerts` now come from the same read.
+- **`diagrams compare`:** one `git grep` for all machine files, not one per file.
+- **Fix:** `todo display read` and the other reads that never write could answer `unverified` with `manifest_journal_head_mismatch` while another process was writing. The event was already saved in the journal; only the manifest was still to follow. They now read the saved event and answer `verified`. A manifest head the journal does not hold is still reported ([dfd-store-display-read.md](docs/architecture/dfd-store-display-read.md#a-read-that-meets-a-write)).
+- **Windows:** the machine identity in a lock record is read with `reg.exe`, not PowerShell. The value is the same. A command that takes a lock starts PowerShell once less, which matters where a security product holds each PowerShell start for seconds ([dfd-runtime-hold-resume.md](docs/architecture/dfd-runtime-hold-resume.md)).
+- **Measured** on a rebuilt copy of 13 BellTeam charts, medians: `todo show` 395 -> 218 ms and 220 -> 117 MB, `todo note list` 276 -> 178 ms and 173 -> 111 MB, `charts list` 341 -> 243 ms, `charts source` of one chart 361 -> 288 ms. `diagrams compare` on BellTeam with 193 machine files: 21.6 -> 11.6 s.
+
 ## 0.142.3 — 2027-01-02
 
 Reading a large chart costs less time and memory ([dfd-store-read-perf.md](docs/architecture/dfd-store-read-perf.md), [dfd-connect.md](docs/architecture/dfd-connect.md)). No Store schema, command or result key change.

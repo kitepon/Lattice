@@ -11,8 +11,9 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
-  createTodoStoreWriter, initializeTodoStore, readTodoStoreDisplaySource, readTodoStoreForDisplay,
+  createTodoStoreWriter, initializeTodoStore, readTodoStoreDisplaySource, readTodoStoreForDisplay, readTodoStoreReadOnly,
 } from '../src/todo-store.mjs';
+import { canonicalizeTodoArtifact, todoSelfDigest } from '../src/todo-contracts.mjs';
 import { closedDisplayHistory, compactDisplayStore, decodeHistoryCursor, openDisplayResult } from '../src/todo-store-view.mjs';
 import { appendTodoEvent } from './helpers/todo-authoring-store.mjs';
 
@@ -141,6 +142,36 @@ test('display source equals the verified source and tracks plan-scoped heads', a
   assert.notEqual(head(after, 'alpha'), head(before, 'alpha'));
   assert.equal(head(after, 'beta'), head(before, 'beta'));
   assert.equal(after.manifest_digest, before.manifest_digest);
+});
+
+test('a read that meets a write half-way is verified with the committed event; an unknown head is still reported', async (context) => {
+  const w = await workspace(context);
+  const manifestBytes = () => readFile(w.abs('.lattice/todo/manifest.json'));
+  const seen = [];
+  await appendTodoEvent({
+    repoRoot: w.root, writer: createTodoStoreWriter({ caller: 'g5-authoring' }), planKey: 'alpha', now: NOW,
+    event: { kind: 'start', task_id: 'T1', actor: ACTOR, recorded_at: NOW, payload: { override_reason: null } },
+    onProtocolStage: async (stage) => {
+      if (stage !== 'event_journal_published' && stage !== 'event_snapshot_published') return;
+      const before = await manifestBytes();
+      const result = await w.display();
+      const other = await readTodoStoreReadOnly({ repoRoot: w.root });
+      assert.deepEqual(await manifestBytes(), before, 'the read writes no manifest');
+      seen.push([stage, result.state, result.store.members[0].tasks[0].status, other.members[0].tasks[0].status]);
+    },
+  });
+  assert.deepEqual(seen, [
+    ['event_journal_published', 'verified', 'in-progress', 'in-progress'],
+    ['event_snapshot_published', 'verified', 'in-progress', 'in-progress'],
+  ]);
+
+  const manifest = JSON.parse(await manifestBytes());
+  manifest.members[0].journal_head_digest = '0'.repeat(64);
+  manifest.manifest_digest = todoSelfDigest(manifest, 'manifest_digest');
+  await writeFile(w.abs('.lattice/todo/manifest.json'), `${canonicalizeTodoArtifact(manifest)}\n`);
+  const broken = await w.display();
+  assert.equal(broken.state, 'unverified');
+  assert.equal(broken.inconsistency.detail.reason, 'manifest_journal_head_mismatch');
 });
 
 test('strict failure with readable snapshots is unverified and leaves the checkpoint alone', async (context) => {

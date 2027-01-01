@@ -75,7 +75,10 @@ export async function readTodoStoreLocked(options = {}) {
   return store;
 }
 
-/** One member read in full. `recovered`: the locked read moved the manifest head forward for it. */
+/**
+ * One member read in full. `recovered`: the manifest head is behind the journal tail (a write not yet published, or cut short).
+ * A locked recovery moves the head; `acceptTail` (non-writing readers) reads through the tail and leaves the manifest as it is.
+ */
 async function readMember(repoRoot, manifest, descriptor, options) {
   // k4 (ADR 0204): see below; only `todo verify` re-verifies history.
   const verifyHistory = options.verifyHistory === true;
@@ -91,13 +94,15 @@ async function readMember(repoRoot, manifest, descriptor, options) {
   }
   const journal = await readJournal(repoRoot, descriptor.journal_ref, { verify: verifyHistory, rootIsCanonical: true });
   if (journal.events.at(-1).event_digest !== descriptor.journal_head_digest) {
-    if (!options.recovery || !journal.events.some(({ event_digest: digest }) => (
+    if (!(options.recovery || options.acceptTail) || !journal.events.some(({ event_digest: digest }) => (
       digest === descriptor.journal_head_digest))) {
       fail('STORE_INCONSISTENT', 'manifest_journal_head_mismatch');
     }
-    options.recovery.manifestDirty = true;
     recovered = true;
-    descriptor.journal_head_digest = journal.events.at(-1).event_digest;
+    if (options.recovery) {
+      options.recovery.manifestDirty = true;
+      descriptor.journal_head_digest = journal.events.at(-1).event_digest;
+    }
   }
   let revision = null;
   const genesis = journal.events[0];
@@ -441,7 +446,7 @@ export async function repairCrossPlanBindings(repoRoot, store, { assertHeld, act
  * and the merged-graph checks and `cross_plan_findings` cover only what was loaded.
  */
 export async function readTodoStoreReadOnly({ repoRoot, planKeys }) {
-  return readStoreStableWith({ repoRoot, planKeys }, readTodoStoreView);
+  return readStoreStableWith({ repoRoot, planKeys, acceptTail: true }, readTodoStoreView);
 }
 
 export async function readTodoStoreStable(options = {}) {

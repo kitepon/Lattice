@@ -12,7 +12,7 @@ export {
 } from './todo-store-view.mjs';
 export { archiveFinishedTodoTrees, assertTodoPlanNotArchived, finishedTodoArchivePlanKeys, readTodoArchiveIndex, readTodoArchiveSummary, readTodoArchivedPlan, todoPlanArchivedError } from './todo-store-archive.mjs';
 export { TODO_ARCHIVE_EXPORT_SCHEMA, exportTodoArchivedPlan, listTodoArchivedPlans, removeTodoArchivedPlan, restoreTodoArchivedPlan } from './todo-store-offload.mjs';
-export { listChartsUnderRoot, observeChartWaitToken, readWaitGraphIndex, replaceWaitGraphSlices, resolveWaitGraphPaths, swapWaitGraphChartSlice } from './todo-wait-graph-store.mjs';
+export { chartWaitTokenOf, listChartsUnderRoot, observeChartWaitToken, readWaitGraphIndex, replaceWaitGraphSlices, resolveWaitGraphPaths, swapWaitGraphChartSlice } from './todo-wait-graph-store.mjs';
 export { NEWEST_KNOWN_TODO_SCHEMA, TodoStoreError, atomicWrite, createTodoStoreWriter, todoPlanFolderRef, isUninitializedTodoStore, rejectNewerTodoSchema, requireTodoStoreWriter } from './todo-store-base.mjs';
 export { predecessorSourceInventory, verifyEffectivePhaseTodoRevisionSources } from './todo-store-cutover.mjs';
 export { readTodoOutgoingConnections, readTodoStoreDisplaySource, readTodoStoreForDisplay } from './todo-store-display.mjs';

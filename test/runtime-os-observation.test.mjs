@@ -2,10 +2,11 @@ import nodeTest from 'node:test';
 
 const test = process.platform === 'win32' ? nodeTest.skip : nodeTest;
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 
 import {
   observeArgv,
+  observeProcessHostIdentityRaw,
   observeStartIdentityRaw,
   observeStartIdentitySnapshotRaw,
   processStartIdentityEpochMs,
@@ -22,6 +23,13 @@ nodeTest('start identityのepoch変換はps lstartとWindows UTC ticksを同じ�
 
 nodeTest('Windowsのhandle不要snapshotはStartTimeと同じstart identityを返す', { skip: process.platform !== 'win32' }, async () => {
   assert.equal(await observeStartIdentitySnapshotRaw(process.pid), await observeStartIdentityRaw(process.pid));
+});
+
+nodeTest('Windowsの端末識別値はPowerShellで読んだMachineGuidと同じ', { skip: process.platform !== 'win32' }, async () => {
+  const expected = execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    "[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography','MachineGuid',$null)"], { encoding: 'utf8' }).trim();
+  assert.notEqual(expected, '');
+  assert.equal(await observeProcessHostIdentityRaw(), expected);
 });
 
 test('非ASCII argvを持つprocessの観測結果は、観測者自身のLC_ALLに依存しない', async (context) => {

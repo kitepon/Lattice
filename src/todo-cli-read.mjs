@@ -5,7 +5,7 @@ import { resolveTodoActor } from './todo-authoring-input.mjs';
 import { todoSelfDigest } from './todo-contracts.mjs';
 import { adoptTodoDashboardActivity } from './todo-dashboard-registry.mjs';
 import { resolveProjectIdentity } from './project-identity.mjs';
-import { TodoStoreError, isUninitializedTodoStore, readTodoStore, readTodoTaskAdded, readTodoStoreStable } from './todo-store.mjs';
+import { TodoStoreError, isUninitializedTodoStore, readTodoStore, readTodoStoreReadOnly, readTodoTaskAdded, readTodoStoreStable } from './todo-store.mjs';
 import { confirmTodoPlanStillHere, todoStoreForPlan } from './todo-archive-lookup.mjs';
 import { readTodoStructureFinalizationsForStatus } from './todo-structure-store.mjs';
 import { buildTodoGraph, projectTodoStatus, todoStartedSession } from './todo-status.mjs';
@@ -15,7 +15,7 @@ import { appendTodoNote, appendTodoNotes, readTodoNoteContext, readTodoNoteSourc
 import { splitLabelsOf } from './todo-split-labels.mjs';
 import { readTodoSplit } from './todo-split-store.mjs';
 import { readTodoParallelCandidatesForStatus } from './todo-parallel-candidates.mjs';
-import { readTodoStoreForReadiness } from './todo-cli-display.mjs';
+import { readTodoStoreForReadiness, toReadinessView } from './todo-cli-display.mjs';
 import { changedPathsSince, currentHeadSha } from './todo-cli-git.mjs';
 import { readNoteTextInput, selectMembers, selectNoteTask } from './todo-cli-input.mjs';
 import { designMemoProjection, taskRelations } from './todo-cli-start.mjs';
@@ -71,8 +71,27 @@ export async function adoptDashboardRoot({ repoRoot, env }) {
   return result;
 }
 
+/**
+ * `planKey` and the plans it names (predecessor tasks and phases live there): the rest of the chart cannot change an
+ * answer about this plan. A state the read-only view refuses goes to the full read, which recovers or refuses as ever.
+ */
+async function readStoreForPlan(repoRoot, planKey) {
+  const load = (planKeys) => readTodoStoreReadOnly({ repoRoot, planKeys });
+  try {
+    const own = await load(new Set([planKey]));
+    const named = new Set([planKey]);
+    JSON.stringify(own.members.map(({ plan, plan_scoped: chain }) => [plan, chain?.events]), (key, value) => {
+      if (key === 'plan_key') named.add(value);
+      return value;
+    });
+    const listed = new Set(own.manifest.members.map(({ plan_key: key }) => key));
+    return [...named].some((key) => key !== planKey && listed.has(key)) ? await load(named) : own;
+  } catch { return readTodoStore({ repoRoot }); }
+}
+
 export async function todoDetail({ repoRoot, env, planKey, taskId }) {
-  const store = await todoStoreForPlan({ repoRoot, planKey, store: await readTodoStoreForReadiness({ repoRoot, env }) });
+  const current = await toReadinessView(await readStoreForPlan(repoRoot, planKey), { repoRoot, env });
+  const store = await todoStoreForPlan({ repoRoot, planKey, store: current });
   const [member] = selectMembers(store, planKey);
   const task = selectNoteTask(member, taskId);
   const state = member.tasks.find(({ task_id: current }) => current === task.task_id);
@@ -210,7 +229,7 @@ export async function appendNote({ repoRoot, env, planKey, taskId, message, inpu
 }
 
 export async function listNotes({ repoRoot, planKey, taskId }) {
-  const store = await todoStoreForPlan({ repoRoot, planKey, store: await readTodoStore({ repoRoot }) });
+  const store = await todoStoreForPlan({ repoRoot, planKey, store: await readStoreForPlan(repoRoot, planKey) });
   const [member] = selectMembers(store, planKey);
   const chain = await readTodoNoteEvents({ repoRoot, planKey });
   const planChain = await readTodoNoteEvents({ repoRoot, planKey, scope: 'plan' });

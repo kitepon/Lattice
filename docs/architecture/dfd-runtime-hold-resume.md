@@ -192,6 +192,42 @@ complete R7–R10 from authoritative transaction evidence first. Tests which
 previously assumed v1 metadata was identical to on-disk lock bytes must instead
 check the two explicit contracts and legacy behavior separately in t12.
 
+## Lock owner identity observation
+
+`runtime-os-observation.mjs` reads the two OS facts a Store lock owner record carries. On
+Windows the host value is MachineGuid read by `System32\reg.exe`, not PowerShell.
+
+### Identity function diagram
+
+```mermaid
+flowchart LR
+  Lock["store-lock.withStoreLock"] --> Host["observeProcessHostIdentityRaw"]
+  Lock --> Start["observeStartIdentityRaw(pid)"]
+  Host -->|linux| Proc["boot_id + pid namespace"]
+  Host -->|darwin| Sysctl["sysctl kern.bootsessionuuid"]
+  Host -->|win32| Guid["observeWindowsMachineGuid (reg.exe)"]
+  Start -->|linux, darwin| Ps["ps lstart"]
+  Start -->|win32| Pwsh["pwsh.exe StartTime ticks"]
+```
+
+### Identity data flow
+
+```mermaid
+flowchart LR
+  Registry[("HKLM Cryptography MachineGuid (64-bit view)")] -->|"reg.exe query, REG_SZ data"| Value["host value (unchanged string)"]
+  Value -->|"hash, platform prefix"| Record[("lock owner record host")]
+```
+
+### Identity states
+
+```mermaid
+stateDiagram-v2
+  [*] --> Unread
+  Unread --> Held: value read (kept for the process)
+  Unread --> Weak: read fails or empty (weak owner, lock still taken)
+  Weak --> Unread: next lock reads again
+```
+
 ## Pull execution mode
 
 The scripted managed driver (`driveScriptedManagedEpoch`) observes each running worker, then waits 20 ms doubling to 100 ms while nothing progressed and returns to 20 ms on a terminal worker or a drained escalation (audit F12); escalation is still handled only right after `replaceEventsAtomically`, so its delay is at most the 100 ms cap.

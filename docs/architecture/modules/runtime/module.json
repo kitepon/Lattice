@@ -84,6 +84,7 @@
     "test/git-process.test.mjs",
     "test/mcp-startup-diagnostics.test.mjs",
     "test/runtime-error-reporting.test.mjs",
+    "test/runtime-os-observation.test.mjs",
     "test/runtime-pull-intake-cli.test.mjs",
     "test/runtime-schema-distribution.test.mjs"
   ]

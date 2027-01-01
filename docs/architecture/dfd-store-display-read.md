@@ -277,11 +277,47 @@ rather than full history/graph verification; no benchmark is claimed by this
 design. Display's live head must bind verified source + state + inconsistency
 code; that rendering/notification digest remains display-owned.
 
+## A read that meets a write
+
+### Publication-window functions
+
+```mermaid
+flowchart LR
+  display["readTodoStoreForDisplay"] --> stable["readStoreStableWith (acceptTail)"]
+  readonly["readTodoStoreReadOnly"] --> stable
+  stable --> view["readTodoStoreView / readMember"]
+  locked["readTodoStoreLocked (recovery)"] --> view
+  append["appendTodoEvent"] --> journal["journal, then snapshot, then manifest"]
+```
+
+### Publication-window data flow
+
+```mermaid
+flowchart TD
+  manifest[("manifest head H")] --> judge{"journal tail = H?"}
+  journal[("journal")] --> judge
+  judge -->|yes| verified["verified member"]
+  judge -->|"no, H is inside the journal, non-writing read"| tail["verified through the tail, not memoized, nothing written"]
+  judge -->|"no, H is inside the journal, locked recovery"| move["move manifest head and write it"]
+  judge -->|"H not in the journal"| fault["manifest_journal_head_mismatch"]
+```
+
+### Publication-window states
+
+```mermaid
+stateDiagram-v2
+  [*] --> published : manifest head = journal tail
+  published --> ahead : event appended to the journal
+  ahead --> published : manifest published by the writer
+  ahead --> published : writer crashed, next locked writer recovers
+```
+
 ## Function/data flow and recovery transitions
 
 | Step / owner | Input and decision | Output / failure and automatic exit |
 |---|---|---|
 | Store strict display read | Resolve requested repository; use a stable raw read with existing identity/hash/replay/full merged-graph checks and named publication-window retry bounds | No canonical writes, lock reclaim or recovery. A typed current failure goes to current raw-member selection, then checkpoint selection; strict validation is never waived. |
+| Store strict read, write being published | A writer appends the lifecycle event to the journal before it publishes the manifest. A non-writing read (display, `readTodoStoreReadOnly`) accepts a manifest head the journal holds and reads through to the journal tail; the event is committed once it is in the journal | Verified, with the newer events and the on-disk `manifest_digest`; nothing written, no lock, the member is not memoized or cached. A crash between journal and manifest reads the same way until the next locked writer moves the manifest. A head the journal does not hold stays `manifest_journal_head_mismatch`. |
 | Store checkpoint publication | Serialize the complete verified view and bound source metadata; validate the checkpoint; atomically publish only if source differs from the retained valid checkpoint | Return verified and inconsistency:null. No intermediate or partial checkpoint may replace the previous one. |
 | Checkpoint write failure | Current view already passed strict validation | Preserve current verified result and prior checkpoint bytes; report a typed checkpoint-publication diagnostic through existing reporting. Do not turn a healthy current read into HTTP500. The next strict success retries derived publication. |
 | Any strict read failure (typed, or untyped as STORE_READ_FAULT) | Public display reader attempts current manifest member snapshots raw, without Store validation, lock, recovery or writer | At least one readable member returns unverified with current observed source, original inconsistency and named dropped_members, even if a checkpoint exists; verified_at is null and checkpoint bytes are untouched. |
