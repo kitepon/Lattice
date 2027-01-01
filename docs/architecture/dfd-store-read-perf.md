@@ -155,6 +155,16 @@ opens versions the same way, so two revisions between two reads open one version
 
 #### Retained-version states
 
+```mermaid
+stateDiagram-v2
+  [*] --> absent
+  absent --> at : complete walk from predecessor D
+  absent --> absent : unreadable version, or persistReceipts false
+  at --> at : predecessor D, no version opened
+  at --> at : later revisions, walk reaches D, rewritten under the new predecessor
+  at --> absent : file removed or damaged
+```
+
 | State of the inherited-coordination cache | Event | Next state / answer |
 |---|---|---|
 | absent or damaged | complete walk | `at(predecessor)`, answer walked |
