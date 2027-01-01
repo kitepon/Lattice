@@ -32,9 +32,40 @@ BellTeam's relay forwards it like a startable notice.
 | Owner / step | Input / read | Output / decision | Failure / recovery |
 |---|---|---|---|
 | Plan: `projectAuditNotices({repoRoot, store})` (`todo-chart-audit.mjs`; reads each open plan's backchain binding file) | Store view, `projectTodoTrees` (open trees), per plan with an open task: `readPlanBackchainBinding`, in-plan hard edges, joins, phase accepts, cross-plan edges, task states and lanes, `readTodoChartMeta().created_by` | Findings over unfinished tasks of open trees: `unused_output` (a plan bound to a goal: the task is not reached from the goal results' provider tasks through the plan's own edges, joins and phase accepts; a light edit does not rewrite the chain, so the plan's edges are the truth), `duplicate_result` (in-plan predecessors of one task whose chain results have the identical capability and acceptance; each lists the others in `related_task_ids`), `goal_not_declared` (a plan with no recorded goal: the task is the end of an open tree: nothing in the plan, no join and no cross-plan edge waits for it). For a terminal unused output, the proposal includes the [goal link step](dfd-plan-draft.md#link-a-terminal-result-to-the-goal). A task with no lane has no recipient and gets no notice. | An unreadable binding reads as no goal for that plan; nothing is refused. |
-| Plan: the notice | One finding | `lattice.todo_notice` shape of the startable notice plus `kind: "audit_finding"`, `finding`, `why`, `proposed_change` (English; the wording of the finding handoff), `related_task_ids`, `chart_owner` (K4 `created_by`; with none recorded, the agent that made the plan (its genesis actor), so the finding never names nobody; null only when neither is known and the summary then says how to record a creator; named so the task owner knows whom to report to, never a recipient), `waiting: []`, `waiting_digest` = the no-waiters digest, `triggers: []`, one-line `summary` ("<plan>/<task> 「<title>」: <why>. Proposed: <proposed_change>. Report this to the chart owner <chart_owner>."), `next_action` (the command of the proposal). `lane` = the flagged task's lane = the only recipient. `notice_id` = sha256 of canonical `["audit_finding", plan_key, task_id, finding, sorted related_task_ids]`: stable across edits and plan versions while the finding is the same, new when the finding changes. Startable notices gain `kind: "startable"`; a notice without `kind` is startable. | — |
+| Plan: the notice | One finding | `lattice.todo_notice` shape of the startable notice plus `kind: "audit_finding"`, `finding`, `why`, `proposed_change` (English; the wording of the finding handoff), `related_task_ids`, `chart_owner` (K4 `created_by`; with none recorded, the agent that made the plan (its genesis actor), so the finding never names nobody; null only when neither is known and the summary then says how to record a creator; named so the task owner knows whom to report to, never a recipient), `waiting: []`, `waiting_digest` = the no-waiters digest, `triggers: []`, one-line `summary` ("<plan>/<task> 「<title>」: <why>. Proposed: <proposed_change>. Report this to the chart owner <chart_owner>."), `next_action` (the command of the proposal). `lane` = the flagged task's lane = the only recipient. `notice_id` = sha256 of canonical `["audit_finding", plan_key, task_id, finding, []]`: one per task and finding while it stands, whatever its siblings do and across plan versions; `why`, `summary` and `related_task_ids` follow the current siblings (a task in two sibling groups gets one notice naming both). A `duplicate_result` notice says the declared result and acceptance are identical, that nothing is to be done if each task covers a different part, and that one is retired only if they are the same work (the same wording as the draft handoff). Startable notices gain `kind: "startable"`; a notice without `kind` is startable. | — |
 | Plan: where it appears | `openNoticeView` = startable notices + audit notices | `notice list [--lane L]` (unacked by default), `notice ack --lane L --notice id` (key = notice_id + no-waiters digest, recipients [lane]; no Store format change), and `notices` of the result of every write that changes a plan or a task (`done`, `retire`, `start`, `retract`, `reopen`, `block`, `unblock`, phase writes, `revise*`, `split`, `predecessor`, `dependency`, `plan create|revise`, `plan backchain` publish): the notices open after the write and not before it. `connect priority` still looks only at startable notices. | A projection failure after a committed write gives `notices: null` + `notices_unavailable`; `notice list` recovers. |
-| Close | the finding no longer holds | The notice is simply not listed (task linked to a goal, retired, finished, tree closed). An acked finding stays quiet until it changes (new id). | — |
+| Close | the finding no longer holds | The notice is simply not listed (task linked to a goal, retired, finished, tree closed). An acked finding stays quiet while it stands. | — |
 
 Cost: two reads of the Store view per write (before and after, as the release notices already do) plus one small binding-file read per plan with an
 open task; measured on a copy of the bellteam chart in the PR.
+
+## One audit notice per task and finding
+
+### Function
+
+```mermaid
+flowchart LR
+  Audit["auditFindings (one entry per sibling group)"] --> Merge["projectAuditNotices merges by plan, task and finding"]
+  Merge --> Id["notice_id: plan, task, finding (no siblings)"]
+  Merge --> Text["why and related_task_ids follow the current siblings"]
+```
+
+### Data flow
+
+```mermaid
+flowchart LR
+  Chain["identical declared capability and acceptance"] --> Findings["findings"]
+  Findings --> Notice["one notice per task and finding"]
+  Notice --> Lane["the task's lane"]
+  Lane -- "notice ack" --> Ack["ack by notice_id"]
+```
+
+### State
+
+| State | Event | Next State |
+|---|---|---|
+| none | the finding starts to hold | open |
+| open | the lane acks it | acked |
+| open | a sibling is done, retired or added | open (same notice_id) |
+| acked | a sibling is done, retired or added | acked |
+| open or acked | the finding no longer holds | none |
