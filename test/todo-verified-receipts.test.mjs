@@ -126,10 +126,15 @@ test('display checkpoint head: unchanged source keeps both files; a stale head o
   await readTodoStoreForDisplay({ repoRoot: root, now: '2026-07-27T00:00:00.000Z' });
   assert.deepEqual(await readFile(abs(CHECKPOINT)), before.checkpoint, 'unchanged source preserves the checkpoint bytes and timestamp');
   assert.deepEqual(await readFile(abs(HEAD)), before.head);
-  // The head names another source: compare the checkpoint itself (same source), keep it, rewrite the head.
-  await writeFile(abs(HEAD), JSON.stringify({ ...head, source_digest: '0'.repeat(64) }));
+  // No usable head: compare the checkpoint itself (same source), keep it, rewrite the head.
+  await writeFile(abs(HEAD), 'garbage');
   await readTodoStoreForDisplay({ repoRoot: root, now: '2026-07-28T00:00:00.000Z' });
   assert.deepEqual(await readFile(abs(CHECKPOINT)), before.checkpoint);
+  assert.equal(JSON.parse(await readFile(abs(HEAD), 'utf8')).source_digest, head.source_digest);
+  // The head describes the file on disk and names another source: replaced without reading it.
+  await writeFile(abs(HEAD), JSON.stringify({ ...head, source_digest: '0'.repeat(64) }));
+  await readTodoStoreForDisplay({ repoRoot: root, now: '2026-07-28T12:00:00.000Z' });
+  assert.equal(JSON.parse(await readFile(abs(CHECKPOINT), 'utf8')).verified_at, '2026-07-28T12:00:00.000Z');
   assert.equal(JSON.parse(await readFile(abs(HEAD), 'utf8')).source_digest, head.source_digest);
   // Another writer replaced the checkpoint (size differs from the head): never trusted, republished.
   await writeFile(abs(CHECKPOINT), 'garbage');

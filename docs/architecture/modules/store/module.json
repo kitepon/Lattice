@@ -72,6 +72,7 @@
     "test/todo-store-archive.test.mjs",
     "test/todo-store-archive-compact.test.mjs",
     "test/todo-store-offload.test.mjs",
+    "test/todo-store-old-versions.test.mjs",
     "test/todo-store-display-read.test.mjs",
     "test/todo-store-plan-created-at.test.mjs",
     "test/todo-store-done-note.test.mjs",

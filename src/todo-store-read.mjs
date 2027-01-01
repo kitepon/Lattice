@@ -188,7 +188,8 @@ async function readMember(repoRoot, manifest, descriptor, options) {
   // snapshot artifactの形式には縛られない導出ビューで、未宣言はnull（「まだ選んでいない」）。
   const planScoped = await readPlanScopedJournal(repoRoot, descriptor.journal_ref, { verify: verifyHistory, rootIsCanonical: true });
   const coordination = projectTodoCoordination(planScoped.events)
-    ?? await inheritedTodoCoordination(repoRoot, plan);
+    ?? await inheritedTodoCoordination(repoRoot, plan,
+      { previousVersion: revision?.predecessor?.plan_version, persist: options.persistReceipts !== false });
   // s2: the plan's creation time, kept by every revision (Plan's goal_created_at reads it).
   const planCreatedAt = await readTodoPlanCreatedAt({ repoRoot, member: { descriptor, plan, journal },
     persist: options.persistReceipts !== false });
@@ -288,12 +289,13 @@ export async function readTodoStoreView(options = {}) {
   let seen = await identity();
   let manifest = await readManifest(repoRoot);
   let loaded;
+  const wanted = (planKey) => options.planKeys?.has(planKey) ?? true;
   // The archive renames a plan's folder only after the manifest dropped it. A read that lost a plan meanwhile
   // (a missing file, or an empty chain) starts again from the new manifest.
   for (;;) {
     let failure = null;
     try {
-      loaded = await mapBounded(manifest.members, MEMBER_CONCURRENCY,
+      loaded = await mapBounded(manifest.members.filter(({ plan_key: key }) => wanted(key)), MEMBER_CONCURRENCY,
         (descriptor) => loadMember(root, manifest, descriptor, options));
     } catch (error) { failure = error; }
     const now = await identity();
@@ -309,7 +311,10 @@ export async function readTodoStoreView(options = {}) {
     if (failure !== null) throw failure;
     break;
   }
-  const crossPlanFindings = validateMergedGraph(loaded, projectTodoCrossPlanDependencies(loaded));
+  // A plan `planKeys` left out is not a missing endpoint.
+  const unread = new Set(manifest.members.map(({ plan_key: key }) => key).filter((key) => !wanted(key)));
+  const crossPlanFindings = validateMergedGraph(loaded, projectTodoCrossPlanDependencies(loaded))
+    .filter(({ reason, ref }) => !(reason === 'endpoint_missing' && unread.has(ref.plan_key)));
   // persistReceipts:false (dashboard, dormant repos): consult receipts, never write them (a write resets the repo's mtime).
   if (useReceipts && options.persistReceipts !== false) {
     await acceptedKeys.persist(repoRoot);
@@ -432,9 +437,11 @@ export async function repairCrossPlanBindings(repoRoot, store, { assertHeld, act
  * Throws where that chart's own writer must recover (manifest_journal_head_mismatch after the stable-read attempts,
  * cross_plan_import_recovery_required, source_cutover_recovery_required) and STORE_UNINITIALIZED; Plan reads any
  * throw as "that chart is unreadable" for its edges only.
+ * `planKeys` (a Set, optional) loads only those working plans: `members` holds just them, `manifest` stays the whole chart,
+ * and the merged-graph checks and `cross_plan_findings` cover only what was loaded.
  */
-export async function readTodoStoreReadOnly({ repoRoot }) {
-  return readStoreStableWith({ repoRoot }, readTodoStoreView);
+export async function readTodoStoreReadOnly({ repoRoot, planKeys }) {
+  return readStoreStableWith({ repoRoot, planKeys }, readTodoStoreView);
 }
 
 export async function readTodoStoreStable(options = {}) {
