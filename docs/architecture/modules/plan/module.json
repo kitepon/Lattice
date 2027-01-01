@@ -142,6 +142,7 @@
     "src/plan-scope-review.mjs",
     "src/project-cli.mjs",
     "src/todo-chart-audit.mjs",
+    "test/todo-chart-audit.test.mjs",
     "src/todo-connection-push.mjs",
     "src/todo-independence.mjs",
     "src/todo-independence-guidance.mjs",

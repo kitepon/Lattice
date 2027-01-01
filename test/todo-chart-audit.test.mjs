@@ -71,6 +71,38 @@ test('a bound plan: a branch no goal reaches and two providers of one result are
   assert.equal(run(['todo', 'notice', 'list', '--lane', 'bot-lab']).out.notices.length, 0);
 });
 
+test('providers of one identical result get one notice each: finishing, retiring or adding a sibling never sends it again', async (context) => {
+  const { run, write } = await chart(context);
+  const ok = (args) => { const out = run(args); assert.equal(out.status, 0, out.err); return out.out; };
+  const same = { capability: 'same', acceptance: 'same seen' };
+  const step = (id, before = 'goal', value = same) => ({ before, task: task(id, `bot-${id}`), result: { ...value, feature_id: id } });
+  await write('d.json', { schema: 'lattice.plan_draft.v1', plan_key: 'four', phases: [{ phase_id: 'p', title: 'p' }],
+    goal: { purpose: 'p', outcome: 'o', acceptance: 'a' }, final: { task: task('goal', 'bot-g'), result: result('goal') },
+    steps: [step('p1'), step('p2'), step('p3'), step('p4'), step('mid', 'goal', result('mid')), step('q', 'mid')] });
+  ok(['plan', 'backchain', '--draft', 'd.json']);
+  const listed = (lane, ...flags) => audit(ok(['todo', 'notice', 'list', '--lane', lane, ...flags]).notices);
+  const first = listed('bot-p4');
+  assert.deepEqual(first.map(({ related_task_ids: ids }) => ids), [['p1', 'p2', 'p3']]);
+  assert.match(first[0].summary, /nothing is to be done if each task covers a different part; retire one only if they are the same work/u);
+  // p1 now feeds two consumers: still one notice, naming the siblings of both
+  ok(['todo', 'predecessor', 'add', '--plan', 'four', '--task', 'mid', '--after', 'four/p1', '--reason', 'mid needs it']);
+  assert.deepEqual(listed('bot-p1').map(({ related_task_ids: ids }) => ids), [['p2', 'p3', 'p4', 'q']]);
+  ok(['todo', 'notice', 'ack', '--lane', 'bot-p4', '--notice', first[0].notice_id]);
+  const quiet = (written) => {
+    assert.deepEqual(audit(written.notices), []);
+    assert.deepEqual(listed('bot-p4'), []);
+  };
+  ok(['todo', 'start', '--plan', 'four', '--task', 'p2']);
+  quiet(ok(['todo', 'done', '--plan', 'four', '--task', 'p2', '--message', 'ok']));
+  quiet(ok(['todo', 'retire', '--plan', 'four', '--task', 'p3', '--reason', 'not needed']));
+  await write('more.json', { schema: 'lattice.plan_draft.v1', plan_key: 'four', steps: [step('p5')] });
+  const added = ok(['plan', 'backchain', '--draft', 'more.json']);
+  assert.deepEqual(audit(added.notices).map(({ task_id: id }) => id), ['p5']);
+  assert.deepEqual(listed('bot-p4'), []);
+  assert.deepEqual(listed('bot-p4', '--include-acked').map(({ notice_id: id, related_task_ids: ids }) => [id, ids]),
+    [[first[0].notice_id, ['p1', 'p5']]]);
+});
+
 test('closed trees are never audited, and startable notices gain kind startable', async (context) => {
   const { run, write } = await chart(context);
   await write('plan.json', { schema: 'lattice.plan_create_input.v7', plan_key: 'done', phases: [{ phase_id: 'p', title: 'p' }],

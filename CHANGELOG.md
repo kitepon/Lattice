@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.142.5 — 2027-01-02
+
+An audit notice about tasks that declare the same result is sent once ([dfd-finding-handoff.md](docs/architecture/dfd-finding-handoff.md#one-audit-notice-per-task-and-finding)). No Store schema, command or result key change.
+
+- **Fix:** the `notice_id` of a `duplicate_result` notice contained the unfinished related tasks. Each time one of them was done, every other lane got the notice again and its ack no longer counted. The id now stays the same while the finding stands. A task that shares results with two groups gets one notice that names both.
+- **Text:** the notice and the plan draft advice no longer call the work duplicate. They say that the declared result and acceptance are identical, that nothing is to be done if each task covers a different part, and that one is to be retired only if they are the same work.
+- **After the update:** `duplicate_result` notices that are open now appear once more, because their id changes. The ids and acks of all other notices stay as they are.
+
 ## 0.142.4 — 2027-01-02
 
 Small commands and the diagram comparison cost what their answer needs ([dfd-charts-read.md](docs/architecture/dfd-charts-read.md#small-reads-cost-follows-the-question)), and a read that meets a write is no longer refused. No Store schema, command or result key change. Apart from that fix, the answers are the same as those of 0.142.3.
