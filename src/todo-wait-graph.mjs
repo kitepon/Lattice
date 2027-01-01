@@ -407,7 +407,7 @@ export async function updateWaitGraphAfterCommit({ repoRoot, env = process.env, 
 }
 
 /** Checked read (`todo waits`, host pull, verify): cheap token per chart, stale-only rebuild outside the leaf lock, then the swap. */
-export async function refreshWaitGraph({ repoRoot, env = process.env, only = null }) {
+export async function refreshWaitGraph({ repoRoot, env = process.env, only = null, tokens = null }) {
   const { chartsRoot } = resolveWaitGraphPaths({ repoRoot, env });
   const read = await readWaitGraphIndex({ repoRoot, env });
   // only (a per-chart read): refresh just these charts of a readable index; no index to extend means the whole root.
@@ -429,7 +429,10 @@ export async function refreshWaitGraph({ repoRoot, env = process.env, only = nul
   for (const target of targets) {
     const id = target.project_id;
     try {
-      const live = await observeChartWaitToken({ repoRoot: target.repoRoot });
+      // A token the caller already took answers "unchanged"; a rebuild takes its own, just before its Store read.
+      const seen = tokens?.get(id);
+      const live = seen !== undefined && seen === charts[id]?.token ? seen
+        : await observeChartWaitToken({ repoRoot: target.repoRoot });
       if (charts[id]?.token === live) {
         // A slice written before link_targets existed gets it from the cheap outgoing reader (no Store replay), once.
         if (!Array.isArray(charts[id].link_targets)) {
@@ -495,11 +498,11 @@ export async function runTodoWaits({ repoRoot, env = process.env, planKey = null
 }
 
 /** Host pull port (F7b): the alert summary `charts list` / `charts source` carry; null without a charts root. Never throws. */
-export async function hostWaitAlerts({ env = process.env, only = null }) {
+export async function hostWaitAlerts({ env = process.env, only = null, tokens = null }) {
   const root = env?.LATTICE_CHARTS_ROOT;
   if (typeof root !== 'string' || root === '') return { wait_alerts: null };
   try {
-    const refreshed = await refreshWaitGraph({ repoRoot: path.resolve(root), env, only });
+    const refreshed = await refreshWaitGraph({ repoRoot: path.resolve(root), env, only, tokens });
     const alerts = computeWaitAlerts(refreshed.charts, refreshed.unreadable);
     return { wait_alerts: {
       deadlocks: alerts.deadlocks.map(({ id, charts_involved, cycle }) => ({ id, charts_involved, cycle })),

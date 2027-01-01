@@ -130,6 +130,17 @@ test('a stale slice is rebuilt only for the chart whose token moved; a slice bui
   assert.equal(result.warning, null);
 });
 
+test('tokens the caller already read keep a current slice and never keep a stale one', async (context) => {
+  const { ok, dir, env } = await fixture(context, { alpha: { plan: 'a', tasks: ['A'] } });
+  await refreshWaitGraph({ repoRoot: dir('alpha'), env });
+  const tokens = new Map([['alpha', await observeChartWaitToken({ repoRoot: dir('alpha') })]]);
+  assert.deepEqual((await refreshWaitGraph({ repoRoot: dir('alpha'), env, tokens })).report, { written: false });
+  ok('alpha', ['todo', 'start', '--plan', 'a', '--task', 'A']);
+  const live = await observeChartWaitToken({ repoRoot: dir('alpha') });
+  const stale = new Map([['alpha', 'not-the-slice-token']]);
+  assert.equal((await refreshWaitGraph({ repoRoot: dir('alpha'), env, tokens: stale })).charts.alpha.token, live);
+});
+
 test('scale: ~200 charts keep one small index and a single write updates it in bounded time', async (context) => {
   const root = await mkdtemp(path.join(tmpdir(), 'lattice-waits-scale-'));
   context.after(() => rm(root, { recursive: true, force: true }));
