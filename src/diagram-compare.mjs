@@ -200,6 +200,65 @@ async function aliasMatcher(root, tracked) {
     || patterns.some((pattern) => pattern.test(spec)) || fromBase(spec);
 }
 
+// --- which program files load a state machine (dfd-diagrams-compare.md, "Loading a machine") -------------------------
+const PROGRAM = /\.(?:[cm]?[jt]s|[jt]sx|py|sh|bash|cs|swift)$/u;
+const HASH_COMMENT = /^\s*#/u;
+const SLASH_COMMENT = /^\s*(?:\/\/|\*(?:\s|\/|$)|\/\*(?!.*\*\/\s*\S))/u;
+const MACHINE_TEXT = /(['"`])((?:(?!\1)[^\\\n])*\.machine\.json)\1/gu;
+// A name with a variable or a joined piece in front of `.machine.json`, in Python and shell.
+const BUILT_NAME = /(?:\{[^{}\n]*\}|\$\{?\w+\}?|%s|\+\s*['"])([\w.-]*\.machine\.json)/gu;
+const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+
+/** Takes out of `pending` each machine that this file loads; marks those it may load by a path the text does not show. */
+function readMachineLoads(file, source, pending, module, isAlias) {
+  const hash = /\.(?:py|sh|bash)$/u.test(file);
+  const comment = hash ? HASH_COMMENT : SLASH_COMMENT;
+  const text = source.split('\n').filter((line) => !comment.test(line)).join('\n');
+  const own = [...pending].filter(([, entry]) => module !== undefined && entry.unit?.module === module);
+  const doubt = (entry, reason) => { entry.doubt ??= { reason, file }; };
+
+  if (hash) {
+    for (const [machine, entry] of own) {
+      // The full repository path alone is a packing list, not a load.
+      if (text.replaceAll(machine.file, '').split(/[^\w.-]+/u).includes(entry.name)) pending.delete(machine);
+    }
+    // A search by pattern lists files to pack; it does not load one.
+    for (const [, tail] of text.replace(/\br?glob\([^\n]*/gu, '').matchAll(BUILT_NAME)) {
+      for (const [machine, entry] of own) if (pending.has(machine) && entry.name.endsWith(tail)) doubt(entry, 'computed_import');
+    }
+    return;
+  }
+  if (/\.(?:cs|swift)$/u.test(file)) {
+    for (const [machine, entry] of own) {
+      if (new RegExp(`["/]${escaped(entry.name)}"|\\bLoad\\(\\s*"${escaped(entry.stem)}"`, 'u').test(text)) pending.delete(machine);
+    }
+    return;
+  }
+  for (const match of text.matchAll(MACHINE_TEXT)) {
+    const [, quote, spec] = match;
+    const before = text.slice(Math.max(0, match.index - 160), match.index);
+    const built = quote === '`' && spec.includes('${');
+    const added = /\+\s*$/u.test(before);
+    const relative = /^\.\.?\//u.test(spec);
+    if (relative && !built && !added) {
+      const target = path.posix.join(path.posix.dirname(file), spec);
+      for (const machine of pending.keys()) if (machine.file === target) pending.delete(machine);
+      continue;
+    }
+    const joined = /\b(?:join|resolve|URL)\([^;\n]*$/u.test(before);
+    const reason = built || added || joined ? 'computed_import' : isAlias(spec) ? 'aliased_import' : null;
+    if (reason === null) continue;
+    // What follows the last variable is all the text says of the name.
+    const tail = built ? spec.slice(spec.lastIndexOf('}') + 1) : spec;
+    const name = tail.slice(tail.lastIndexOf('/') + 1);
+    const whole = tail.includes('/') || (!built && !added);
+    // A written directory in front of the variable reaches the machines under it, whoever owns them.
+    const under = built && relative ? path.posix.join(path.posix.dirname(file), spec.slice(0, spec.lastIndexOf('/', spec.indexOf('${')) + 1)) : null;
+    const reached = under === null ? own : [...pending].filter(([machine]) => machine.file.startsWith(under));
+    for (const [machine, entry] of reached) if (whole ? entry.name === name : entry.name.endsWith(name)) doubt(entry, reason);
+  }
+}
+
 /**
  * `compareDiagrams({modelPath, checkout})` → `lattice.diagrams_compare_result.v1`. Throws DiagramCompareError with
  * `DIAGRAM_MODEL_INVALID` or `DIAGRAM_COMPARE_INDEX_FAILED`.
@@ -515,19 +574,27 @@ export async function compareDiagrams({ modelPath, checkout }) {
   }
 
   // --- machine_not_loaded --------------------------------------------------------------------------------------------
-  // One grep finds the files that name any machine; reading them says which, since a name can be part of another.
-  const unnamed = new Map(model.machines.map((machine) => [machine, path.posix.basename(machine.file)]));
-  const naming = unnamed.size === 0 ? [] : (await git(root, ['grep', '-l', '-z', '-F', ...[...unnamed.values()].flatMap((name) => ['-e', name])]))
-    .filter((file) => !/\.(?:md|c4)$/u.test(file) && !isTest(file));
-  for (const file of naming) {
-    if (unnamed.size === 0) break;
-    const text = await readFile(path.join(root, file));
-    for (const [machine, name] of unnamed) if (file !== machine.file && text.includes(name)) unnamed.delete(machine);
+  const pending = new Map(model.machines.map((machine) => {
+    const name = path.posix.basename(machine.file);
+    return [machine, { name, stem: name.replace(/\.machine\.json$/u, ''), unit: unitOf(machine.file), doubt: null }];
+  }));
+  // One grep finds the files that can load any machine; reading them says which.
+  const patterns = ['.machine.json', ...[...pending.values()].map(({ stem }) => `"${stem}"`)];
+  const loading = pending.size === 0 ? [] : (await git(root, ['grep', '-l', '-z', '-F', ...patterns.flatMap((text) => ['-e', text])]))
+    .filter((file) => PROGRAM.test(file) && !isTest(file));
+  for (const file of loading) {
+    if (pending.size === 0) break;
+    readMachineLoads(file, await readFile(path.join(root, file), 'utf8'), pending, unitOf(file)?.module, isAlias);
   }
-  for (const [machine, name] of unnamed) {
-    found('machine_not_loaded', [machine.id], { module: machine.module ?? '', path: machine.file,
-      detail: `no file names ${name}`,
-      write: `In module ${machine.module ?? 'owning the machine'}, load "${name}" from the code that runs it, or remove the machine file.` });
+  for (const [machine, { name, unit, doubt }] of pending) {
+    // Whose files may load it by name is not known, or a path put together at run time may reach it: absence is not certain.
+    if (!unit || unit.tie) skip(unit ? 'owner_ambiguous' : 'no_owner', '', machine.file);
+    else if (doubt) skip(doubt.reason, unit.module, `${machine.file} (${doubt.file})`);
+    else {
+      found('machine_not_loaded', [machine.id], { module: machine.module ?? '', path: machine.file,
+        detail: `no program file loads ${name}`,
+        write: `In module ${unit.module}, load "${name}" from the code that runs it (JavaScript and TypeScript: a relative path to the file; Python and shell: its name; C# and Swift: "${name}" or Load("${name.replace(/\.machine\.json$/u, '')}")), or remove the machine file.` });
+    }
   }
 
   return {
