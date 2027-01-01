@@ -7,6 +7,7 @@ Small commands and the diagram comparison cost what their answer needs ([dfd-cha
 - **`todo show`, `todo note list`:** load the plan you ask about and the plans it names, not every plan of the chart.
 - **`charts source`, `charts list`:** read each chart once. The change token and the check for `wait_alerts` now come from the same read.
 - **`diagrams compare`:** one `git grep` for all machine files, not one per file.
+- **Windows:** the machine identity in a lock record is read with `reg.exe`, not PowerShell. The value is the same. A command that takes a lock starts PowerShell once less, which matters where a security product holds each PowerShell start for seconds ([dfd-runtime-hold-resume.md](docs/architecture/dfd-runtime-hold-resume.md)).
 - **Measured** on a rebuilt copy of 13 BellTeam charts, medians: `todo show` 395 -> 218 ms and 220 -> 117 MB, `todo note list` 276 -> 178 ms and 173 -> 111 MB, `charts list` 341 -> 243 ms, `charts source` of one chart 361 -> 288 ms. `diagrams compare` on BellTeam with 193 machine files: 21.6 -> 11.6 s.
 
 ## 0.142.3 — 2027-01-02
