@@ -13,6 +13,7 @@ import { reorganizeNotSplit, splitDoneGate, verifySplit } from './todo-function-
 import { commitTodoStoreMutation } from './todo-store-git-transaction.mjs';
 import { archiveAfterFinish, archivedRefusal, finishesWork, offloadAction, todoArchive } from './todo-cli-archive.mjs';
 import { addsLink, changesChart, revisesPlan, settleRelations, writesTodoStore } from './todo-cli-classify.mjs';
+import { ensureChartFirstCommit } from './chart-cli.mjs';
 import { TODO_SCHEMA_COMMANDS, atomicStoreCommitUnsupported, guidanceContext, internalFailure, resolveRepoRoot, runTodoSchemaCommand, supportsAtomicStoreCommit, typedArgumentFailure, typedFailure } from './todo-cli-core.mjs';
 import { connectCondition, dependencyConnect, dependencyDisconnect, parseConditionTarget, parsePredecessorTarget, predecessorChange, retiredDependencyCommand, updateTask } from './todo-cli-dependency.mjs';
 import { displayHistory, displayRead, historyFlags } from './todo-cli-display.mjs';
@@ -653,6 +654,8 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
   let repoRoot = null;
   try {
     repoRoot = resolveRepoRoot(cwd);
+    // The commands that judge read HEAD as the base commit; an older chart without one gets it first.
+    if (['start', 'independence'].includes(argv[0])) await ensureChartFirstCommit({ env, repoRoot });
     // Only a store write claims this terminal as the project's live source; see
     // `writesTodoStore`. This also keeps the pre-hook away from `verify`, whose
     // whole job is to diagnose a store too inconsistent for the pre-hook's own
