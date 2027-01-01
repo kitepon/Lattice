@@ -171,3 +171,33 @@ Measured before the bound (0.134.0, copy of production, `work` evidence in the c
 ## Release
 
 Trees (K3) in 0.100.0. K1, K2, K4, K5, K7, K8 in 0.101.0. Wait-graph `wait_alerts` pull port in 0.128.0.
+
+## Small reads: cost follows the question
+
+A command about one plan loads that plan and the plans it names. A command about several charts reads them at the same time; the answer is assembled in chart id order.
+
+### Function
+
+```mermaid
+flowchart LR
+  Show["todoDetail"] --> Plan["readStoreForPlan"]
+  Notes["listNotes"] --> Plan
+  Source["chartSources / listCharts"] --> Observe["observeCharts"]
+  Observe --> Read["readChart (each chart, together)"]
+  Observe --> Links["chartLinks (outgoing edges, together)"]
+```
+
+### Data flow
+
+```mermaid
+flowchart LR
+  Key["plan key"] --> Own["Store readTodoStoreReadOnly(planKeys)"]
+  Own -- "plan keys named by that plan" --> Named["Store readTodoStoreReadOnly(planKeys)"]
+  Own -- "the Store refuses (crash-left state)" --> Full["Store readTodoStore (recovers)"]
+  Named --> Answer["same answer as a read of the whole chart"]
+  Charts["chart ids"] --> Tokens["one change token each, assembled in id order"]
+```
+
+### State
+
+Stateless: these reads keep nothing between calls.
