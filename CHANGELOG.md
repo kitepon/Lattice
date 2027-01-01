@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.142.4 — 2027-01-02
+
+Small commands and the diagram comparison cost what their answer needs ([dfd-charts-read.md](docs/architecture/dfd-charts-read.md#small-reads-cost-follows-the-question)). No Store schema, command or result key change, and the answers are the same as those of 0.142.3.
+
+- **`todo show`, `todo note list`:** load the plan you ask about and the plans it names, not every plan of the chart.
+- **`charts source`, `charts list`:** read each chart once. The change token and the check for `wait_alerts` now come from the same read.
+- **`diagrams compare`:** one `git grep` for all machine files, not one per file.
+- **Measured** on a rebuilt copy of 13 BellTeam charts, medians: `todo show` 395 -> 218 ms and 220 -> 117 MB, `todo note list` 276 -> 178 ms and 173 -> 111 MB, `charts list` 341 -> 243 ms, `charts source` of one chart 361 -> 288 ms. `diagrams compare` on BellTeam with 193 machine files: 21.6 -> 11.6 s.
+
 ## 0.142.3 — 2027-01-02
 
 Reading a large chart costs less time and memory ([dfd-store-read-perf.md](docs/architecture/dfd-store-read-perf.md), [dfd-connect.md](docs/architecture/dfd-connect.md)). No Store schema, command or result key change.
