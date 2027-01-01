@@ -515,11 +515,16 @@ export async function compareDiagrams({ modelPath, checkout }) {
   }
 
   // --- machine_not_loaded --------------------------------------------------------------------------------------------
-  for (const machine of model.machines) {
-    const name = path.posix.basename(machine.file);
-    const naming = (await git(root, ['grep', '-l', '-z', '-F', '-e', name]))
-      .filter((file) => file !== machine.file && !/\.(?:md|c4)$/u.test(file) && !isTest(file));
-    if (naming.length > 0) continue;
+  // One grep finds the files that name any machine; reading them says which, since a name can be part of another.
+  const unnamed = new Map(model.machines.map((machine) => [machine, path.posix.basename(machine.file)]));
+  const naming = unnamed.size === 0 ? [] : (await git(root, ['grep', '-l', '-z', '-F', ...[...unnamed.values()].flatMap((name) => ['-e', name])]))
+    .filter((file) => !/\.(?:md|c4)$/u.test(file) && !isTest(file));
+  for (const file of naming) {
+    if (unnamed.size === 0) break;
+    const text = await readFile(path.join(root, file));
+    for (const [machine, name] of unnamed) if (file !== machine.file && text.includes(name)) unnamed.delete(machine);
+  }
+  for (const [machine, name] of unnamed) {
     found('machine_not_loaded', [machine.id], { module: machine.module ?? '', path: machine.file,
       detail: `no file names ${name}`,
       write: `In module ${machine.module ?? 'owning the machine'}, load "${name}" from the code that runs it, or remove the machine file.` });
