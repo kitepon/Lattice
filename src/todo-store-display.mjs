@@ -294,7 +294,7 @@ export async function readTodoStoreForDisplay({ repoRoot = process.cwd(), now } 
   const verifiedAt = new Date(now ?? Date.now()).toISOString();
   let inconsistency;
   try {
-    const strict = await readStoreStableWith({ repoRoot: root, now }, readTodoStoreView);
+    const strict = await readStoreStableWith({ repoRoot: root, now, acceptTail: true }, readTodoStoreView);
     const store = displayStoreView(strict);
     const source = await verifiedDisplaySource(root, strict);
     try {
