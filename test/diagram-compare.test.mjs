@@ -153,3 +153,14 @@ test('an empty end of a wire is anchor_not_found, and a bad model names the plac
   bad.connections[0].to = 'b.nothing';
   await assert.rejects(run(bad), (error) => error.code === 'DIAGRAM_MODEL_INVALID' && error.detail.pointer === '/connections/0/to');
 });
+
+test('each machine is named on its own: by another file, also inside a longer name, never by itself', async (t) => {
+  const { repo, git, run } = await fixture(t);
+  await writeFile(path.join(repo, 'a/load.mjs'), "export const file = 'x-idle.machine.json';\n");
+  await writeFile(path.join(repo, 'a/lone.machine.json'), '{ "id": "lone.machine.json" }\n');
+  git('add', '-A');
+  const value = model();
+  value.machines = ['idle', 'x-idle', 'lone'].map((id) => ({ id, module: 'a', file: `a/${id}.machine.json` }));
+  const result = await run(value);
+  assert.deepEqual(codes(result).filter((c) => c.startsWith('machine_not_loaded')), ['machine_not_loaded lone']);
+});
