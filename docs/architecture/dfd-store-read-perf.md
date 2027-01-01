@@ -110,6 +110,69 @@ flowchart LR
 - **Fallback when `before` is null**: If `changesChart(argv)` is false or `openNoticeView` failed (`before === null`), each helper falls back to `await readTodoStore({ repoRoot })` as before. `--commit-store` passes no pre-write store to the action either, because it waits for the write locks first and the helpers must read under them.
 - **Unchanged no-op**: If `unchangedTransition` returns early (no write occurred), `withNotices` still runs its normal path safely (and Store's in-process memo serves it in ~1ms).
 
+### Part 3: Retained versions and named plans
+
+A read costs what the working plans cost, not what their superseded versions weigh.
+
+#### Retained-version functions
+
+```mermaid
+flowchart LR
+  read["todo-store-read.mjs readMember"] --> inherit["inheritedTodoCoordination"]
+  added["readTodoTaskAdded"] --> finder["retainedVersionFinder"]
+  inherit --> cache["readDerivedPlanCache / publishDerivedPlanCache"]
+  inherit --> finder
+  finder --> one["retainedPlanVersion (one folder)"]
+  only["readTodoStoreReadOnly({repoRoot, planKeys?})"] --> view["readTodoStoreView"]
+  view --> read
+  display["readTodoStoreForDisplay"] --> head["displayCheckpointHead"]
+```
+
+#### Retained-version data flow
+
+```mermaid
+flowchart TD
+  plan[("active plan: predecessor_plan_digest, revision.predecessor.plan_version")] --> hit{"cache head = predecessor?"}
+  cache[("generated/store-inherited-coordination/plan_key.json")] --> hit
+  hit -->|yes| out["coordination (or null)"]
+  hit -->|no| walk["open versions one at a time, direct predecessor first"]
+  versions[("plans/plan_key/version/ (frozen)")] --> walk
+  walk -->|declaration, first version, or cached head reached| keep["write cache (not with persistReceipts:false)"]
+  keep --> out
+  walk -->|unreadable version| none["null, not written"]
+  keys["planKeys"] --> filter["load only those manifest members"]
+  manifest[("manifest (whole chart)")] --> filter
+  strict["verified source"] --> head{"checkpoint head vs file and source"}
+  head -->|same| skip["write nothing"]
+  head -->|other| replace["replace checkpoint unread"]
+  head -->|unknown| compare["read checkpoint, compare source"]
+  compare --> replace
+```
+
+With `planKeys`, `members` holds only the named plans and `manifest` the whole chart; merged-graph checks and
+`cross_plan_findings` cover what was loaded (a plan left out is not reported as a missing endpoint). `readTodoTaskAdded`
+opens versions the same way, so two revisions between two reads open one version, not all.
+
+#### Retained-version states
+
+```mermaid
+stateDiagram-v2
+  [*] --> absent
+  absent --> at : complete walk from predecessor D
+  absent --> absent : unreadable version, or persistReceipts false
+  at --> at : predecessor D, no version opened
+  at --> at : later revisions, walk reaches D, rewritten under the new predecessor
+  at --> absent : file removed or damaged
+```
+
+| State of the inherited-coordination cache | Event | Next state / answer |
+|---|---|---|
+| absent or damaged | complete walk | `at(predecessor)`, answer walked |
+| absent or damaged | unreadable version | absent, answer null |
+| `at(D)` | read of a version whose predecessor is D | `at(D)`, no version opened |
+| `at(D)` | further revisions, walk reaches D | `at(new predecessor)`, cached answer |
+| any | `persistReceipts:false` | unchanged, answer computed |
+
 ## State-Transition Table (Derived Closed-Member Cache)
 
 | Current State | Event | Next State | Action / Guarantee |

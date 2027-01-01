@@ -178,21 +178,23 @@ async function readDisplayCheckpoint(repoRoot, projectId) {
 const displaySourceDigest = (source) => sha256Bytes(Buffer.from(JSON.stringify(source), 'utf8'));
 
 /**
- * s5: true when the retained checkpoint is known to hold `source` without reading it: the head names the source digest and the
- * size and mtime of the checkpoint file it was written with. Any doubt (no head, another writer touched the file) is false and the
- * caller compares the checkpoint itself, as before.
+ * s5: what the retained checkpoint holds, without reading it: the head names the source digest and the size and mtime of the
+ * checkpoint file it was written with. 'same' = it holds `source`, 'other' = another one (the caller replaces it unread).
+ * Any doubt (no head, another writer touched the file) is 'unknown' and the caller compares the checkpoint itself, as before.
  */
-async function displayCheckpointHeadMatches(repoRoot, source) {
+async function displayCheckpointHead(repoRoot, source) {
   try {
     const root = await canonicalRepoRoot(repoRoot);
     const head = JSON.parse(await readFile(path.resolve(root, DISPLAY_CHECKPOINT_HEAD_REF), 'utf8'));
     if (!exactRecord(head, ['schema', 'source_digest', 'size', 'mtime_ms'])
-      || head.schema !== DISPLAY_CHECKPOINT_HEAD_SCHEMA || head.source_digest !== displaySourceDigest(source)) return false;
+      || head.schema !== DISPLAY_CHECKPOINT_HEAD_SCHEMA) return 'unknown';
     const absolute = path.resolve(root, DISPLAY_CHECKPOINT_REF);
     const stats = await lstat(absolute);
-    return !stats.isSymbolicLink() && stats.isFile() && stats.size === head.size && stats.mtimeMs === head.mtime_ms
+    const described = !stats.isSymbolicLink() && stats.isFile() && stats.size === head.size && stats.mtimeMs === head.mtime_ms
       && await realpath(absolute) === absolute;
-  } catch { return false; }
+    if (!described) return 'unknown';
+    return head.source_digest === displaySourceDigest(source) ? 'same' : 'other';
+  } catch { return 'unknown'; }
 }
 
 async function publishDisplayCheckpointHead(repoRoot, source) {
@@ -207,9 +209,10 @@ async function publishDisplayCheckpoint(repoRoot, { verified_at: verifiedAt, sou
   const root = await canonicalRepoRoot(repoRoot);
   await ensureGeneratedDirectory(root, DISPLAY_CHECKPOINT_REF);
   // s5: the store is serialized once (37.8 MB on bellteam): the digest covers the object without checkpoint_digest, the file adds it last.
-  const body = JSON.stringify({ schema: DISPLAY_CHECKPOINT_SCHEMA, verified_at: verifiedAt, source, store });
-  const digest = sha256Bytes(Buffer.from(body, 'utf8'));
-  await atomicWrite(path.resolve(root, DISPLAY_CHECKPOINT_REF), Buffer.from(`${body.slice(0, -1)},"checkpoint_digest":"${digest}"}`, 'utf8'));
+  const body = Buffer.from(JSON.stringify({ schema: DISPLAY_CHECKPOINT_SCHEMA, verified_at: verifiedAt, source, store }), 'utf8');
+  const digest = sha256Bytes(body);
+  await atomicWrite(path.resolve(root, DISPLAY_CHECKPOINT_REF),
+    Buffer.concat([body.subarray(0, -1), Buffer.from(`,"checkpoint_digest":"${digest}"}`, 'utf8')]));
 }
 
 async function readRawDisplayMembers(repoRoot, manifest) {
@@ -295,8 +298,9 @@ export async function readTodoStoreForDisplay({ repoRoot = process.cwd(), now } 
     const store = displayStoreView(strict);
     const source = await verifiedDisplaySource(root, strict);
     try {
-      if (!await displayCheckpointHeadMatches(root, source)) {
-        const retained = await readDisplayCheckpoint(root, source.project_id);
+      const head = await displayCheckpointHead(root, source);
+      if (head !== 'same') {
+        const retained = head === 'other' ? null : await readDisplayCheckpoint(root, source.project_id);
         if (JSON.stringify(retained?.source) !== JSON.stringify(source)) {
           await publishDisplayCheckpoint(root, { verified_at: verifiedAt, source, store });
         }

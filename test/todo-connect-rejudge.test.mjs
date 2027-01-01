@@ -93,6 +93,23 @@ test('waiters: the target chart lists who waits on it, with the judgment; show, 
   assert.deepEqual([unread.tasks, unread.unread.map(({ project_id: id }) => id)], [[], ['beta']]);
 });
 
+test('waiters --open leaves an archived target out without the archive index; the full list still reads it', async (context) => {
+  const { ok, root } = await charts(context);
+  const states = (...flags) => ok('alpha', ['todo', 'waiters', ...flags, '--json']).tasks
+    .flatMap(({ waiters }) => waiters.map(({ state, state_reason: reason }) => [state, reason ?? null]));
+  // a second open plan, so the finished one is not the chart's last group (which stays)
+  await writeFile(path.join(root, 'alpha', 'z.json'), JSON.stringify({ schema: 'lattice.plan_create_input.v5', plan_key: 'z',
+    phases: [{ phase_id: 'p', title: 'phase' }], hard_dependencies: [],
+    tasks: [{ task_id: 'Z', title: 'Z', phase_id: 'p', lane: 'bot-c', kind: 'task', design_memo: 'NO_PLAN' }] }));
+  ok('alpha', ['plan', 'create', '--input', 'z.json']);
+  ok('alpha', ['todo', 'start', '--plan', 'a', '--task', 'P']);
+  ok('alpha', ['todo', 'done', '--plan', 'a', '--task', 'P', '--message', 'merged']);
+  ok('alpha', ['todo', 'phase', 'close-unaudited', '--plan', 'a', '--phase', 'p', '--reason', 'no audit needed']);
+  assert.deepEqual([states('--open'), states()], [[], [['settled', 'target_done']]]);
+  await writeFile(path.join(root, 'alpha', '.lattice', 'todo', 'archive', 'index.json'), '{');
+  assert.deepEqual([states('--open'), states()], [[], [['open', 'chart_unreadable']]]);
+});
+
 const display = (read) => read.waiters.map(({ plan_key: k, task_id: t, waiters }) => [k, t, waiters]);
 
 test('K2: the waiting chart token moves when its target changes; the target chart token moves when a waiter appears or goes', async (context) => {

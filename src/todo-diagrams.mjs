@@ -5,8 +5,8 @@ import { projectTodoCrossPlanDependencies, projectTodoTaskDiagrams } from './tod
 
 const OPEN = new Set(['pending', 'in-progress', 'blocked']);
 
-/** `Map<task_id, [upstream task_id]>`: hard dependencies, joins and the plan's own live ledger edges. */
-function upstreamEdges(member, members) {
+/** `Map<task_id, [upstream task_id]>`: hard dependencies, joins and the plan's own live ledger edges (from `ledger`). */
+function upstreamEdges(member, ledger) {
   const planKey = member.plan.plan_key;
   const parents = new Map(member.plan.tasks.map(({ task_id: id }) => [id, []]));
   const add = (from, to) => {
@@ -15,7 +15,7 @@ function upstreamEdges(member, members) {
   };
   for (const { from, to } of member.plan.hard_dependencies ?? []) add(from, to);
   for (const { after, before } of member.plan.joins ?? []) for (const from of after) add(from, before);
-  for (const { from, to, resolution } of projectTodoCrossPlanDependencies(members)) {
+  for (const { from, to, resolution } of ledger) {
     if (resolution?.kind !== 'removed') add(from, to);
   }
   return parents;
@@ -35,10 +35,11 @@ function ancestorsOf(parents, taskId) {
 
 /**
  * One plan's diagram facts. `branching` false = the plan takes no light revision, so no task counts as branched.
+ * `ledger` = `projectTodoCrossPlanDependencies` of the chart; a caller that asks for many plans computes it once.
  * `of(taskId)` → `{recorded, sources, gaps, branched, drawing, parallel}` (`parallel`: the tasks that branch it).
  */
-export function projectTaskDiagrams({ member, members = [member], branching = true }) {
-  const parents = upstreamEdges(member, members);
+export function projectTaskDiagrams({ member, members = [member], ledger = projectTodoCrossPlanDependencies(members), branching = true }) {
+  const parents = upstreamEdges(member, ledger);
   const { records, marks } = projectTodoTaskDiagrams(member.plan_scoped?.events);
   const status = new Map((member.tasks ?? []).map(({ task_id: id, status: value }) => [id, value]));
   const ancestors = new Map([...parents.keys()].map((id) => [id, ancestorsOf(parents, id)]));
@@ -69,8 +70,8 @@ export function projectTaskDiagrams({ member, members = [member], branching = tr
 }
 
 /** The `member.diagrams` rows of the display read: the open tasks only. */
-export function displayDiagrams({ member, members, branching }) {
-  const facts = projectTaskDiagrams({ member, members, branching });
+export function displayDiagrams({ member, ledger, branching }) {
+  const facts = projectTaskDiagrams({ member, ledger, branching });
   return member.plan.tasks.filter(({ task_id: id }) => OPEN.has(facts.status.get(id))).map(({ task_id: id }) => {
     const { recorded, sources, branched, drawing } = facts.of(id);
     return { task_id: id, recorded, sources, branched, drawing };

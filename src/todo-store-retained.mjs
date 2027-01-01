@@ -334,6 +334,9 @@ export async function compactTodoVersions(options = {}) {
   return { schema: 'lattice.todo_compact_result.v1', project_id: manifest.project_id, plans, more: budget.more };
 }
 
+const COORDINATION_CACHE_DIRECTORY = '.lattice/generated/store-inherited-coordination';
+const COORDINATION_CACHE_SCHEMA = 'lattice.todo_inherited_coordination_cache.v1';
+
 async function retainedVersionNames(repoRoot, base, activePlan) {
   let names = [];
   try { names = await readdir(path.resolve(repoRoot, base)); } catch { /* no retained versions */ }
@@ -352,16 +355,14 @@ export async function retainedPlanVersions(repoRoot, activePlan) {
 }
 
 /**
- * a35: the coordination declaration belongs to the plan, not to one version (ADR 0160 Decision 2).
- * A revision does not copy the declaration into the new plan-scoped chain, so a version that has not declared its own reads the
- * newest declaration along its retained predecessors. Read only: nothing is copied into the new chain.
- * An unreadable predecessor ends the walk as undeclared, which is what the version showed before a35.
+ * The plan's retained versions by plan digest, opened one at a time and only as far as a walk asks. `previousVersion` (the
+ * direct predecessor's folder, when the caller's revision names it) is tried first, so a walk that ends at a cached
+ * predecessor opens that one version however many the plan holds.
  */
-export async function inheritedTodoCoordination(repoRoot, plan) {
-  if (!plan.predecessor_plan_digest) return null;
-  // perf-store: versions are read lazily, only until the walk finds the predecessor it needs.
-  const base = await todoPlanFolderRef(repoRoot, plan.plan_key);
-  const names = await retainedVersionNames(repoRoot, base, plan);
+async function retainedVersionFinder(repoRoot, activePlan, previousVersion = null) {
+  const base = await todoPlanFolderRef(repoRoot, activePlan.plan_key);
+  const names = (await retainedVersionNames(repoRoot, base, activePlan))
+    .sort((left, right) => (right === previousVersion) - (left === previousVersion));
   const byDigest = new Map();
   let scanned = 0;
   const find = async (digest) => {
@@ -372,15 +373,41 @@ export async function inheritedTodoCoordination(repoRoot, plan) {
     }
     return byDigest.get(digest);
   };
-  for (let digest = plan.predecessor_plan_digest, steps = 0; digest && steps < names.length; steps += 1) {
-    const predecessor = await find(digest);
+  return { size: names.length, find };
+}
+
+/**
+ * a35: the coordination declaration belongs to the plan, not to one version (ADR 0160 Decision 2).
+ * A revision does not copy the declaration into the new plan-scoped chain, so a version that has not declared its own reads the
+ * newest declaration along its retained predecessors. Read only: nothing is copied into the new chain.
+ * An unreadable predecessor ends the walk as undeclared, which is what the version showed before a35.
+ * A complete walk (a declaration found, or the first version reached) is kept in the derived
+ * `.lattice/generated/store-inherited-coordination/<plan_key>.json` under the predecessor it started from (superseded versions
+ * no longer change), so later reads open no version, and a read after further revisions stops at that predecessor.
+ * Not written when `persist` is false; an interrupted walk is never written.
+ */
+export async function inheritedTodoCoordination(repoRoot, plan, { previousVersion = null, persist = true } = {}) {
+  const head = plan.predecessor_plan_digest;
+  if (!head) return null;
+  const cached = await readDerivedPlanCache(repoRoot, COORDINATION_CACHE_DIRECTORY, COORDINATION_CACHE_SCHEMA, plan.plan_key);
+  if (cached?.head_plan_digest === head) return cached.coordination;
+  const keep = async (coordination) => {
+    if (persist) await publishDerivedPlanCache(repoRoot, COORDINATION_CACHE_DIRECTORY, { schema: COORDINATION_CACHE_SCHEMA,
+      plan_key: plan.plan_key, head_plan_digest: head, coordination }).catch(() => {}); // derived: a lost write is a later walk
+    return coordination;
+  };
+  const versions = await retainedVersionFinder(repoRoot, plan, previousVersion);
+  for (let digest = head, steps = 0; digest && steps < versions.size; steps += 1) {
+    if (cached?.head_plan_digest === digest) return keep(cached.coordination);
+    const predecessor = await versions.find(digest);
     if (predecessor === undefined) return null;
     const declared = await memoByFileIdentity([path.resolve(repoRoot, planScopedJournalRef(predecessor.journalRef))],
       () => readPlanScopedJournal(repoRoot, predecessor.journalRef, { verify: false })
         .then((chain) => projectTodoCoordination(chain.events), () => undefined), 'read');
     if (declared === undefined) return null;
-    if (declared !== null) return declared;
+    if (declared !== null) return keep(declared);
     digest = predecessor.plan.predecessor_plan_digest;
+    if (!digest) return keep(null);
   }
   return null;
 }
@@ -510,7 +537,7 @@ export async function readTodoTaskAdded({ repoRoot = process.cwd(), member }) {
     }
     let complete = false;
     try {
-      let byDigest = null;
+      let versions = null;
       let open = new Map(plan.tasks.map(({ task_id: id }) => [id, [id]]));
       for (let steps = 0; ; steps += 1) {
         const from = new Map();
@@ -527,9 +554,9 @@ export async function readTodoTaskAdded({ repoRoot = process.cwd(), member }) {
           break;
         }
         if (open.size === 0) { complete = true; break; }
-        byDigest ??= await retainedPlanVersions(root, plan);
-        const predecessor = byDigest.get(genesis.predecessor);
-        const prior = predecessor === undefined || steps > byDigest.size ? null : await readRetainedGenesis(root, predecessor.journalRef);
+        versions ??= await retainedVersionFinder(root, plan, member.revision?.predecessor?.plan_version);
+        const predecessor = await versions.find(genesis.predecessor);
+        const prior = predecessor === undefined || steps > versions.size ? null : await readRetainedGenesis(root, predecessor.journalRef);
         if (prior === null) break;
         genesis = prior;
         if (prior.predecessor === null) { created([...open.values()].flat()); complete = true; break; } // the first version: its tasks came with plan create, by its creator
