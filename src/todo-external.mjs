@@ -18,13 +18,13 @@ export function externalTodoDependencies(store) {
 }
 
 /** The other chart's Store, or a reason it cannot be read: `{store}` | `{reason, path}`. Never throws. */
-async function readChart(env, projectId) {
+async function readChart(env, projectId, planKeys) {
   const root = env?.[TODO_CHARTS_ROOT_ENV];
   if (typeof root !== 'string' || root === '') return { reason: 'charts_root_unset', path: null };
   // project ids are identifiers (no separators), so the join stays inside the root.
   const chartPath = path.join(path.resolve(root), projectId);
   try {
-    const store = await readTodoStoreReadOnly({ repoRoot: chartPath });
+    const store = await readTodoStoreReadOnly({ repoRoot: chartPath, planKeys });
     // A chart that says it is another project is the wrong target, not this one.
     return store.project_id === projectId ? { store } : { reason: 'chart_unreadable', path: chartPath };
   } catch {
@@ -62,10 +62,13 @@ function taskTrigger(member, taskId) {
  */
 export async function readTodoExternalTasks(store, env) {
   const dependencies = externalTodoDependencies(store);
-  const charts = new Map();
+  const planKeys = new Map();
   for (const { from } of dependencies) {
-    if (!charts.has(from.project_id)) charts.set(from.project_id, await readChart(env, from.project_id));
+    planKeys.set(from.project_id, (planKeys.get(from.project_id) ?? new Set()).add(from.plan_key));
   }
+  // Only the plans asked for: the other chart can be large.
+  const charts = new Map();
+  for (const [projectId, keys] of planKeys) charts.set(projectId, await readChart(env, projectId, keys));
   const tasks = new Map();
   const findings = [];
   const archives = new Map();

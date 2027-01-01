@@ -8,7 +8,7 @@ import { chartIds } from './chart-cli.mjs';
 import { TODO_CHARTS_ROOT_ENV } from './todo-external.mjs';
 import { readTodoArchiveLookup } from './todo-archive-lookup.mjs';
 import { judgeTaskConnection } from './todo-store-view.mjs';
-import { readTodoOutgoingConnections } from './todo-store.mjs';
+import { assertTodoPlanNotArchived, readTodoOutgoingConnections } from './todo-store.mjs';
 import { linkNeighborhood } from './todo-wait-graph.mjs';
 
 const byText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
@@ -17,9 +17,10 @@ const byText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
  * `{waiters: Map<'plan\0task', waiter[]>, unread: [{project_id, reason}]}` for every task of `store` that another chart
  * waits on. A waiter: `{project_id, plan_key, task_id, kind: 'task', state, state_reason?, reason, since, event_digest}`
  * (project/plan/task name the WAITING task; `state` is the 接続's judgment against the target now). An unreadable chart
- * is named in `unread`, never read as "no waiters".
+ * is named in `unread`, never read as "no waiters". `open`: the caller keeps only waiting ones, so targets in archived
+ * plans are left out.
  */
-export async function listTodoConnectionWaiters(store, env, { repoRoot = null } = {}) {
+export async function listTodoConnectionWaiters(store, env, { repoRoot = null, open = false } = {}) {
   const root = env?.[TODO_CHARTS_ROOT_ENV];
   const waiters = new Map();
   // No charts root = a single chart: there is no other chart to wait from (not an unread chart).
@@ -28,7 +29,16 @@ export async function listTodoConnectionWaiters(store, env, { repoRoot = null } 
   const states = new Map(store.members.flatMap((member) => member.tasks.map((task) => [
     `${member.plan.plan_key}\0${task.task_id}`, task])));
   // A target that is not in the working store may be archived (index only).
-  const own = await readTodoArchiveLookup(repoRoot ?? path.join(path.resolve(root), store.project_id));
+  const ownRoot = repoRoot ?? path.join(path.resolve(root), store.project_id);
+  let index = null;
+  const own = async () => (index ??= await readTodoArchiveLookup(ownRoot));
+  // An archived plan is finished, so nothing waits on it: its folder record answers without parsing the whole index.
+  const archivedPlans = new Map();
+  const isArchived = async (planKey) => {
+    if (!archivedPlans.has(planKey)) archivedPlans.set(planKey, await assertTodoPlanNotArchived({ repoRoot: ownRoot, planKey })
+      .then(() => false, (error) => error?.code === 'PLAN_ARCHIVED'));
+    return archivedPlans.get(planKey);
+  };
   const all = await chartIds(path.resolve(root));
   // Only the charts the wait-graph index names as linked to this one (plus any it cannot vouch for) can hold a waiter.
   const near = await linkNeighborhood({ env, projectIds: [store.project_id], chartIds: all, withTargets: false });
@@ -50,9 +60,10 @@ export async function listTodoConnectionWaiters(store, env, { repoRoot = null } 
       if (edge.from.project_id !== store.project_id) continue;
       const target = states.get(`${edge.from.plan_key}\0${edge.from.task_id}`);
       const key = `${edge.from.plan_key}\0${edge.from.task_id}`;
-      const source = target ?? own.task(edge.from.plan_key, edge.from.task_id);
+      if (open && target === undefined && await isArchived(edge.from.plan_key)) continue;
+      const source = target ?? (await own()).task(edge.from.plan_key, edge.from.task_id);
       const { state, state_reason: stateReason } = judgeTaskConnection(source !== null && source !== undefined
-        ? { status: source.status } : own.unread ? { status: null, reason: 'chart_unreadable' } : { status: null, missing: true });
+        ? { status: source.status } : (await own()).unread ? { status: null, reason: 'chart_unreadable' } : { status: null, missing: true });
       waiters.set(key, [...(waiters.get(key) ?? []), {
         project_id: edge.to.project_id, plan_key: edge.to.plan_key, task_id: edge.to.task_id, kind: 'task', state,
         ...(stateReason === undefined ? {} : { state_reason: stateReason }),

@@ -6,7 +6,7 @@ import { projectTodoStatus } from './todo-status.mjs';
 import { withTodoPriorityWaits } from './todo-notices.mjs';
 import { readTodoExternalTasks, withTodoExternalTasks } from './todo-external.mjs';
 import { projectTodoTrees } from './todo-trees.mjs';
-import { closedDisplayHistory, compactDisplayStore, decodeHistoryCursor, openDisplayResult } from './todo-store-view.mjs';
+import { closedDisplayHistory, compactDisplayStore, decodeHistoryCursor, openDisplayResult, projectTodoCrossPlanDependencies } from './todo-store-view.mjs';
 import { splitLabels } from './todo-split-labels.mjs';
 import { TODO_FLAG_SPECS } from './todo-cli-flags.mjs';
 import { waitersFields } from './todo-cli-waiters.mjs';
@@ -44,9 +44,9 @@ export async function displayRead(repoRoot, env, { compact = false, open = false
 /** todo diagrams: `member.diagrams` for the open tasks of each verified member (a raw unverified one has no journal). */
 async function withDiagrams(store) {
   const { lightRevisionExpresses } = await import('./plan-revise.mjs'); // dynamic: plan-revise reads through this module
-  const verified = store.members.filter((member) => member.journal !== undefined);
+  const ledger = projectTodoCrossPlanDependencies(store.members.filter((member) => member.journal !== undefined));
   return { ...store, members: store.members.map((member) => (member.journal === undefined ? member
-    : { ...member, diagrams: displayDiagrams({ member, members: verified, branching: lightRevisionExpresses(member) }) })) };
+    : { ...member, diagrams: displayDiagrams({ member, ledger, branching: lightRevisionExpresses(member) }) })) };
 }
 
 async function archiveSummary(repoRoot) {
