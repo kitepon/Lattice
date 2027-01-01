@@ -3,7 +3,7 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFile, lstat, mkdir, open, readdir, readFile, readlink, rm } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, open, readdir, readFile, readlink, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import { promisify } from 'node:util';
@@ -237,7 +237,10 @@ export async function enterAddressedChart({ env, argv, cwd, draftInput = null })
     }
     stat = await lstat(dir);
     if (created !== null) {
-      try { await runGit(['init', '--quiet'], { cwd: dir }); } catch (error) {
+      try {
+        await runGit(['init', '--quiet'], { cwd: dir });
+        await ensureChartFirstCommit({ env, repoRoot: dir });
+      } catch (error) {
         await rm(dir, { recursive: true, force: true });
         throw error;
       }
@@ -254,6 +257,42 @@ export async function enterAddressedChart({ env, argv, cwd, draftInput = null })
   const absolute = argv.map((word, index) => (FILE_FLAGS.has(argv[index - 1]) && !word.startsWith('--')
     && !path.isAbsolute(word) ? path.resolve(cwd, word) : word));
   return { dir, created, argv: absolute };
+}
+
+/** The one empty commit every addressed chart starts from: its id is fixed, so sync can read it as "no commit". */
+export const CHART_FIRST_COMMIT = '2d6f1d2866b147de524522cf762b142a1309dbe1';
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const FIRST_COMMIT_ENV = Object.fromEntries(['AUTHOR', 'COMMITTER'].flatMap((role) => [
+  [`GIT_${role}_NAME`, 'Lattice'], [`GIT_${role}_EMAIL`, 'lattice@localhost'], [`GIT_${role}_DATE`, '2000-01-01T00:00:00Z']]));
+
+/** From the files alone, so a chart with a commit costs no git process; false = ask git. */
+async function namesACommit(dir) {
+  const read = (name) => readFile(path.join(dir, '.git', name), 'utf8').catch(() => '');
+  const head = (await read('HEAD')).trim();
+  if (!head.startsWith('ref: ')) return /^[0-9a-f]{40}$/u.test(head);
+  const ref = head.slice('ref: '.length);
+  return (await read(ref)) !== '' || (await read('packed-refs')).split('\n').some((line) => line.endsWith(` ${ref}`));
+}
+
+/**
+ * dfd-charts-read "A chart's first commit": an addressed chart whose HEAD is unborn gets the fixed empty commit, because
+ * independence records are bound to a base commit. A repository that is not addressed is never written.
+ */
+export async function ensureChartFirstCommit({ env, repoRoot }) {
+  const root = env[TODO_CHARTS_ROOT_ENV];
+  const id = env[PROJECT_ID_ENV];
+  if (!root || !id || !isChartId(id)) return;
+  const dir = await realpath(path.join(path.resolve(root), id)).catch(() => null);
+  if (dir === null || dir !== await realpath(repoRoot) || await namesACommit(dir)) return;
+  const git = async (args) => (await runGit([...DURABLE_GIT, '-c', 'core.hooksPath=/dev/null', '-c', 'i18n.commitEncoding=utf-8', ...args],
+    { cwd: dir, env: { ...process.env, ...FIRST_COMMIT_ENV } })).stdout.trim();
+  const born = () => git(['rev-parse', '--verify', '--quiet', 'HEAD']).then(() => true, () => false);
+  if (await born()) return;
+  const commit = await git(['commit-tree', EMPTY_TREE, '-m', 'chart: first commit']);
+  // The zero old value: a commit made at the same moment is never replaced.
+  try { await git(['update-ref', 'HEAD', commit, '0'.repeat(40)]); } catch (error) {
+    if (!await born()) throw error;
+  }
 }
 
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -501,6 +540,8 @@ async function chartRepoSync({ cwd, env }) {
   const optional = (args) => git('git', args).then((output) => output || null, () => null);
   const holds = (args) => git('git', args).then(() => true, () => false);
   const commitOf = (ref) => optional(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  // The chart's own first commit holds nothing of the repository: sync reads it as an unborn HEAD.
+  const headCommit = () => commitOf('HEAD').then((commit) => (commit === CHART_FIRST_COMMIT ? null : commit));
   const saveAccepted = async (tip) => {
     if (meta.repo.accepted_tip !== tip) await writeTodoChartMeta({ repoRoot: dir, patch: { repo: { url, branch, accepted_tip: tip } } });
   };
@@ -533,7 +574,7 @@ async function chartRepoSync({ cwd, env }) {
     }
     if (marker !== null) {
       if (lock !== null) return result('failed', { failure: { step: 'lock', message: `${lock} exists` } });
-      const head = await commitOf('HEAD');
+      const head = await headCommit();
       // Finished (M = accepted) or HEAD moved by someone else: the marker says nothing any more.
       if (marker === accepted || ![null, accepted, marker].includes(head)) {
         await git('checkout', ['update-ref', '-d', CHECKOUT_MARKER]);
@@ -555,7 +596,7 @@ async function chartRepoSync({ cwd, env }) {
     for (const key of ['remote.origin.promisor', 'remote.origin.partialclonefilter', 'extensions.partialclone']) {
       await optional(['config', '--unset-all', key]);
     }
-    const head = await commitOf('HEAD');
+    const head = await headCommit();
     await sweepStaleTmpPacks(dir);
     await git('fetch', ['fetch', '--quiet', ...(head === null ? ['--depth=1'] : []), '--no-tags', url, branch],
       { timeout: FETCH_LIMIT_MS, killSignal: 'SIGTERM' });

@@ -106,7 +106,7 @@ test('one finding of each code, each unjudged reason, and each finding gone afte
     fixed.connections.push({ from, to, kind: 'calls' });
   }
   fixed.connections.push({ from: 'a', to: 'b.api', kind: 'wire', caller: ['a/net.mjs'], callee: ['b/impl.mjs#helper'] });
-  await writeFile(path.join(repo, 'a/load.mjs'), "export const machine = 'idle.machine.json';\n");
+  await writeFile(path.join(repo, 'a/load.mjs'), "import machine from './idle.machine.json' with { type: 'json' };\nexport default machine;\n");
   git('add', '-A'); git('commit', '-qm', 'load');
   const second = await run(fixed);
   assert.equal(second.index, 'synced');
@@ -154,13 +154,53 @@ test('an empty end of a wire is anchor_not_found, and a bad model names the plac
   await assert.rejects(run(bad), (error) => error.code === 'DIAGRAM_MODEL_INVALID' && error.detail.pointer === '/connections/0/to');
 });
 
-test('each machine is named on its own: by another file, also inside a longer name, never by itself', async (t) => {
+test('each machine is named on its own: a longer name loads only itself, and never by itself', async (t) => {
   const { repo, git, run } = await fixture(t);
-  await writeFile(path.join(repo, 'a/load.mjs'), "export const file = 'x-idle.machine.json';\n");
+  await writeFile(path.join(repo, 'a/load.mjs'), "export const file = new URL('./x-idle.machine.json', import.meta.url);\n");
   await writeFile(path.join(repo, 'a/lone.machine.json'), '{ "id": "lone.machine.json" }\n');
   git('add', '-A');
   const value = model();
   value.machines = ['idle', 'x-idle', 'lone'].map((id) => ({ id, module: 'a', file: `a/${id}.machine.json` }));
   const result = await run(value);
-  assert.deepEqual(codes(result).filter((c) => c.startsWith('machine_not_loaded')), ['machine_not_loaded lone']);
+  assert.deepEqual(codes(result).filter((c) => c.startsWith('machine_not_loaded')), ['machine_not_loaded idle', 'machine_not_loaded lone']);
+});
+
+test('a machine is loaded only by program code, each language in its own way', async (t) => {
+  const { repo, git, run } = await fixture(t);
+  const name = (id) => `${id}.machine.json`;
+  const files = {
+    // Loads.
+    'b/load.ts': "import m from '../a/js.machine.json';\n",
+    'a/load.py': 'OPEN = here / "py.machine.json"\n',
+    'a/load.sh': 'next "$here/sh.machine.json"\n',
+    'a/Load.cs': 'var x = Machines.Load("cs");\n',
+    'a/Load.swift': 'let x = Runner("swift.machine.json")\n',
+    // Not loads.
+    'a/module.json': JSON.stringify({ machines: [name('listed')] }),
+    'a/comment.mjs': "// import m from './comment.machine.json';\n/* './comment.machine.json' */\n",
+    'a/pack.py': 'FILES = ["a/packed.machine.json"]\n',
+    'a/bare.mjs': "export const label = 'bare.machine.json';\n",
+    'a/Bare.cs': 'var label = "cs-bare";\n',
+    'b/load.py': 'OPEN = "other.machine.json"\n',
+    'a/list.py': 'FILES = root.rglob(f"{name}.machine.json")\n',
+    'b/Load.cs': 'var x = Machines.Load("other");\n',
+    // Not certain.
+    'a/joined.mjs': "export const file = join(root, 'joined.machine.json');\n",
+    'b/built.mjs': 'export const file = (id) => `../a/built/${id}.machine.json`;\n',
+  };
+  const ids = ['js', 'py', 'sh', 'cs', 'swift', 'listed', 'comment', 'packed', 'bare', 'cs-bare', 'other', 'joined'];
+  const machines = [...ids.map((id) => `a/${name(id)}`), 'a/built/run.machine.json', 'free/lost.machine.json'];
+  for (const file of [...machines, ...Object.keys(files)]) {
+    await mkdir(path.dirname(path.join(repo, file)), { recursive: true });
+    await writeFile(path.join(repo, file), files[file] ?? '{}\n');
+  }
+  git('add', '-A');
+  const value = model();
+  value.machines = machines.map((file) => ({ id: path.posix.basename(file, '.machine.json'), module: 'a', file }));
+  const result = await run(value);
+  assert.deepEqual(codes(result).filter((c) => c.startsWith('machine_not_loaded')),
+    ['bare', 'comment', 'cs-bare', 'listed', 'other', 'packed'].map((id) => `machine_not_loaded ${id}`));
+  const doubted = result.unjudged.flatMap((u) => u.examples.filter((e) => e.includes('.machine.json')).map((e) => `${u.reason} ${e}`)).sort();
+  assert.deepEqual(doubted, ['computed_import a/built/run.machine.json (b/built.mjs)',
+    'computed_import a/joined.machine.json (a/joined.mjs)', 'no_owner free/lost.machine.json']);
 });

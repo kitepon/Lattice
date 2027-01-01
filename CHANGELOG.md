@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.142.6 — 2027-01-02
+
+Overlap between tasks is judged on every chart, and `diagrams compare` finds state machine files that no code loads. No Store schema, command or result key change.
+
+- **Fix, charts without a commit:** a chart made by Lattice had no git commit, so a declaration was never compiled, `todo start` answered `declared_unobserved` and `todo independence` failed with `INDEPENDENCE_BASE_UNRESOLVED`. A chart addressed by `LATTICE_CHARTS_ROOT` and `LATTICE_PROJECT_ID` now holds one fixed empty first commit. A new chart gets it when it is made, an existing one at its next `todo start` or `todo independence` command. Commands that only read do not write it, `chart repo sync` treats it like no commit, and a repository that is not such a chart gets none ([dfd-charts-read.md](docs/architecture/dfd-charts-read.md#a-charts-first-commit-own-chart-first-commit-2027-01-01)).
+- **What that changes:** on a plan in mode `enforced`, such a chart now refuses a start that overlaps with an active task. Until now it let every declared task start, because nothing was judged.
+- **Fix, `diagrams compare`:** `machine_not_loaded` counted every file that contains the name of the machine, also a `module.json`, a packing list or a comment, so it could not appear where every machine is listed. Only program code that loads the file counts now. Where a path is put together at run time, the machine is listed under `unjudged` ([dfd-diagrams-compare.md](docs/architecture/dfd-diagrams-compare.md#loading-a-machine)).
+- **Measured** on BellTeam with 200 machines: 0 findings on the unchanged code, exactly one after one load was removed, and all 200 after every load was removed. The time did not change measurably.
+
 ## 0.142.5 — 2027-01-02
 
 An audit notice about tasks that declare the same result is sent once ([dfd-finding-handoff.md](docs/architecture/dfd-finding-handoff.md#one-audit-notice-per-task-and-finding)). No Store schema, command or result key change.

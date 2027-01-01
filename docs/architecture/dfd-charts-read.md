@@ -67,6 +67,51 @@ silently:
 | K7 `lattice chart repo bind --url <url> --branch <branch>` | K8 chart | records the binding in `.lattice/chart.json` (`repo: {url, branch, accepted_tip}`) | Invalid url/branch: refused with next_action |
 | K7 `lattice chart repo sync --json` | binding, chart work tree | depth-1 fetch only while the chart has no HEAD, later fetches without `--depth`; fast-forward only from `accepted_tip`, never reset or force (the one forced checkout finishes our own cut-off one, [across a power cut](#k7-sync-survives-a-power-cut-chart-repo-sync-power-loss-2026-12-30)); then `sensor sync` (or `init` the first time); `{schema: lattice.chart_repo_result.v1, project_id, status: current/synced/dirty/diverged/failed, tip, accepted_tip, sensor}` | `dirty` (a real tracked edit) / `diverged`: nothing moved, status says which; the one exit from `dirty` is the interrupted own checkout (see the sync row of the binding table); `failed`: the step and its message; the next sync retries |
 
+## A chart's first commit (own-chart-first-commit, 2027-01-01)
+
+Independence records are bound to a base commit (`base_sha` = `HEAD`). A chart made by `git init` alone had none, so a
+declaration was never compiled. An addressed chart (`LATTICE_CHARTS_ROOT` and `LATTICE_PROJECT_ID` set, command root =
+`<root>/<id>`) therefore holds one fixed empty commit: empty tree, fixed author, committer, date and message, so its id
+(`CHART_FIRST_COMMIT`) is the same on every host. `commit-tree` does not sign and hooks are off; `update-ref` names
+the zero old value, so a commit made at the same moment stays. A repository that is not addressed gets no commit.
+
+### Function
+
+```mermaid
+flowchart TD
+  create["enterAddressedChart: new chart"] --> init["git init"] --> first["ensureChartFirstCommit"]
+  judge["todo start / todo independence ..."] --> first
+  first --> addressed{"addressed chart?"}
+  addressed -- no --> keep["nothing written"]
+  addressed -- yes --> born{".git files name a commit?"}
+  born -- yes, no git process --> keep
+  born -- no --> write["commit-tree + update-ref HEAD from zero"]
+  sync["chartRepoSync"] --> read["HEAD = CHART_FIRST_COMMIT is read as unborn"]
+```
+
+### Data flow
+
+```mermaid
+flowchart LR
+  env["LATTICE_CHARTS_ROOT, LATTICE_PROJECT_ID"] --> ensure["ensureChartFirstCommit"]
+  git[".git/HEAD, refs, packed-refs"] --> ensure
+  ensure -- fixed commit --> git
+  git -- base_sha --> record["independence record"]
+  git -- "head (the fixed commit = none)" --> sync["chart repo sync: depth 1, checkout -B"]
+```
+
+Commands that only read (`list`, `show`, `status`, `display read`) never call it.
+
+### State
+
+| State | Event | Next State |
+|---|---|---|
+| addressed chart, HEAD unborn | `todo start`, `todo independence ...` | first commit |
+| (none) | the chart is created | first commit |
+| first commit | `chart repo sync` | repository tip (as from unborn: depth 1, never `diverged`) |
+| any other commit | any | unchanged |
+| not addressed, HEAD unborn | any | unborn (`declared_unobserved`) |
+
 ## K7 sync survives a power cut (chart-repo-sync-power-loss, 2026-12-30)
 
 Cause: git's default `core.fsync` leaves out loose objects, checked-out files are never fsynced, and `runGit` set
@@ -142,7 +187,7 @@ whole); `initializeAuthoredTodoStore({..., chartCreator})` stamps the creator ri
 |---|---|---|
 | `enterAddressedChart({env, argv, cwd})` | `src/chart-cli.mjs`, called by `bin/lattice.mjs` before dispatch | K8: both env vars set → `process.chdir(<root>/<id>)`; every command except help, `--version`, `charts` and the other cwd-free groups. Relative `--input` / `--plan-input` / `--review` values are resolved against the caller's cwd first. K5: `plan create --input` and `chart set` on a missing dir `mkdir` (0700) + `git init`; the bin removes that dir when the command exits non-zero (shortcut: an escaped exception skips the removal; every branch returns a typed exit). Refusals (exit 1, `cli_error.v2`): `CHART_PATH_INVALID` (id not a plain name, or a link / non-directory: writes outside the root), `CHART_NOT_FOUND {project_id, path, next_action}` for any other command on a missing chart (protection: running on the caller's cwd is the wrong chart; self-exit: `chart set` or `plan create` creates it) |
 | `listCharts(env)` / `chartSources(env, ids)` | `src/chart-cli.mjs` | K1/K2 as above; `source` = sha256 of `[display source, chart meta]`; a meta or display-source failure = `source: null` + finding `{project_id, reason}` (K1); K2 has no findings field, so an unreadable chart is `null` there too |
-| `runChartCli({argv, cwd, env, stdout, stderr, created})` | `src/chart-cli.mjs`, `bin/lattice.mjs` `charts`/`chart` branch | K4 `chart set`: `created_by` patch = `--created-by`, else `LATTICE_SEAT_ID` only when K5 created the chart in this run (an existing chart with no creator is not claimed by whoever renames it). `project_id` in results = `LATTICE_PROJECT_ID`, else the repo directory name. K7 `chart repo bind` result: `{schema: lattice.chart_repo_result.v1, project_id, status: 'bound', repo, unchanged}`; invalid url/branch = `CHART_REPO_INVALID {field, rule, next_action}`; a new url or branch resets `accepted_tip` to null. K7 `sync`: adds `.lattice/` to `.git/info/exclude`; first the lock sweep and the checkout marker ([across a power cut](#k7-sync-survives-a-power-cut-chart-repo-sync-power-loss-2026-12-30)); `dirty` (tracked edits) before any fetch, except the interrupted own checkout: HEAD = `accepted_tip`, `FETCH_HEAD` (recorded by the sync that was interrupted) descends from HEAD, and the index and the work tree both equal `FETCH_HEAD`'s tree, so the "edits" are that tip itself; the sync then sets the marker to `FETCH_HEAD`, finishes it like any cut-off checkout and continues (any other tracked change stays `dirty`, nothing moved); unsets promisor config; baseline = `accepted_tip`, else (charts moved before 0.101.0) `refs/remotes/origin/<branch>`; `git fetch --no-tags <url> <branch>`, with `--depth=1` only while HEAD is unborn so the previous tip stays an ancestor of the new one (origin is never touched); HEAD unborn or equal to the baseline → `checkout -B <branch> <tip>`, any other HEAD ≠ tip → `diverged`; new tip saved as `accepted_tip`; then `sensor sync` (`init` when it answers `LATTICE_SENSOR_NOT_INITIALIZED`) on every sync. Result adds `failure: {step, message} | null`; no binding = `failed` with step `bind` |
+| `runChartCli({argv, cwd, env, stdout, stderr, created})` | `src/chart-cli.mjs`, `bin/lattice.mjs` `charts`/`chart` branch | K4 `chart set`: `created_by` patch = `--created-by`, else `LATTICE_SEAT_ID` only when K5 created the chart in this run (an existing chart with no creator is not claimed by whoever renames it). `project_id` in results = `LATTICE_PROJECT_ID`, else the repo directory name. K7 `chart repo bind` result: `{schema: lattice.chart_repo_result.v1, project_id, status: 'bound', repo, unchanged}`; invalid url/branch = `CHART_REPO_INVALID {field, rule, next_action}`; a new url or branch resets `accepted_tip` to null. K7 `sync`: adds `.lattice/` to `.git/info/exclude`; first the lock sweep and the checkout marker ([across a power cut](#k7-sync-survives-a-power-cut-chart-repo-sync-power-loss-2026-12-30)); `dirty` (tracked edits) before any fetch, except the interrupted own checkout: HEAD = `accepted_tip`, `FETCH_HEAD` (recorded by the sync that was interrupted) descends from HEAD, and the index and the work tree both equal `FETCH_HEAD`'s tree, so the "edits" are that tip itself; the sync then sets the marker to `FETCH_HEAD`, finishes it like any cut-off checkout and continues (any other tracked change stays `dirty`, nothing moved); unsets promisor config; baseline = `accepted_tip`, else (charts moved before 0.101.0) `refs/remotes/origin/<branch>`; `git fetch --no-tags <url> <branch>`, with `--depth=1` only while HEAD is unborn (the [chart's first commit](#a-charts-first-commit-own-chart-first-commit-2027-01-01) counts as unborn here and in the marker table) so the previous tip stays an ancestor of the new one (origin is never touched); HEAD unborn or equal to the baseline → `checkout -B <branch> <tip>`, any other HEAD ≠ tip → `diverged`; new tip saved as `accepted_tip`; then `sensor sync` (`init` when it answers `LATTICE_SENSOR_NOT_INITIALIZED`) on every sync. Result adds `failure: {step, message} | null`; no binding = `failed` with step `bind` |
 | `runPlanCreate` | `src/project-cli.mjs` | passes `chartCreator: LATTICE_SEAT_ID || null` to `initializeAuthoredTodoStore` (Store does not read env) |
 
 ## Speed
