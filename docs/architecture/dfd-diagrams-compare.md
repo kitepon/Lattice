@@ -188,7 +188,19 @@ A project file with a condition or `Compile Remove` that the reader does not eva
 | `anchor_not_found` | an `entry`, `caller` or `callee` names a symbol or path that does not exist, with the nearest names; or a file that `tests` leaves out, and then the text says so | port or connection, anchor |
 | `anchor_wrong_owner` | it exists in a file of another module | port or connection, anchor |
 | `boundary_not_drawn` | a file opens a process or network connection (next table) and no `wire` has a `caller` in it | file |
-| `machine_not_loaded` | no tracked file names the `.machine.json` file by its file name; Markdown, `.c4`, tests and the file itself do not count | machine |
+| `machine_not_loaded` | no program file loads the `.machine.json` file ([Loading a machine](#loading-a-machine)) | machine |
+
+### Loading a machine
+
+Only program files count, without tests (`tests` of the model) and without lines that are only a comment. A `module.json`, a project file or a packing list is not a program that runs the machine.
+
+| Language | Loads the machine |
+|---|---|
+| JavaScript, TypeScript | any file with a quoted relative path ending in `.machine.json` that resolves from that file to this machine |
+| Python, shell | a file of the machine's own module that names the file name; the full repository path alone does not count |
+| C#, Swift | a file of the machine's own module with the string `"<name>.machine.json"` or `Load("<name>")`; a bare `"<name>"` does not count |
+
+Absence is not certain, so there is no finding but an `unjudged` entry, when the machine has no owner (`no_owner`, `owner_ambiguous`), when a path put together at run time may reach it (`computed_import`: in JavaScript a template, a `+` or a `join`, `resolve` or `URL` argument; in Python and shell a variable or `+` in front of the name, but not in a `glob` or `rglob` pattern, which lists files to pack; both only in the machine's module, except a template with a written relative directory), or when a JavaScript alias names it (`aliased_import`). C# and Swift strings put together at run time are not followed: `Load("<name>")` is the form that counts.
 
 - A `calls` to a port with an empty `entry` (a module that has not moved, or an external one) gives no `connection_not_in_code`: it is `unjudged` (`port_without_entry`). It also draws no use, so the `connection_not_drawn` of that pair stays until the target's owner writes the `entry`.
 - The source file is not in the key of `connection_not_drawn`: a second file that uses an already undrawn target is the same mismatch.
