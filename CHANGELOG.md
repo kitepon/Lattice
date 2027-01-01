@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.142.3 — 2027-01-02
+
+Reading a large chart costs less time and memory ([dfd-store-read-perf.md](docs/architecture/dfd-store-read-perf.md), [dfd-connect.md](docs/architecture/dfd-connect.md)). No Store schema, command or result key change.
+
+- **`todo display read`:** the connections between plans are computed once per read, not once per plan. Another chart is read only for the plans this chart waits on. The archive index is no longer parsed for targets in archived plans. An outdated display checkpoint is replaced without reading it back.
+- **Every read:** a plan that was revised many times no longer has all its old versions opened again. The inherited coordination mode is kept in the derived `.lattice/generated/store-inherited-coordination/`, which can be deleted at any time.
+- **Measured** on a rebuilt copy of BellTeam's chart (125 open plans), a write before each read: `todo display read --open` 740-940 -> 530-810 ms and 294 -> 262 MB. The output is the same as that of 0.142.2.
+- **One difference:** when the archive index cannot be read, lists of open waits leave out a target whose plan is archived. They named it as unreadable before.
+
 ## 0.142.2 — 2027-01-01
 
 `lattice diagrams compare` no longer asks for a wire where an import can open nothing ([dfd-diagrams-compare.md](docs/architecture/dfd-diagrams-compare.md)). No Store schema, finding code or key change.
