@@ -110,7 +110,7 @@ seat had is cured by that one call and visible as removed afterwards.
 | `readTodoExternalTasks` (todo-external) | live cross-chart edges of the store | each external task `{status, finished, reason, trigger}`; **change:** `reason: 'endpoint_missing'` (chart read, task absent) now yields `missing: true` | unreadable chart: `finished: false`, `reason` named (unknown stays open) |
 | `projectTodoConnections` (todo-store-view, pure) | members, external tasks | per task entries; **change:** `state` is `open\|settled\|gone`; a retired or missing target and a removed schedule are `gone`; each task entry also carries `changed` (the target's latest journal event) | none |
 | `createTodoReadiness` (todo-readiness) | store with external tasks | **change:** a `gone` or `settled` 接続 never blocks `start`/`done`; only `open` does (a missing external endpoint is skipped as an in-chart one is, A24) | as before |
-| `listTodoConnectionWaiters(store, env)` (`todo-waiters.mjs`, new, read-only) | this chart's store, `LATTICE_CHARTS_ROOT` | `{waiters: Map<plan\0task, waiter[]>, unread: [{project_id, reason}]}`: for every other chart (`chartIds(root)`, exported from chart-cli) the Store's cheap `readTodoOutgoingConnections({repoRoot})` (Ludmila, `n2-store-outgoing`: manifest + plan-scoped chain, no replay) gives its live cross-project edges; those whose `from` is a task of this chart become waiters, judged by `judgeTaskConnection` against the target's state here (no full read of the other charts) | an unreadable chart is named in `unread`, never read as "no waiters"; no charts root = a single chart: no waiters, nothing unread |
+| `listTodoConnectionWaiters(store, env)` (`todo-waiters.mjs`, new, read-only) | this chart's store, `LATTICE_CHARTS_ROOT` | `{waiters: Map<plan\0task, waiter[]>, unread: [{project_id, reason}]}`: for every other chart (`chartIds(root)`, exported from chart-cli) the Store's cheap `readTodoOutgoingConnections({repoRoot})` (Ludmila, `n2-store-outgoing`: manifest + plan-scoped chain, no replay) gives its live cross-project edges; those whose `from` is a task of this chart become waiters, judged by `judgeTaskConnection` against the target's state here (no full read of the other charts); with `open: true` targets in archived plans are left out ([display read](#display-read-computed-and-read-once)) | an unreadable chart is named in `unread`, never read as "no waiters"; no charts root = a single chart: no waiters, nothing unread |
 | `todo show` (`taskPrerequisites`) | plan, task | **change:** `waiters` and `waiters_unread` beside `prerequisites` | none beyond today's |
 | `todo waiters [--plan <key>] [--task <id>] [--open] [--json]` (new) | none = every task of this chart that has a waiter | `lattice.todo_waiters_result.v1` (below) | no `LATTICE_CHARTS_ROOT`: `waiters: []`, `unread: [{project_id: null, reason: 'charts_root_unset'}]` |
 | `todo display read [--open]` (`displayRead`) | as today | **change:** top-level `waiters: [{plan_key, task_id, waiters}]` for each task that has any; with `--open` only `state: 'open'` entries; `waiters_unread` | an unreadable chart is named; the display never stops |
@@ -170,6 +170,39 @@ target chart reader (k12-v1-close and the like):
 ```
 
 No product reads another product's store: BellTeam's schedule store is never read; other charts are read only through `readTodoStoreReadOnly`.
+
+## Display read: computed and read once
+
+A chart read must not grow with plans times connections. Each chart-wide fact is computed once per call, and only what the answer needs is read.
+
+### Function
+
+```mermaid
+flowchart LR
+  Display["displayRead"] --> Ledger["projectTodoCrossPlanDependencies (once per chart)"]
+  Ledger --> Rows["displayDiagrams (per plan, takes the ledger)"]
+  Display --> External["readTodoExternalTasks"]
+  Display --> Waiters["listTodoConnectionWaiters (open)"]
+```
+
+### Data flow
+
+```mermaid
+flowchart LR
+  Edges["live cross-chart edges"] -- plan keys per other chart --> Read["Store readTodoStoreReadOnly(planKeys)"]
+  Read --> States["external task states"]
+  Waiting["edges of waiting charts"] --> Target{"target in the working store?"}
+  Target -- yes --> Judge["judgeTaskConnection"]
+  Target -- "no, open only" --> Folder{"archived folder record?"}
+  Folder -- yes --> Drop["left out: an archived plan is finished"]
+  Folder -- no --> Index["archive index, read once and only now"]
+  Target -- "no, all states" --> Index
+  Index --> Judge
+```
+
+### State
+
+Stateless: a display read keeps nothing between calls, and this changes no task, connection or Store state.
 
 ## JSON contract for BellTeam (n1)
 
