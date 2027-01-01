@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { readFile, readlink, realpath } from 'node:fs/promises';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { resolveExecutableFromPath } from './git-process.mjs';
 
@@ -26,13 +27,18 @@ export async function observeProcessHostIdentityRaw() {
     ]);
     return `${boot.trim()}:${namespace}`;
   }
-  const executable = process.platform === 'win32' ? pwsh() : '/usr/sbin/sysctl';
-  const args = process.platform === 'win32'
-    ? ['-NoProfile', '-NonInteractive', '-Command',
-      "[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography','MachineGuid',$null)"]
-    : ['-n', 'kern.bootsessionuuid'];
-  const { stdout } = await execFileAsync(executable, args, { encoding: 'utf8', env: osObservationEnvironment() });
+  if (process.platform === 'win32') return observeWindowsMachineGuid();
+  const { stdout } = await execFileAsync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', env: osObservationEnvironment() });
   return stdout.trim();
+}
+
+// reg.exe, not PowerShell: every lock-taking process reads this, and security products can hold each PowerShell start for seconds.
+async function observeWindowsMachineGuid() {
+  const reg = path.win32.join(process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows', 'System32', 'reg.exe');
+  const { stdout } = await execFileAsync(reg,
+    ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid', '/reg:64'],
+    { encoding: 'utf8', env: osObservationEnvironment(), windowsHide: true });
+  return /^\s*MachineGuid\s+REG_SZ\s+(.*?)\s*$/mu.exec(stdout)?.[1] ?? '';
 }
 
 /** processのstart identity（darwin/linuxはps lstart、win32はPowerShell StartTime Ticks）の生文字列を返す。 */
