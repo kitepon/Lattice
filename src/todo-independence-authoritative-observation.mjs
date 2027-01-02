@@ -64,7 +64,7 @@ function isCleanAtHead(repoRoot, headSha) {
   return git({ cwd: repoRoot, args: ['rev-parse', '--verify', 'HEAD^{commit}'], operation: 'resolve_head' }) === headSha
     && git({
       cwd: repoRoot, operation: 'status_clean_check',
-      args: ['status', '--porcelain', '--untracked-files=all', '--', '.', ':(exclude).lattice'],
+      args: ['--no-literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', '.', ':(exclude,icase,top).lattice'],
     }) === '';
 }
 
