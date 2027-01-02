@@ -14,6 +14,7 @@
     "src/isolation-runner.mjs",
     "src/mcp-startup-receipt.mjs",
     "src/todo-independence-authoritative-observation.mjs",
+    "test/todo-independence-observation-maintained-index.test.mjs",
     "bin/lattice-mcp.mjs",
     "sensor/",
     "src/sensor-join-briefing.mjs",
