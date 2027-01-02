@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.143.0 — 2027-01-02
+
+`lattice todo independence witness list [--json]` reads the declared paths, recorded delete anchors and recorded diagrams of every plan with an open task in one read-only call, finished tasks included ([dfd-witness-declare.md](docs/architecture/dfd-witness-declare.md), [dfd-store-witness-done.md](docs/architecture/dfd-store-witness-done.md)). Existing witness set schemas and compilation verdicts do not change; older seats ignore `.lattice/todo/witness-done/`.
+
+- **`lattice todo independence witness list [--json]`:** lock-free read returning `lattice.todo_witness_list_result.v1` (`plans[]`, `unreadable[]`, `result_digest`) over every plan with at least one task neither `done` nor `retired`, skipping retired tasks. Each task row carries `declaration` (`{owns, reads, writes}` as paths, or `null` when undeclared), `deletes` (`[{path, symbol}]` from recorded `structure/<plan>.json` `effect: "delete"` anchors, or `null` when absent/unreadable), and `diagrams` (recorded `function`/`data_flow`/`state` references per source task, finished tasks included, or `null`). Damaged or newer `witness/` or `witness-done/` files isolate only that plan under `unreadable[]`.
+- **Keep finished tasks' witness rows:** `writeTodoWitnessSetUnderOperation` now preserves path-only rows of `done` tasks that leave a witness set into `.lattice/todo/witness-done/<plan_key>.json` (`lattice.todo_witness_done.v1`, registered in `NEWEST_KNOWN_TODO_SCHEMA` and `NEWER_SCHEMA_FAMILY`) before publishing the new witness set, exposed via `readTodoWitnessDone`. `witness scaffold --input` now routes through `writeTodoWitnessSet` instead of writing the witness file directly. Kept rows never enter independence compilation or verdicts; rows dropped before `0.143.0` are not recovered.
+
 ## 0.142.9 — 2027-01-02
 
 `diagrams compare` recognizes inert `net` and `tls` imports across default, namespace, and `require` bindings, and follows PEP 328 package boundaries for non-relative Python imports. No Store schema, command or result key change.
