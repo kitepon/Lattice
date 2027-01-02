@@ -92,6 +92,7 @@ test('an import of a connection library that can open nothing needs no wire', as
     'alias.mjs': "import { isIPv4 as connect, isIPv6 } from 'net';\n",
     'typed.ts': "import { isIP, type Socket } from 'node:net';\n",
     'export.mjs': "export { isIP } from 'node:net';\n",
+    'require.cjs': "const { isIP } = require('net');\n",
   };
   const open = {
     'with.mjs': "import { connect, isIP } from 'net';\n",
@@ -100,12 +101,66 @@ test('an import of a connection library that can open nothing needs no wire', as
     'namespace.mjs': "import * as net from 'net';\n",
     'side.mjs': "import 'net';\n",
     'star.mjs': "export * from 'net';\n",
-    'require.cjs': "const { isIP } = require('net');\n",
     'dynamic.mjs': "await import('net');\n",
     'client.mjs': `import { Client } from '${sdk}/client/index.js';\n`,
     'server.mjs': `import { Server } from '${sdk}/server/index.js';\n`,
     'mixed.mjs': `import { X } from '${sdk}/types.js';\nimport { Client } from '${sdk}/client/index.js';\n`,
     'mixed-net.mjs': "import { isIP } from 'net';\nimport { connect } from 'net';\n",
+  };
+  const files = Object.fromEntries(Object.entries({ ...inert, ...open }).map(([name, text]) => [`a/${name}`, text]));
+  const result = await compare(t, files, [{ id: 'a', source: ['a'] }]);
+  assert.deepEqual(result.codes.sort(), Object.keys(open).map((file) => `boundary_not_drawn a/${file}`).sort());
+});
+
+test('inert net/tls forms (rules 1-4) pass while escapes, errors and non-inert members stay reported', async (t) => {
+  const inert = {
+    // Repro shapes: LiveTR, License-DB net, License-DB tls.
+    'livetr-net.js': "import net from 'net';\nexport const ok = (x) => net.isIPv6(x) || net.isIPv4(x) || net.isIP(x);\n",
+    'licensedb-net.js': "import net from 'node:net';\nexport const ok = (x) => net.isIP(x);\n",
+    'licensedb-tls.mjs': "import tls from 'node:tls';\nexport const list = () => [tls.rootCertificates, tls.getCACertificates('default')];\n",
+    'net-ns.mjs': "import * as net from 'node:net';\nexport const ok = (x) => net?.isIP(x);\n",
+    'tls-named.mjs': "import { rootCertificates, getCACertificates } from 'node:tls';\nexport const list = () => [rootCertificates, getCACertificates('default')];\n",
+    'tls-ns.mjs': "import * as tls from 'tls';\nexport const list = () => tls.rootCertificates;\n",
+    'combined-type.ts': "import net, { type Socket } from 'node:net';\nexport const ok = (x: string) => net.isIP(x);\n",
+    'combined-val.mjs': "import net, { isIP } from 'node:net';\nexport const ok = (x) => isIP(x) || net.isIPv4(x);\n",
+    'req-destruct.cjs': "const { isIP, isIPv4: v4 } = require('node:net');\nexport const ok = (x) => isIP(x) || v4(x);\n",
+    'req-default-val.cjs': "const { isIP = () => 0 } = require('net');\nexport const ok = (x) => isIP(x);\n",
+    'req-export-destruct.mjs': "export const { isIP } = require('node:net');\n",
+    'req-member.cjs': "export const ok = (x) => require('node:net').isIP(x);\n",
+    'req-whole.cjs': "const net = require('net');\nexport const ok = (x) => net.isIP(x);\n",
+    'net-comment.mjs': "import net from 'net';\n// net.connect(80)\nconst s = 'net.createServer()';\nexport const ok = (x) => net.isIP(x) && s.length > 0;\n",
+  };
+  const open = {
+    'net-unused.mjs': "import net from 'net';\nexport const x = 1;\n",
+    'tls-unused.mjs': "import * as tls from 'node:tls';\nexport const x = 1;\n",
+    'combined-unused-m.mjs': "import net, { isIP } from 'node:net';\nexport const ok = (x) => isIP(x);\n",
+    'req-whole-export.mjs': "export const net = require('net');\nexport const ok = (x) => net.isIP(x);\n",
+    'req-whole-unused.cjs': "const net = require('net');\nexport const x = 1;\n",
+    'req-empty.cjs': "const {} = require('net');\n",
+    'esm-empty.mjs': "import {} from 'net';\n",
+    'req-rest.cjs': "const { isIP, ...rest } = require('net');\n",
+    'req-string-key.cjs': "const { 'connect': isIP } = require('node:net');\n",
+    'esm-string-key.mjs': "import { 'connect' as isIP } from 'node:net';\n",
+    'req-computed-key.cjs': "const k = 'isIP';\nconst { [k]: fn } = require('net');\n",
+    'req-two-args.cjs': "const { isIP } = require('net', 1);\n",
+    'req-await.mjs': "const { isIP } = await require('net');\n",
+    'req-member-await.mjs': "const x = (await require('net')).isIP;\n",
+    'dynamic-destruct.mjs': "const { isIP } = await import('net');\n",
+    'net-connect.mjs': "import net from 'net';\nexport const ok = (x) => net.isIP(x) || net.connect(80);\n",
+    'tls-connect.mjs': "import tls from 'node:tls';\nexport const ok = () => [tls.rootCertificates, tls.connect(443)];\n",
+    'tls-create-server.mjs': "import tls from 'node:tls';\nexport const ok = () => tls.createServer();\n",
+    'tls-set-ca.mjs': "import { setDefaultCACertificates } from 'node:tls';\nexport const ok = (x) => setDefaultCACertificates(x);\n",
+    'net-computed.mjs': "import net from 'net';\nexport const ok = (k) => net[k]();\n",
+    'net-escape-arg.mjs': "import net from 'net';\nexport const ok = (f) => f(net);\n",
+    'net-escape-return.mjs': "import net from 'net';\nexport const ok = () => net;\n",
+    'net-escape-export.mjs': "import net from 'net';\nexport default net;\n",
+    'net-escape-export-named.mjs': "import net from 'net';\nexport { net };\n",
+    'net-escape-shorthand.mjs': "import net from 'net';\nexport const obj = { net };\n",
+    'net-destructure.mjs': "import net from 'net';\nconst { isIP } = net;\nexport const ok = (x) => isIP(x);\n",
+    'net-assign-prop.mjs': "import net from 'net';\nnet.isIP = () => 0;\n",
+    'net-shadow-param.mjs': "import net from 'net';\nexport const f = ({ net }) => net;\nexport const ok = (x) => net.isIP(x);\n",
+    'net-parse-error.mjs': "import net from 'net';\nexport const ok = (x) => net.isIP(x);\nfunction (\n",
+    'tls-named-mixed.mjs': "import { getCACertificates, connect } from 'node:tls';\nexport const ok = () => [getCACertificates('default'), connect(443)];\n",
   };
   const files = Object.fromEntries(Object.entries({ ...inert, ...open }).map(([name, text]) => [`a/${name}`, text]));
   const result = await compare(t, files, [{ id: 'a', source: ['a'] }]);

@@ -22,7 +22,9 @@ export interface ImportFact {
   line: number;
   /**
    * Python `from x import a, b`: the imported names (each may be a module file).
-   * JS/TS `import { a } from` / `export { a } from` with no default or namespace: the library's value names, not the aliases.
+   * JS/TS: the library's value names referenced by this import/re-export when the file has no parse error and every
+   * reference is statically known (named ESM, destructured/member-access 1-arg `require`, or single non-exported
+   * whole-module binding used only via non-computed member accesses).
    */
   names?: string[];
   /** TypeScript `import type` / `export type`: erased, so nothing is loaded or opened. */
@@ -89,12 +91,112 @@ function boundNames(node: SyntaxNode): string[] {
   });
 }
 
-/** The value names of a plain list; undefined for every other form, which loads the whole module. */
-function listNames(node: SyntaxNode): string[] | undefined {
-  let list = node.namedChildren.find((c) => c?.type === 'export_clause');
+const nonComments = (nodes: Array<SyntaxNode | null>) => nodes.filter((c): c is SyntaxNode => c !== null && c.type !== 'comment');
+
+const isWriteTarget = (member: SyntaxNode): boolean => {
+  const parent = member.parent;
+  if (!parent) return false;
+  return (parent.type === 'assignment_expression' && parent.childForFieldName('left')?.id === member.id)
+    || parent.type === 'update_expression';
+};
+
+/** Property name if `node` is strictly the `object` of a read-only non-computed `member_expression`. */
+function staticMember(node: SyntaxNode): string | null {
+  const parent = node.parent;
+  if (parent?.type !== 'member_expression' || parent.childForFieldName('object')?.id !== node.id) return null;
+  const prop = parent.childForFieldName('property');
+  if (prop?.type !== 'property_identifier' || isWriteTarget(parent)) return null;
+  return prop.text;
+}
+
+/**
+ * Rule (4): static member names read from a whole-module binding `bindingNode`. Returns undefined unless `bindingNode`
+ * is referenced at least once and every other occurrence of its name in the file is strictly `m.<prop>` / `m?.<prop>`.
+ */
+function wholeModuleMembers(root: SyntaxNode, bindingNode: SyntaxNode): string[] | undefined {
+  const name = bindingNode.text;
+  const props: string[] = [];
+  for (const id of root.descendantsOfType(['identifier', 'shorthand_property_identifier', 'shorthand_property_identifier_pattern'])) {
+    if (!id || id.id === bindingNode.id || id.text !== name) continue;
+    const prop = staticMember(id);
+    if (prop === null) return undefined;
+    props.push(prop);
+  }
+  return props.length > 0 ? props : undefined;
+}
+
+/** Rule (1): value names of a named ESM `import { ... }` or `export { ... } from` clause. */
+function namedEsmNames(list: SyntaxNode): string[] | undefined {
+  const names: string[] = [];
+  const kind = list.type === 'export_clause' ? 'export_specifier' : 'import_specifier';
+  for (const child of nonComments(list.namedChildren)) {
+    if (child.type !== kind) return undefined;
+    const nameNode = child.childForFieldName('name');
+    if (nameNode?.type !== 'identifier') return undefined;
+    if (!isTyped(child)) names.push(nameNode.text);
+  }
+  return names;
+}
+
+/** Rules (1) and (4) for an `import_statement` / `export_statement`. */
+function esmImportNames(root: SyntaxNode, node: SyntaxNode): string[] | undefined {
+  if (root.hasError) return undefined;
+  const exportClause = node.namedChildren.find((c) => c?.type === 'export_clause');
+  if (exportClause) return namedEsmNames(exportClause);
   const clause = node.namedChildren.find((c) => c?.type === 'import_clause');
-  if (clause && clause.namedChildCount === 1 && clause.namedChild(0)?.type === 'named_imports') list = clause.namedChild(0) ?? undefined;
-  return list?.namedChildren.flatMap((c) => (c && c.type !== 'comment' && !isTyped(c) ? [c.childForFieldName('name')?.text ?? ''] : []));
+  if (!clause) return undefined;
+  const parts = nonComments(clause.namedChildren);
+  const [first, second] = parts;
+  if (parts.length === 1 && first?.type === 'named_imports') return namedEsmNames(first);
+  if (parts.length === 1 && first?.type === 'identifier') return wholeModuleMembers(root, first);
+  if (parts.length === 1 && first?.type === 'namespace_import') {
+    const id = nonComments(first.namedChildren).find((c) => c.type === 'identifier');
+    return id ? wholeModuleMembers(root, id) : undefined;
+  }
+  if (parts.length === 2 && first?.type === 'identifier' && second?.type === 'named_imports') {
+    const whole = wholeModuleMembers(root, first);
+    const named = namedEsmNames(second);
+    return whole && named ? [...whole, ...named] : undefined;
+  }
+  return undefined;
+}
+
+/** Rules (2), (3), and (4) for a 1-argument `require(...)` call (never `import()`, never unwrapping `await`). */
+function requireNames(root: SyntaxNode, node: SyntaxNode): string[] | undefined {
+  if (root.hasError) return undefined;
+  const args = node.childForFieldName('arguments');
+  if (!args || nonComments(args.namedChildren).length !== 1) return undefined;
+  const member = staticMember(node);
+  if (member !== null) return [member];
+  const parent = node.parent;
+  if (parent?.type !== 'variable_declarator' || parent.childForFieldName('value')?.id !== node.id) return undefined;
+  const decl = parent.parent;
+  if (!decl || (decl.type !== 'lexical_declaration' && decl.type !== 'variable_declaration')) return undefined;
+  const target = parent.childForFieldName('name');
+  if (!target) return undefined;
+  if (target.type === 'identifier') {
+    if (decl.parent?.type === 'export_statement') return undefined;
+    return wholeModuleMembers(root, target);
+  }
+  if (target.type === 'object_pattern') {
+    const children = nonComments(target.namedChildren);
+    if (children.length === 0) return undefined;
+    const names: string[] = [];
+    for (const child of children) {
+      if (child.type === 'shorthand_property_identifier_pattern') names.push(child.text);
+      else if (child.type === 'object_assignment_pattern') {
+        const left = child.childForFieldName('left');
+        if (left?.type !== 'shorthand_property_identifier_pattern') return undefined;
+        names.push(left.text);
+      } else if (child.type === 'pair_pattern') {
+        const key = child.childForFieldName('key');
+        if (key?.type !== 'property_identifier') return undefined;
+        names.push(key.text);
+      } else return undefined;
+    }
+    return names;
+  }
+  return undefined;
 }
 
 function scriptImports(root: SyntaxNode): ImportFact[] {
@@ -106,11 +208,12 @@ function scriptImports(root: SyntaxNode): ImportFact[] {
     if (node.type === 'call_expression') {
       const fn = node.childForFieldName('function');
       if (!fn || !(fn.type === 'import' || (fn.type === 'identifier' && fn.text === 'require'))) continue;
-      out.push({ spec: literal(node.childForFieldName('arguments')?.namedChild(0)), line, bound: boundNames(node) });
+      const names = fn.type === 'identifier' ? requireNames(root, node) : undefined;
+      out.push({ spec: literal(node.childForFieldName('arguments')?.namedChild(0)), line, bound: boundNames(node), ...(names ? { names } : {}) });
     } else {
       const source = node.childForFieldName('source');
       if (source) {
-        const names = listNames(node);
+        const names = esmImportNames(root, node);
         out.push({ spec: literal(source), line, bound: boundNames(node), ...(names ? { names } : {}), ...(typeOnly(node) ? { type_only: true as const } : {}) });
       }
     }
