@@ -9,7 +9,7 @@ import test from 'node:test';
 import {
   archiveFinishedTodoTrees, assertTodoPlanNotArchived, compactTodoVersions, createTodoStoreWriter, exportTodoArchivedPlan, initializeTodoStore,
   listTodoArchivedPlans, readTodoArchiveIndex, readTodoArchiveSummary, readTodoArchivedPlan, removeTodoArchivedPlan,
-  restoreTodoArchivedPlan,
+  restoreTodoArchivedPlan, writeTodoChartMeta,
 } from '../src/todo-store.mjs';
 import { appendTodoNote, readTodoNoteEvents } from '../src/todo-note-store.mjs';
 import { createdDirectoryParents } from '../src/todo-store-offload.mjs';
@@ -408,4 +408,14 @@ test('a committed plan is reported as in Git', async (context) => {
   git('commit', '-q', '-m', 'store');
   assert.equal((await listTodoArchivedPlans({ repoRoot: root })).plans[0].in_git, true);
   assert.equal((await remove(root, { delete: true, before: FUTURE })).in_git, true);
+});
+
+test('a repo-bound chart never reports legacy committed .lattice/todo paths as in Git', async (context) => {
+  const { root } = await chart(context);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root });
+  git('add', '-A', '.lattice/todo/manifest.json', '.lattice/todo/archive');
+  git('commit', '-q', '-m', 'legacy tracked todo');
+  await writeTodoChartMeta({ repoRoot: root, patch: { repo: { url: 'https://example.invalid/org/repo.git', branch: 'main', accepted_tip: null } } });
+  assert.equal((await listTodoArchivedPlans({ repoRoot: root })).plans[0].in_git, false);
+  assert.equal((await remove(root, { delete: true, before: FUTURE })).in_git, false);
 });
