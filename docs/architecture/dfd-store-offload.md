@@ -188,7 +188,10 @@ is not freed and its content is not gone. `in_git` in `list` and `remove` is tru
 repository holds a file of the plan, under its archived or its earlier path. `bytes` counts the working files only. A
 host must not call such a plan deleted; it says that a copy remains in the chart's Git history. `remove` and `restore`
 take `--commit-store` like `todo archive`: without it, a chart whose Store is committed would be left dirty and refuse
-every later `--commit-store` command.
+every later `--commit-store` command. On a repo-bound chart (`readTodoChartMeta().repo !== null`), Git holds the bound
+product repository rather than the host-managed Store, so `in_git` is always `false` and `--commit-store` is refused up
+front with `STORE_COMMIT_REPO_BOUND`
+([K7 sync never touches `.lattice/`](dfd-charts-read.md#k7-sync-never-touches-lattice-chart-repo-sync-lattice-guard-2027-01-02)).
 
 `restore --commit-store` holds every Store lock for the whole copy and the `git add` after it: the transaction holds them
 from its clean check to the end of a rollback, so that a rollback cannot undo another writer's work. Copying before the
