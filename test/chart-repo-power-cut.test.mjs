@@ -166,11 +166,10 @@ test('a young lock stops sync even when no checkout marker exists', (context) =>
   assert.equal(w.sync().status, 'current');
 });
 
-test('K7 sync never touches top-level .lattice/.Lattice while keeping sub/.lattice and .lattice-extra', (context) => {
+test('K7 sync never touches top-level .lattice/ while keeping sub/.lattice and .lattice-extra', (context) => {
   const w = workspace(context, {
     '.lattice/todo/manifest.json': '{"evil":"v1"}\n',
     '.lattice/chart.json': '{"evil":"chart-v1"}\n',
-    '.Lattice/legacy.txt': 'upper-v1\n',
     'sub/.lattice/keep.txt': 'sub-v1\n',
     '.lattice-extra': 'extra-v1\n',
     'a.txt': 'one\n',
@@ -186,7 +185,6 @@ test('K7 sync never touches top-level .lattice/.Lattice while keeping sub/.latti
     const chartJson = JSON.parse(readFileSync(liveChart, 'utf8'));
     assert.equal(chartJson.name, initialChartJson.name);
     assert.equal(chartJson.repo.accepted_tip, expectedTip);
-    assert.equal(existsSync(path.join(w.chart, '.Lattice', 'legacy.txt')), false);
   };
   const indexedTopLattice = () => git(w.chart, 'ls-files').split('\n').filter((p) => /^\.lattice$/iu.test(p.split('/')[0]));
 
@@ -200,7 +198,6 @@ test('K7 sync never touches top-level .lattice/.Lattice while keeping sub/.latti
 
   // 0.142.7-style upgrade when head === tip and .lattice/* is already in .git/index
   git(w.chart, 'update-index', '--add', '--cacheinfo', `100644,${git(w.chart, 'rev-parse', `${w.first}:.lattice/todo/manifest.json`)},.lattice/todo/manifest.json`);
-  git(w.chart, 'update-index', '--add', '--cacheinfo', `100644,${git(w.chart, 'rev-parse', `${w.first}:.Lattice/legacy.txt`)},.Lattice/legacy.txt`);
   assert.ok(indexedTopLattice().length > 0);
   const upgraded = w.sync({ GIT_LITERAL_PATHSPECS: '1' });
   assert.deepEqual([upgraded.status, upgraded.tip], ['current', w.first], JSON.stringify(upgraded));
@@ -211,7 +208,6 @@ test('K7 sync never touches top-level .lattice/.Lattice while keeping sub/.latti
   const second = w.commit({
     '.lattice/todo/manifest.json': '{"evil":"v2"}\n',
     '.lattice/chart.json': '{"evil":"chart-v2"}\n',
-    '.Lattice/legacy.txt': 'upper-v2\n',
     'sub/.lattice/keep.txt': 'sub-v2\n',
     '.lattice-extra': 'extra-v2\n',
     'a.txt': 'two\n',
@@ -234,7 +230,6 @@ test('K7 sync never touches top-level .lattice/.Lattice while keeping sub/.latti
   const third = w.commit({
     '.lattice/todo/manifest.json': null,
     '.lattice/chart.json': null,
-    '.Lattice/legacy.txt': null,
     'a.txt': 'three\n',
   });
   w.cut(third, { checkout: false });
@@ -245,6 +240,38 @@ test('K7 sync never touches top-level .lattice/.Lattice while keeping sub/.latti
   assert.equal(w.read('a.txt'), 'three\n');
   assert.equal(git(w.chart, 'rev-parse', 'HEAD'), third);
   assert.equal(git(w.chart, '--no-literal-pathspecs', 'status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude,icase,top).lattice'), '');
+});
+
+test('K7 sync ignores case-variant top-level .Lattice/ without touching live .lattice/', (context) => {
+  // Kept in a separate upstream repo so .lattice/ and .Lattice/ never collide on case-insensitive filesystems (NTFS/APFS).
+  const w = workspace(context, {
+    '.Lattice/legacy.txt': 'upper-v1\n',
+    'a.txt': 'one\n',
+  });
+  const liveManifest = path.join(w.chart, '.lattice', 'todo', 'manifest.json');
+  mkdirSync(path.dirname(liveManifest), { recursive: true });
+  writeFileSync(liveManifest, '{"live":"server-manifest"}\n');
+  const indexedTopLattice = () => git(w.chart, 'ls-files').split('\n').filter((p) => /^\.lattice$/iu.test(p.split('/')[0]));
+
+  const initial = w.sync({ GIT_LITERAL_PATHSPECS: '1' });
+  assert.deepEqual([initial.status, initial.tip], ['synced', w.first], JSON.stringify(initial));
+  assert.equal(readFileSync(liveManifest, 'utf8'), '{"live":"server-manifest"}\n');
+  assert.deepEqual(indexedTopLattice(), []);
+  assert.equal(w.read('a.txt'), 'one\n');
+
+  // 0.142.7-style upgrade when head === tip and .Lattice/legacy.txt is already in .git/index
+  git(w.chart, 'update-index', '--add', '--cacheinfo', `100644,${git(w.chart, 'rev-parse', `${w.first}:.Lattice/legacy.txt`)},.Lattice/legacy.txt`);
+  assert.ok(indexedTopLattice().length > 0);
+  const upgraded = w.sync({ GIT_LITERAL_PATHSPECS: '1' });
+  assert.deepEqual([upgraded.status, upgraded.tip], ['current', w.first], JSON.stringify(upgraded));
+  assert.deepEqual(indexedTopLattice(), []);
+  assert.equal(readFileSync(liveManifest, 'utf8'), '{"live":"server-manifest"}\n');
+
+  const second = w.commit({ '.Lattice/legacy.txt': 'upper-v2\n', 'a.txt': 'two\n' });
+  assert.deepEqual([w.sync({ GIT_LITERAL_PATHSPECS: '1' }).status, git(w.chart, 'rev-parse', 'HEAD')], ['synced', second]);
+  assert.equal(readFileSync(liveManifest, 'utf8'), '{"live":"server-manifest"}\n');
+  assert.deepEqual(indexedTopLattice(), []);
+  assert.equal(w.read('a.txt'), 'two\n');
 });
 
 test('K7 sync handles a commit containing only .lattice/ (EMPTY_TREE)', (context) => {

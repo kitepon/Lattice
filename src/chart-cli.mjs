@@ -546,6 +546,7 @@ async function chartRepoSync({ cwd, env }) {
         if (error) reject(Object.assign(new Error(String(stderr || error.message).trim().split('\n')[0]), { step }));
         else resolve(stdout.trim());
       });
+    child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
   const strippedTree = async (commit) => {
