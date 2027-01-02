@@ -34,7 +34,7 @@ import { rebindStart, retractStart, splitDeps, startTask } from './todo-cli-star
 import { parseAutomatedStructureRealizeArgs, structure, structureCompile, structureFinalize, structureInput, structureInputDryRun, structureRealize, structureRealizeActual } from './todo-cli-structure.mjs';
 import { ensureActiveProjectDashboard, rebuildSnapshot, repairStoreEol, verify, verifyFlags, verifyVerdictLine } from './todo-cli-verify.mjs';
 import { blockerList, todoWaiters, withWaiters } from './todo-cli-waiters.mjs';
-import { readSeamPathNames, seamProposal, seamProposalApply, witnessDeclare, witnessDraftTemplateFor, witnessScaffold } from './todo-cli-witness.mjs';
+import { readSeamPathNames, seamProposal, seamProposalApply, witnessDeclare, witnessDraftTemplateFor, witnessList, witnessScaffold } from './todo-cli-witness.mjs';
 
 /**
  * `lattice todo` namespace. Exact position, order, and argument count are part of
@@ -345,6 +345,9 @@ export async function runTodoCli({ argv, cwd, stdout, stderr, env = process.env,
   } else if (argv.length === 4 && argv[0] === 'seam-proposal' && argv[1] === 'apply'
     && argv[2] === '--plan' && isTodoIdentifier(argv[3])) {
     action = (repoRoot) => seamProposalApply({ repoRoot, planKey: argv[3] });
+  } else if (argv[0] === 'independence' && argv[1] === 'witness' && argv[2] === 'list'
+    && (argv.length === 3 || (argv.length === 4 && argv[3] === '--json'))) {
+    action = (repoRoot) => witnessList({ repoRoot });
   } else if (argv[0] === 'independence' && argv[1] === 'witness' && argv[2] === 'scaffold'
     && argv.includes('--template')) {
     const flags = matchFlagCommand(argv, ['independence', 'witness', 'scaffold'], WITNESS_TEMPLATE_FLAG_SPEC);

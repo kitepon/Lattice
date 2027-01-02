@@ -46,6 +46,10 @@
     },
     {
       "module": "store",
+      "port": "readTodoWitnessDone (declared paths of finished tasks kept across witness set rewrites)"
+    },
+    {
+      "module": "store",
       "port": "readWaitGraphIndex, observeChartWaitToken, listChartsUnderRoot, swapWaitGraphChartSlice and replaceWaitGraphSlices (lattice.wait_graph.v1 index)"
     },
     {
@@ -178,6 +182,7 @@
     "test/session-context.test.mjs",
     "test/plan-create-goal.test.mjs",
     "test/cli-help.test.mjs",
+    "test/todo-witness-list.test.mjs",
     "test/todo-cross-plan-status.test.mjs",
     "test/todo-migration.test.mjs",
     "test/todo-status.test.mjs",

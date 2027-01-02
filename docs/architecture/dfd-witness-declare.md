@@ -17,7 +17,7 @@ Protected state: other tasks' recorded rows (kept as recorded), the independence
 artifact (written only by compile). No new judgement: what a task owns is the
 member's statement; the machine adds observation and digests only.
 
-## All open plans' declarations, finished tasks included (witness-list, design 2027-01-02, audited, not built)
+## All open plans' declarations, finished tasks included (witness-list, design 2027-01-02, audited)
 
 Status: passed audit `bellteam/diagram-view-20270102/a1-eternity-audit` with condition M3 (recorded diagrams in each row), written in below (requested by Flora for BellTeam `diagram-view`); the Store part is agreed by Ludmila (2027-01-02).
 Owners: Plan (Alice) the command and who counts as declared; Store (Ludmila) the new file and its one writer.
@@ -67,7 +67,7 @@ A read: no lock, no write, not in the write-command lists, listed in help. One `
 
 | Case | Answer |
 |---|---|
-| Task in the live set | Its row as paths. |
+| Task in the live set | Its row as paths: path-kind `owns`; `reads` and `writes` as recorded (`writes` repeats the owned paths). Kept rows have the same shape. |
 | `done` task not in the live set | The kept row, else `null`. |
 | Any other task not in the live set | `null`. Never an empty declaration: `null` = no data, `[]` = the member declared none. |
 | Retired task | Left out. |

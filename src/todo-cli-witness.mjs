@@ -4,7 +4,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isTodoIdentifier, isTodoRef, todoSelfDigest } from './todo-contracts.mjs';
-import { createTodoStoreWriter, TodoStoreError, readTodoIndependenceArtifact, readTodoSeamProposalArtifact, readTodoStore, readTodoWitnessSet, todoWitnessRef } from './todo-store.mjs';
+import { createTodoStoreWriter, TodoStoreError, readTodoIndependenceArtifact, readTodoSeamProposalArtifact, readTodoStore, readTodoStoreReadOnly, readTodoStructureSource, readTodoWitnessDone, readTodoWitnessSet, todoWitnessRef, writeTodoWitnessSet, projectTodoCrossPlanDependencies } from './todo-store.mjs';
+import { projectTaskDiagrams } from './todo-diagrams.mjs';
 import { computeReadyFrontier, TODO_STATUS_DISPATCH_ONLY, projectTodoStatus } from './todo-status.mjs';
 import { validateTodoIndependence } from './todo-independence-contracts.mjs';
 import { collectWitnessSensorEvidence, compileTodoIndependence } from './todo-independence.mjs';
@@ -13,7 +14,7 @@ import { SEAM_PROPOSAL_PROJECTION_SCHEMA, validateSeamProposalProjection } from 
 import { collectSensorEvidence } from './sensor-adapter.mjs';
 import { applySeamProposal } from './seam-apply.mjs';
 import { todoPlanPrecedences } from './seam-verification.mjs';
-import { buildWitnessObservationQuerySet, buildWitnessSet, explainWitnessDraft, serializeWitnessSet, validateWitnessDraft, witnessDraftTemplate } from './witness-scaffold.mjs';
+import { buildWitnessObservationQuerySet, buildWitnessSet, explainWitnessDraft, validateWitnessDraft, witnessDraftTemplate } from './witness-scaffold.mjs';
 import { buildDeclarationRow, declaredPaths } from './todo-declaration.mjs';
 import { judgeTask, neededAnchors, rangeIndex, relationView } from './todo-judgment.mjs';
 import { transactTodoRelations } from './todo-relation-store.mjs';
@@ -96,9 +97,7 @@ async function scaffoldWitnessDraft({ repoRoot, planKey, draft }) {
       reasons, guidance, next_action: guidance.next_action,
     });
   }
-  const ref = todoWitnessRef(planKey);
-  await mkdir(path.dirname(path.join(repoRoot, ref)), { recursive: true });
-  await writeFile(path.join(repoRoot, ref), serializeWitnessSet(witnessSet));
+  const { ref } = await writeTodoWitnessSet({ repoRoot, witnessSet });
   return {
     schema: 'lattice.todo_witness_scaffold_result.v1',
     project_id: draft.project_id,
@@ -109,6 +108,68 @@ async function scaffoldWitnessDraft({ repoRoot, planKey, draft }) {
     witness_set_digest: witnessSet.witness_set_digest,
     next_action: independenceCompileCommand(planKey, ref),
   };
+}
+
+// One task's declared paths, read the way the Store keeps finished rows: symbol-kind owns are not paths.
+const declaredRow = ({ owns, reads, writes }) => ({
+  owns: owns.filter(({ kind }) => kind === 'path').map(({ target }) => target), reads, writes,
+});
+
+/** What the recorded structure input marks `delete`, per task. Extra information: an unreadable input is no data. */
+async function plannedDeletes({ repoRoot, planKey }) {
+  const source = await readTodoStructureSource({ repoRoot, planKey }).catch(() => null);
+  return new Map((source?.tasks ?? []).filter(({ applicability }) => applicability === 'graph').map((task) => {
+    // A NUL separator sorts by path, then symbol, with the whole-file entry (no symbol) first.
+    const keys = new Set(task.planned.code_anchors.filter(({ effect }) => effect === 'delete')
+      .map((anchor) => `${anchor.path}\0${anchor.symbol ?? ''}`));
+    return [task.task_id, [...keys].sort().map((key) => {
+      const [file, symbol] = key.split('\0');
+      return { path: file, symbol: symbol === '' ? null : symbol };
+    })];
+  }));
+}
+
+/** One row per task that is not retired (docs/architecture/dfd-witness-declare.md, "witness list"). */
+async function listedTasks({ repoRoot, member, members, ledger }) {
+  const planKey = member.plan.plan_key;
+  // Set first, kept file second: the writer goes kept → set and readers take no lock.
+  const recorded = await readTodoWitnessSet({ repoRoot, planKey });
+  const kept = await readTodoWitnessDone({ repoRoot, planKey });
+  const deletes = await plannedDeletes({ repoRoot, planKey });
+  const diagrams = projectTaskDiagrams({ member, members, ledger, branching: false });
+  return member.tasks.filter(({ status }) => status !== 'retired').map(({ task_id: taskId, status }) => {
+    const live = recorded?.manual_witness[taskId];
+    const done = status === 'done' ? kept?.tasks[taskId] : undefined;
+    const sources = diagrams.of(taskId).sources.map((id) => {
+      const { function: functionRef, data_flow: dataFlow, state } = diagrams.records.get(id);
+      return { task_id: id, function: functionRef, data_flow: dataFlow, state };
+    });
+    return { task_id: taskId, status, declaration: live ? declaredRow(live) : done ?? null,
+      deletes: deletes.get(taskId) ?? null, diagrams: sources.length > 0 ? sources : null };
+  });
+}
+
+/** `todo independence witness list`: every plan with an open task, finished tasks included. A read: no lock, no write. */
+export async function witnessList({ repoRoot }) {
+  const store = await readTodoStoreReadOnly({ repoRoot });
+  const ledger = projectTodoCrossPlanDependencies(store.members);
+  const open = store.members.filter(({ tasks }) => tasks.some(({ status }) => !['done', 'retired'].includes(status)))
+    .sort((left, right) => (left.plan.plan_key < right.plan.plan_key ? -1 : 1));
+  const plans = [];
+  const unreadable = [];
+  for (const member of open) {
+    const { plan_key: planKey, plan_version: planVersion } = member.plan;
+    try {
+      plans.push({ plan_key: planKey, plan_version: planVersion,
+        tasks: await listedTasks({ repoRoot, member, members: store.members, ledger }) });
+    } catch (error) {
+      if (!(error instanceof TodoStoreError)) throw error;
+      unreadable.push({ plan_key: planKey, reason: error.code });
+    }
+  }
+  const result = { schema: 'lattice.todo_witness_list_result.v1', project_id: store.project_id, plans, unreadable, result_digest: '' };
+  result.result_digest = todoSelfDigest(result, 'result_digest');
+  return result;
 }
 
 /**
