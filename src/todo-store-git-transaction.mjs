@@ -8,7 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { resolveGitExecutable } from './git-process.mjs';
-import { settleTodoOperation } from './todo-store.mjs';
+import { readTodoChartMeta, settleTodoOperation } from './todo-store.mjs';
 import { selfDigest } from './runtime-contracts.mjs';
 import { LOCK_WAIT_MS, StoreLockError, holdStoreLocks } from './store-lock.mjs';
 import {
@@ -369,6 +369,7 @@ function receipt({ operationResult, commitSha, headBefore, changed, message }) {
  * (`archive.json` alone does not count). Empty outside a Git repository.
  */
 export async function committedTodoPlanKeys(repoRoot, { env = process.env } = {}) {
+  if ((await readTodoChartMeta({ repoRoot }).catch(() => null))?.repo != null) return new Set();
   const refs = ['plans', 'notes', 'archive/plans', 'archive/notes'].map((name) => `${STORE_REF}/${name}`);
   let listed;
   try {
@@ -403,6 +404,10 @@ export async function commitTodoStoreMutation({
     || env === null || typeof env !== 'object' || Array.isArray(env)
     || !Number.isSafeInteger(lockTimeoutMs) || lockTimeoutMs < 0) {
     throw new TypeError('commitTodoStoreMutation optionsが不正');
+  }
+  const chartMeta = await readTodoChartMeta({ repoRoot });
+  if (chartMeta.repo !== null) {
+    fail('STORE_COMMIT_REPO_BOUND', 'todo_store_commit_refused_on_repo_bound_chart');
   }
   const gitEnv = repositoryGitEnvironment(env);
   const commonDir = await commonGitDir(repoRoot, gitEnv);

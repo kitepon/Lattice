@@ -71,6 +71,7 @@
     "test/todo-purpose-store.test.mjs",
     "test/todo-store-archive.test.mjs",
     "test/todo-store-archive-compact.test.mjs",
+    "test/todo-store-atomic-commit.test.mjs",
     "test/todo-store-offload.test.mjs",
     "test/todo-store-old-versions.test.mjs",
     "test/todo-store-display-read.test.mjs",
