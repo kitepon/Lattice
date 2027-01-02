@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.142.8 — 2027-01-02
+
+`chart repo sync` never overwrites, reads, or deletes server-hosted `.lattice/` (or case variants at the repository root), even when the bound repository tracks legacy `.lattice/` files. No Store schema, `lattice.chart_repo_result.v1` field, or CLI flag change.
+
+- **Fix, K7 `chart repo sync`:** previously `chart repo sync` added `.lattice/` to `.git/info/exclude` and ran `git checkout -B <branch> <tip>` (and `checkout -f` in power-cut recovery), which silently overwrote ignored server-hosted `.lattice/todo/manifest.json` and `.lattice/chart.json` when the checked-out commit tracked legacy `.lattice/` paths. Sync now strips top-level `/^\.lattice$/iu` entries from root trees (`ls-tree -z` + `mktree -z` under `DURABLE_GIT`, returning `EMPTY_TREE` when empty and creating zero extra objects when absent), checks for live locks immediately after `sweepStaleLocks` and runs index-only `stripLatticeFromIndex()` unconditionally (including on upgrade when `head === tip`), runs `update-index -q --refresh` before `read-tree -m -u` (or `read-tree --reset -u` on verified power-cut recovery) followed by `update-ref` + `symbolic-ref` keeping `HEAD` at the exact upstream commit, passes `--no-literal-pathspecs` with `-- . :(exclude,icase,top).lattice` on `status`/`diff` calls, and filters top-level `.lattice` out of `changedEntries` ([dfd-charts-read.md](docs/architecture/dfd-charts-read.md#k7-sync-never-touches-lattice-chart-repo-sync-lattice-guard-2027-01-02)). `sub/.lattice/` and `.lattice-extra` remain tracked normally.
+- **Fix, repo-bound Store commits and `in_git`:** on a repo-bound chart (`meta.repo !== null`), Git history belongs to the bound product repository rather than the host-managed Store. `committedTodoPlanKeys` returns an empty set (`in_git: false` in `todo archive list` / `remove`), and `commitTodoStoreMutation` (`--commit-store`) refuses up front before locks, index, or rollback with `STORE_COMMIT_REPO_BOUND` (failing closed on malformed `chart.json`) ([dfd-store-offload.md](docs/architecture/dfd-store-offload.md#compatibility)).
+- **Fix, `isCleanAtHead` parity:** `src/todo-independence-authoritative-observation.mjs` passes `--no-literal-pathspecs` and `-- . :(exclude,icase,top).lattice` so stripped case-variant `.Lattice/` entries never trigger false dirty worktree fallbacks while tracked edits under `sub/.lattice/` remain dirty.
+
 ## 0.142.7 — 2027-01-02
 
 `diagrams compare` resolves Python imports in `src/` layouts and recognizes C++ and other languages that load state machines. No Store schema, command or result key change.
