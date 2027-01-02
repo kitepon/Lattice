@@ -97,7 +97,7 @@ flowchart LR
   git[".git/HEAD, refs, packed-refs"] --> ensure
   ensure -- fixed commit --> git
   git -- base_sha --> record["independence record"]
-  git -- "head (the fixed commit = none)" --> sync["chart repo sync: depth 1, checkout -B"]
+  git -- "head (the fixed commit = none)" --> sync["chart repo sync: depth 1, stripped-tree read-tree"]
 ```
 
 Commands that only read (`list`, `show`, `status`, `display read`) never call it.
@@ -124,24 +124,24 @@ on every later sync.
 |---|---|---|---|
 | 1 | fetch | every sync git call runs with `-c core.fsync=all -c core.fsyncMethod=fsync`; then `.git/shallow` (no git component covers it) is fsynced | objects complete or absent; leftovers are `tmp_*` and locks |
 | 2 | marker `refs/lattice/checkout` = tip (only when HEAD ≠ tip) | `update-ref` under the same config | M present, checkout not started |
-| 3 | `checkout -B <branch> <tip>` | index and refs by the same config | M present; files of `accepted_tip..M` may be old, new, partial, empty or missing |
+| 3 | stripped-tree `read-tree` + `update-ref`/`symbolic-ref` to `<branch>` `<tip>` | index and refs by the same config | M present; files of `accepted_tip..M` may be old, new, partial, empty or missing |
 | 4 | fsync every file the checkout wrote and its directories (Node) | `fsync` | M present, files complete |
 | 5 | save `accepted_tip` = tip | Store `atomicWrite` (already fsyncs) | M = `accepted_tip` |
 | 6 | delete M | `update-ref -d` | clean |
 
-**State x event at the start of a sync** (before today's steps). A = `accepted_tip`, M = the marker, P = the paths that
-differ between A and M (all paths of M when A is null).
+**State x event at the start of a sync** (before today's steps). A = `accepted_tip`, M = the marker, P = the non-top-level-.lattice paths that
+differ between A and M (all non-top-level-.lattice paths of M when A is null).
 
 | State | Next sync | Next state |
 |---|---|---|
 | a lock of ours (`index`, `HEAD`, `refs/heads/<branch>`, `refs/lattice/checkout`, `shallow`, `config`, `packed-refs` `.lock`) older than 10 min | remove it (a live sync git call lives far shorter) | continue |
 | M and any of those locks, younger | `failed` (step `lock`); nothing read further, removed or checked out (a git child of a killed sync may still be writing) | a sync 10 min later removes the lock |
-| no M, a younger lock | the step that needs it answers `failed` | the same |
+| no M, a younger lock | `failed` (step `lock`); nothing read further, removed, or written | a sync 10 min later removes the lock |
 | no M | today's flow | — |
 | no M, but HEAD = A and the index and work tree equal `FETCH_HEAD`, a descendant (a checkout an earlier Lattice left) | set M = `FETCH_HEAD`, then the M rows | M |
 | M = A | the checkout had finished: delete M | today's flow |
 | M, HEAD not in {unborn, A, M} | someone else moved HEAD: delete M | today's flow (`diverged` / `dirty`) |
-| M, every change is ours | remove the files of P (the index stays), `checkout -f -B <branch> M`, steps 4-6 | clean at M, then today's flow |
+| M, every change is ours | remove the files of P (the index stays), stripped-tree `read-tree --reset -u` + `update-ref`/`symbolic-ref` to `<branch>` M, steps 4-6 | clean at M, then today's flow |
 | M, a real tracked edit | `dirty`, nothing moved, M kept | ours again once the edit is reverted |
 | M, an untracked path where the checkout would write | `failed` (step `checkout`, the path named), nothing moved, M kept | ours again once it is moved away |
 
@@ -175,18 +175,20 @@ cut was tested.
 **Contract and mechanism (data-loss protection).** Server-hosted `.lattice/` (and any case variant at the repository root, matching `/^\.lattice$/iu`) is owned exclusively by Lattice Store and Sensor; `chart repo sync` must never read, write, move, or delete any path under it, even concurrently with Store readers/writers and even when the bound repository adds, edits, or deletes tracked `.lattice/` files (or a `.lattice` file/symlink) across commits:
 
 1. **Stripped root tree (`strippedTree(commit)`).** Inspect root entries of `commit` with `git ls-tree -z <commit>`. When no top-level entry matches `/^\.lattice$/iu`, return `${commit}^{tree}` with zero extra objects. When any top-level entry matches, filter those entries out and write the stripped root tree with `git mktree -z` (under `DURABLE_GIT`). A commit containing only `.lattice/` yields `EMPTY_TREE` (`4b825dc642cb6eb9a060e54bf8d69288fbee4904`). Subdirectory paths such as `sub/.lattice/` and sibling names such as `.lattice-extra` are kept and checked out normally.
-2. **Index-only cleanup (`stripLatticeFromIndex()`).** Before any checkout, list `.git/index` entries (`git ls-files -z`) whose first segment matches `/^\.lattice$/iu`; if any exist (e.g. a chart synced by 0.142.7 or earlier), remove them from `.git/index` only via `git update-index --force-remove -z --stdin` (never touches the working tree).
+2. **Early lock check and index-only cleanup (`stripLatticeFromIndex()`).** Immediately after `sweepStaleLocks(dir, branch)`, `chartRepoSync` checks `lock !== null` and returns `failed` (step `lock`) before touching `.git/index`. It then runs `stripLatticeFromIndex()` unconditionally before the `marker`, `status`, and `head === tip` branches (so upgrading from 0.142.7 when `head === tip` still clears legacy `.lattice/*` entries from `.git/index`): list `.git/index` entries (`git ls-files -z`) whose first segment matches `/^\.lattice$/iu` and, if any exist, remove them from `.git/index` only via `git update-index --force-remove -z --stdin` (never touches the working tree).
 3. **Non-clobbering checkout (`checkoutDurably`).** Replace `git checkout -B <branch> <tip>` with:
-   - Normal sync (`force: false`): `git read-tree -m -u <fromTree> <toTree>` where `fromTree` is `EMPTY_TREE` when `head === null` (unborn or `CHART_FIRST_COMMIT`) and `strippedTree(head)` otherwise, and `toTree` is `strippedTree(tip)`. This preserves untracked-file and local-edit refusal on all non-`.lattice` paths while never touching `.lattice/` (`.lattice` exists in neither tree nor index).
+   - Normal sync (`force: false`): run `git update-index -q --refresh` (best-effort) immediately before `git read-tree -m -u <fromTree> <toTree>` so stat-only shifts (e.g. container `overlayfs` copy-up from `fsyncCheckout` or long fetches) refresh cleanly while real byte modifications remain unrefreshed and fail closed; `fromTree` is `EMPTY_TREE` when `head === null` (unborn or `CHART_FIRST_COMMIT`) and `strippedTree(head)` otherwise, and `toTree` is `strippedTree(tip)`. This preserves untracked-file and local-edit refusal on all non-`.lattice` paths while never touching `.lattice/` (`.lattice` exists in neither tree nor index).
    - Verified power-cut recovery (`force: true`, only after `judgeCheckout` proves `verdict === 'ours'`): `git read-tree --reset -u <toTree>`. Because `.lattice` is absent from `<toTree>` and `.git/index`, recovery never overwrites or deletes `.lattice/`.
    - Then `git update-ref refs/heads/<branch> <tip>` followed by `git symbolic-ref HEAD refs/heads/<branch>` (both under `DURABLE_GIT`), keeping `HEAD` at the exact upstream commit SHA `<tip>` on `<branch>`.
 4. **Excluded status, diff, fsync, and recovery paths.**
-   - `git status --porcelain --untracked-files=no`, interrupted-checkout `git diff --cached --quiet <interrupted>` / `git diff --quiet`, and `judgeCheckout` `git diff` calls pass `-- . :(exclude,icase,top).lattice` so the intentional absence of top-level `.lattice` from `.git/index` never causes a false `dirty` result while edits to all other tracked files (including `sub/.lattice/` and `.lattice-extra`) remain `dirty`.
+   - All pathspec-bearing `git` calls (`git status --porcelain --untracked-files=no`, interrupted-checkout `git diff --cached --quiet <interrupted>` / `git diff --quiet`, and `judgeCheckout` `git diff` calls) pass `--no-literal-pathspecs` alongside `-- . :(exclude,icase,top).lattice` so an inherited `GIT_LITERAL_PATHSPECS=1` never disables pathspec magic and the intentional absence of top-level `.lattice` from `.git/index` never causes a false `dirty` result while edits to all other tracked files (including `sub/.lattice/` and `.lattice-extra`) remain `dirty`.
    - `changedEntries(dir, from, to)` filters out entries whose first path segment matches `/^\.lattice$/iu`, so `fsyncCheckout` never opens/fsyncs `.lattice/` paths (preventing `ENOENT` on unmaterialized upstream `.lattice/` files) and `judgeCheckout` never includes any `.lattice/` path in `remove` or flags server-hosted `.lattice/` as `untracked`.
 
 **Power-cut self-exit.** Every step of the power-cut table above remains re-enterable: `CHECKOUT_MARKER` (`refs/lattice/checkout`) pins `<tip>` before `checkoutDurably`, `strippedTree(marker)` is deterministically recomputed from `marker` on recovery, and no failure or cut between `read-tree`, `update-ref`, `symbolic-ref`, `fsyncCheckout`, `saveAccepted`, and marker deletion leaves `.lattice/` touched or sync wedged.
 
-**Consumers.** `HEAD` stays the exact upstream `<tip>` commit SHA (`rev-list`, `merge-base --is-ancestor`, `todo independence`, `sensor`, and BellTeam `diagrams snapshot` — which reads commits from `HEAD` into its own shared checkout — all keep working unchanged). `git ls-files` in the chart directory excludes top-level `.lattice/`, preventing `diagrams compare` from mistaking live server `.lattice/` files for tracked repository files. No Store schema, `lattice.chart_repo_result.v1` field, status code, or CLI flag changes.
+**Consumers.** `HEAD` stays the exact upstream `<tip>` commit SHA (`rev-list`, `merge-base --is-ancestor`, `todo independence`, `sensor`, and BellTeam `diagrams snapshot` — which reads commits from `HEAD` into its own shared checkout — all keep working unchanged). `git ls-files` in the chart directory excludes top-level `.lattice/`, preventing `diagrams compare` from mistaking live server `.lattice/` files for tracked repository files. No Store schema, `lattice.chart_repo_result.v1` field, status code, or CLI flag changes. Two sibling consumers enforce the same invariant:
+- **Store (`src/todo-store-git-transaction.mjs`, Ludmilla):** on a repo-bound chart (`meta.repo !== null`), the Git history belongs to the bound product repository, not the host-managed Store; `committedTodoPlanKeys(repoRoot)` returns an empty `Set` (`in_git: false`), and `commitTodoStoreMutation` (`--commit-store`) refuses up front before locks, index, or rollback with `STORE_COMMIT_REPO_BOUND` (`todo_store_commit_refused_on_repo_bound_chart`, failing closed on malformed `chart.json`).
+- **CodeGraph observation (`src/todo-independence-authoritative-observation.mjs`, Neve):** `isCleanAtHead` passes `['--no-literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', '.', ':(exclude,icase,top).lattice']` so stripped top-level `.lattice`/`.Lattice` entries never trigger false dirty worktree fallbacks while tracked edits under `sub/.lattice/` remain dirty.
 
 ## Shapes
 
