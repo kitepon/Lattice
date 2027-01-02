@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.142.9 — 2027-01-02
+
+`diagrams compare` recognizes inert `net` and `tls` imports across default, namespace, and `require` bindings, and follows PEP 328 package boundaries for non-relative Python imports. No Store schema, command or result key change.
+
+- **Fix, inert `net`/`tls` imports:** `sensor/src/graph/file-facts.ts` stays rule-free and extracts `ImportFact.names` when the file has no parse error (`!tree.rootNode.hasError`) for named ESM imports/re-exports, destructured 1-argument `require(...)` with strict `property_identifier` keys, direct non-computed member access on 1-argument `require(...)`, and single non-exported whole-module bindings (`import m`, `import * as m`, `const|let|var m = require(...)`, or combined `import m, { ... }`) whose every other reference (`identifier`, `shorthand_property_identifier`, `shorthand_property_identifier_pattern`) is solely a read-only non-computed `member_expression`. `src/diagram-compare.mjs` generalizes `INERT_NAMES` to `net` (`isIP`, `isIPv4`, `isIPv6`) and `tls` (`rootCertificates`, `getCACertificates`), eliminating false `boundary_not_drawn` findings while keeping escapes, parse errors, unused bindings, dynamic `import()`, and non-inert members fail-closed ([dfd-diagrams-compare.md](docs/architecture/dfd-diagrams-compare.md#boundaries)).
+- **Fix, Python package boundaries:** `pythonTargets` skips contiguous enclosing directories containing a tracked `__init__.py` (stopping at `.`) before resolving non-relative (`dots === 0`) imports nearest-first up to the repository root, preventing standard-library imports (such as `from collections import Counter`) inside regular packages from falsely matching sibling modules as `connection_not_drawn` while preserving package-qualified imports, relative (`dots > 0`) imports, standalone script siblings, PEP 420 namespace packages, and `src/` layouts; files whose every ancestor through `.` contains `__init__.py` record `absence_uncertain` ([dfd-diagrams-compare.md](docs/architecture/dfd-diagrams-compare.md#uses)).
+
 ## 0.142.8 — 2027-01-02
 
 `chart repo sync` never overwrites, reads, or deletes server-hosted `.lattice/` (or case variants at the repository root), even when the bound repository tracks legacy `.lattice/` files. No Store schema, `lattice.chart_repo_result.v1` field, or CLI flag change.
