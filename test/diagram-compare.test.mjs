@@ -246,6 +246,90 @@ test('Python src/ layout resolves absolute imports nearest-first while keeping r
   assert.ok(result.unjudged.some((u) => u.reason === 'path_not_found' && u.examples.includes('src/pkg/r/rel.py:1')));
 });
 
+test('Python absolute imports skip contiguous enclosing __init__.py directories', async (t) => {
+  const { repo, git, run } = await fixture(t);
+  const pyFiles = {
+    // Repro (kitepon-dev-business 4fbb297e): books/ has __init__.py and sibling collections.py.
+    'apps/books/books/__init__.py': '',
+    'apps/books/books/collections.py': 'class Box:\n    pass\n',
+    'apps/books/books/mf_sync.py': 'from collections import Counter, deque\n',
+    // Nested regular package also skipped.
+    'apps/books/books/sub/__init__.py': '',
+    'apps/books/books/sub/nested.py': 'from collections import Counter\n',
+    // Relative import inside the package still resolves to the sibling.
+    'apps/books/books/rel_use.py': 'from .collections import Box\n',
+    // Package-qualified absolute import still resolves from enclosing non-package root (apps/books).
+    'apps/books/books/qual_use.py': 'from books import collections\n',
+    // Directly-started script in a non-package directory (no __init__.py) still resolves its sibling.
+    'apps/cli/run.py': 'import helper\n',
+    'apps/cli/helper.py': 'x = 1\n',
+    // src/ layout with __init__.py inside pkg/ still resolves pkg.b from src/.
+    'src/pkg/__init__.py': '',
+    'src/pkg/a/__init__.py': '',
+    'src/pkg/a/m.py': 'from pkg.b.m import f\n',
+    'src/pkg/b/__init__.py': '',
+    'src/pkg/b/m.py': 'def f():\n    return 1\n',
+  };
+  for (const [file, text] of Object.entries(pyFiles)) {
+    await mkdir(path.dirname(path.join(repo, file)), { recursive: true });
+    await writeFile(path.join(repo, file), text);
+  }
+  git('add', '-A');
+  const result = await run({
+    schema: 'diagrams.model.v1',
+    tests: ['test/**'],
+    modules: [
+      { id: 'sync', source: ['apps/books/books/mf_sync.py'] },
+      { id: 'nested', source: ['apps/books/books/sub'] },
+      { id: 'rel', source: ['apps/books/books/rel_use.py'] },
+      { id: 'qual', source: ['apps/books/books/qual_use.py'] },
+      { id: 'col', source: ['apps/books/books/collections.py'], ports: [{ id: 'col.box', entry: ['apps/books/books/collections.py#Box'] }] },
+      { id: 'cli', source: ['apps/cli/run.py'] },
+      { id: 'helper', source: ['apps/cli/helper.py'] },
+      { id: 'pa', source: ['src/pkg/a'] },
+      { id: 'pb', source: ['src/pkg/b'], ports: [{ id: 'pb.api', entry: ['src/pkg/b/m.py#f'] }] },
+    ],
+    connections: [
+      { from: 'pa', to: 'pb.api', kind: 'calls' },
+    ],
+  });
+  assert.deepEqual(codes(result), [
+    'connection_not_drawn cli helper apps/cli/helper.py',
+    'connection_not_drawn qual col apps/books/books/collections.py',
+    'connection_not_drawn rel col apps/books/books/collections.py',
+  ]);
+});
+
+test('Python absolute import when every enclosing directory through root has __init__.py is absence_uncertain', async (t) => {
+  const { repo, git, run } = await fixture(t);
+  const pyFiles = {
+    '__init__.py': '',
+    'pkg/__init__.py': '',
+    'pkg/a.py': 'from collections import Counter\n',
+    'pkg/collections.py': 'x = 1\n',
+    'pkg/b.py': 'y = 2\n',
+  };
+  for (const [file, text] of Object.entries(pyFiles)) {
+    await mkdir(path.dirname(path.join(repo, file)), { recursive: true });
+    await writeFile(path.join(repo, file), text);
+  }
+  git('add', '-A');
+  const result = await run({
+    schema: 'diagrams.model.v1',
+    tests: ['test/**'],
+    modules: [
+      { id: 'pa', source: ['pkg/a.py'] },
+      { id: 'pc', source: ['pkg/collections.py'] },
+      { id: 'pb', source: ['pkg/b.py'], ports: [{ id: 'pb.api', entry: ['pkg/b.py'] }] },
+    ],
+    connections: [
+      { from: 'pa', to: 'pb.api', kind: 'calls' },
+    ],
+  });
+  assert.deepEqual(codes(result), []);
+  assert.ok(result.unjudged.some((u) => u.reason === 'absence_uncertain' && u.examples.includes('pkg/a.py:1')));
+});
+
 test('C++, multi-language and PowerShell machine loading', async (t) => {
   const { repo, git, run } = await fixture(t);
   const files = {
