@@ -193,6 +193,7 @@ Write commands:
   independence compile --plan <key> --input <file>  # witness setとsensorから並列可否を記録する
   independence compile --schema --json  # compileが読むwitness set（lattice.todo_witness_set.v5。read_anchorsを使う計画はv6: docs/schemas/lattice.todo_witness_set.v6.schema.json）のJSON Schema
   independence witness migrate --plan <key>  # revision後の宣言をtask migrationで写す
+  independence witness list [--json]  # 未完のある全planの申告・削除予定・図を、完了した工程も含めて読む
   independence witness scaffold --template --plan <key> [--json]  # 未完の工程を並べた下書きのひな形を出す
   independence witness scaffold --schema --json  # 下書き（lattice.todo_witness_draft.v2）のJSON Schema
   independence witness scaffold --plan <key> --input <draft>  # 下書きとfresh観測から宣言を書き出す
@@ -395,7 +396,7 @@ const SUBCOMMAND_USAGE = Object.freeze({
   'todo display source': 'todo display source [--json]  # lattice.todo_store_display_source.v1（安い変更検知。変わった時だけreadする）',
   'todo independence': 'todo independence [--plan <key>] [--json] | mode --plan <key> --set <witness|conversation|enforced> --reason <text>'
     + ' | compile --plan <key> --input <file> | compile --schema --json | witness migrate --plan <key>'
-    + ' | witness scaffold --template --plan <key> [--json] | witness scaffold --schema --json | witness scaffold --plan <key> --input <draft>'
+    + ' | witness list [--json] | witness scaffold --template --plan <key> [--json] | witness scaffold --schema --json | witness scaffold --plan <key> --input <draft>'
     + ' | witness declare --plan <key> --task <id> [--owns <path>[#<function>][,...]] [--reads <path>[#<function>][,...]] [--writes ...]',
   'todo independence mode': 'todo independence mode --plan <key> --set <witness|conversation|enforced> --reason <text>',
   'todo structure': 'todo structure --schema --json | [--plan <key>] --json | input --plan <key> --input <file> [--dry-run --json] | compile --plan <key> --input <file> | realize --plan <key> --task <id> (--planned|--realized <actual-structure.json>) [--commit <HEAD|sha>]... | realize --plan <key> --task <id> --input <full-realization.json> | finalize --plan <key> --json',

@@ -19,4 +19,5 @@ Diagrams and contracts (canonical, one per role):
 | Relations | [dfd-store-relations.md](../../dfd-store-relations.md) |
 | Diagrams of a task (Store part) | [dfd-task-diagrams.md](../../dfd-task-diagrams.md) |
 | Wait graph index and wait token (Store part) | [dfd-wait-graph.md](../../dfd-wait-graph.md) |
+| Rows of finished tasks kept across witness set rewrites | [dfd-store-witness-done.md](../../dfd-store-witness-done.md) |
 | Newer schema values | [dfd-store-newer-value.md](../../dfd-store-newer-value.md) |
