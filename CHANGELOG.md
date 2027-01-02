@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.142.7 — 2027-01-02
+
+`diagrams compare` resolves Python imports in `src/` layouts and recognizes C++ and other languages that load state machines. No Store schema, command or result key change.
+
+- **Fix, Python imports:** `pythonTargets` resolved non-relative Python imports only beside the importing file and at the repository root, falsely refusing valid drawn calls in `src/` layouts (such as `from pkg.b.m import f` in `src/pkg/a/m.py`) as `connection_not_in_code` and missing undrawn imports under `src/`. It now searches every parent directory above the file, nearest first up to the repository root, while keeping relative imports strictly relative ([dfd-diagrams-compare.md](docs/architecture/dfd-diagrams-compare.md#uses)).
+- **Fix, `machine_not_loaded`:** C, C++, Objective-C, Java, Kotlin, Go, Rust, Ruby, PHP, Dart, Scala, Lua and PowerShell (`.ps1`) were not recognized as program files that load `.machine.json` files. The twelve languages now count when a tracked non-test file of the machine's module names `"<name>.machine.json"` (with single quotes, backticks and `/` or `\` separators allowed, per-language comment-only lines skipped, and `Load("<name>")` kept for C# and Swift); `.ps1` follows the Python and shell rule including `computed_import` for runtime-built names ([dfd-diagrams-compare.md](docs/architecture/dfd-diagrams-compare.md#loading-a-machine)).
+
 ## 0.142.6 — 2027-01-02
 
 Overlap between tasks is judged on every chart, and `diagrams compare` finds state machine files that no code loads. No Store schema, command or result key change.
