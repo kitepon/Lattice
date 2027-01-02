@@ -17,9 +17,9 @@ Protected state: other tasks' recorded rows (kept as recorded), the independence
 artifact (written only by compile). No new judgement: what a task owns is the
 member's statement; the machine adds observation and digests only.
 
-## All open plans' declarations, finished tasks included (witness-list, design 2027-01-02, not built)
+## All open plans' declarations, finished tasks included (witness-list, design 2027-01-02, audited, not built)
 
-Status: design for audit (requested by Flora for BellTeam `diagram-view`); the Store part is agreed by Ludmila (2027-01-02).
+Status: passed audit `bellteam/diagram-view-20270102/a1-eternity-audit` with condition M3 (recorded diagrams in each row), written in below (requested by Flora for BellTeam `diagram-view`); the Store part is agreed by Ludmila (2027-01-02).
 Owners: Plan (Alice) the command and who counts as declared; Store (Ludmila) the new file and its one writer.
 
 ```mermaid
@@ -59,7 +59,8 @@ A read: no lock, no write, not in the write-command lists, listed in help. One `
 { schema: "lattice.todo_witness_list_result.v1", project_id,
   plans: [ { plan_key, plan_version,
              tasks: [ { task_id, status, declaration: { owns, reads, writes } | null,
-                        deletes: [ { path, symbol } ] | null } ] } ],
+                        deletes: [ { path, symbol } ] | null,
+                        diagrams: [ { task_id, function, data_flow, state } ] | null } ] } ],
   unreadable: [ { plan_key, reason } ],
   result_digest }
 ```
@@ -84,3 +85,12 @@ No filters, paging or function anchors in `declaration`.
 | Entry | `{path, symbol}`, sorted, no duplicates. `symbol: null` = the file; a name = only that symbol goes, so the file must not be shown as removed. |
 | Task in the input, nothing to delete | `[]`. |
 | No input for the plan, task not in it or `excluded`, or input missing, damaged or newer | `null`. It never fails the row or puts the plan in `unreadable`. |
+
+`diagrams` (audit condition M3) is the recorded diagrams of every listed task, `done` ones included; the display read gives them for open tasks only.
+
+| Case | `diagrams` |
+|---|---|
+| Source | The same Store read: `projectTaskDiagrams` (`src/todo-diagrams.mjs`) per plan, with the chart's cross-plan ledger computed once. No extra read. |
+| Entry | One per source record of the task (`of(task_id).sources`, its own or inherited from upstream, as for an open task), sorted by `task_id`: that task's id and its three references `{repository, commit, path, heading, blob}` as recorded. |
+| No source record | `null`, never `[]`. |
+| A source is still missing upstream (`gaps`) | The records that exist are listed. |
