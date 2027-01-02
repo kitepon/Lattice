@@ -31,9 +31,15 @@ const MEMBER_KINDS = new Set(['method', 'property', 'field', 'function']);
 const SCRIPT_LIBRARIES = /^(?:(?:node:)?(?:child_process|cluster|worker_threads|net|http|https|http2|tls|dgram)|ws|undici|ssh2|@modelcontextprotocol\/.*)$/u;
 // Imports of a listed library that can open nothing (dfd-diagrams-compare.md).
 const INERT_MODULES = /^@modelcontextprotocol\/sdk\/(?:types(?:\.js)?|validation(?:\.js|\/.*)?)$/u;
-const INERT_NET_NAMES = new Set(['isIP', 'isIPv4', 'isIPv6']);
-const inertImport = ({ spec, names }) => INERT_MODULES.test(spec)
-  || (/^(?:node:)?net$/u.test(spec) && names?.length > 0 && names.every((name) => INERT_NET_NAMES.has(name)));
+const INERT_NAMES = new Map([
+  ['net', new Set(['isIP', 'isIPv4', 'isIPv6'])],
+  ['tls', new Set(['rootCertificates', 'getCACertificates'])],
+]);
+const inertImport = ({ spec, names }) => {
+  if (INERT_MODULES.test(spec)) return true;
+  const allowed = INERT_NAMES.get(spec.replace(/^node:/u, ''));
+  return allowed !== undefined && names?.length > 0 && names.every((name) => allowed.has(name));
+};
 const SCRIPT_GLOBALS = new Set(['fetch', 'WebSocket', 'EventSource', 'Worker']);
 const VALUE_KINDS = new Set(['function', 'class', 'variable', 'constant', 'enum']);
 const PYTHON_LIBRARIES = ['subprocess', 'socket', 'multiprocessing', 'http.client', 'http.server', 'urllib.request', 'requests', 'aiohttp', 'websockets'];
@@ -147,18 +153,25 @@ function scriptCandidates(base) {
   return candidates;
 }
 
-/** The files one Python import names: beside the importing file, in a parent directory (nearest first), relative to its package, or from the repository root. */
+/** The files one Python import names: relative to its package (`dots > 0`), or outside contiguous enclosing `__init__.py` dirs (nearest first, up to `.`). */
 function pythonTargets(from, { spec, names = [] }, tracked) {
-  if (spec === null) return [];
+  if (spec === null) return { targets: [], enclosed: false };
   const dots = spec.match(/^\.*/u)[0].length;
   const words = spec.slice(dots).split('.').filter(Boolean);
   const bases = [];
   if (dots > 0) {
     bases.push(path.posix.join(path.posix.dirname(from), ...Array(dots - 1).fill('..')));
   } else {
-    for (let dir = path.posix.dirname(from); ; dir = path.posix.dirname(dir)) {
-      bases.push(dir);
+    let dir = path.posix.dirname(from);
+    while (tracked.has(path.posix.join(dir, '__init__.py'))) {
       if (dir === '.') break;
+      dir = path.posix.dirname(dir);
+    }
+    if (!tracked.has(path.posix.join(dir, '__init__.py'))) {
+      for (; ; dir = path.posix.dirname(dir)) {
+        bases.push(dir);
+        if (dir === '.') break;
+      }
     }
   }
   for (const base of bases) {
@@ -171,9 +184,9 @@ function pythonTargets(from, { spec, names = [] }, tracked) {
       const own = words.length > 0 || dots > 0 ? file(module) : undefined;
       if (own) found.push(own);
     }
-    if (found.length > 0) return [...new Set(found)];
+    if (found.length > 0) return { targets: [...new Set(found)], enclosed: false };
   }
-  return [];
+  return { targets: [], enclosed: dots === 0 && bases.length === 0 };
 }
 
 // Comments and trailing commas out, strings untouched: enough to read a tsconfig.
@@ -423,9 +436,10 @@ export async function compareDiagrams({ modelPath, checkout }) {
       }
     } else if (fact.language === 'python') {
       for (const item of fact.imports) {
-        const targets = pythonTargets(file, item, tracked);
+        const { targets, enclosed } = pythonTargets(file, item, tracked);
         for (const to of targets) if (to !== file) use(file, to, item.line);
-        if (targets.length === 0 && item.spec?.startsWith('.')) unfollowed(file, 'path_not_found', unit.module, `${file}:${item.line}`);
+        if (enclosed) unfollowed(file, 'absence_uncertain', unit.module, `${file}:${item.line}`);
+        else if (targets.length === 0 && item.spec?.startsWith('.')) unfollowed(file, 'path_not_found', unit.module, `${file}:${item.line}`);
       }
       if (/\bimportlib\b|\bsys\.path\b|\b__import__\b/u.test(await readFile(path.join(root, file), 'utf8'))) {
         unfollowed(file, 'python_dynamic_import', unit.module, file);
