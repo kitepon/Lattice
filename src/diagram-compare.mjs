@@ -147,13 +147,20 @@ function scriptCandidates(base) {
   return candidates;
 }
 
-/** The files one Python import names: beside the importing file, relative to its package, or from the repository root. */
+/** The files one Python import names: beside the importing file, in a parent directory (nearest first), relative to its package, or from the repository root. */
 function pythonTargets(from, { spec, names = [] }, tracked) {
   if (spec === null) return [];
   const dots = spec.match(/^\.*/u)[0].length;
   const words = spec.slice(dots).split('.').filter(Boolean);
-  let bases = [path.posix.dirname(from), '.'];
-  if (dots > 0) bases = [path.posix.join(path.posix.dirname(from), ...Array(dots - 1).fill('..'))];
+  const bases = [];
+  if (dots > 0) {
+    bases.push(path.posix.join(path.posix.dirname(from), ...Array(dots - 1).fill('..')));
+  } else {
+    for (let dir = path.posix.dirname(from); ; dir = path.posix.dirname(dir)) {
+      bases.push(dir);
+      if (dir === '.') break;
+    }
+  }
   for (const base of bases) {
     const module = path.posix.join(base, ...words);
     const file = (stem) => [`${stem}.py`, path.posix.join(stem, '__init__.py')].find((name) => tracked.has(name));
@@ -201,19 +208,27 @@ async function aliasMatcher(root, tracked) {
 }
 
 // --- which program files load a state machine (dfd-diagrams-compare.md, "Loading a machine") -------------------------
-const PROGRAM = /\.(?:[cm]?[jt]s|[jt]sx|py|sh|bash|cs|swift)$/u;
+const PROGRAM = /\.(?:[cm]?[jt]s|[jt]sx|py|sh|bash|ps1|cs|swift|c|h|cc|cpp|cxx|hh|hpp|hxx|m|mm|java|kt|kts|go|rs|rb|php|dart|scala|sc|lua)$/u;
 const HASH_COMMENT = /^\s*#/u;
+const LUA_COMMENT = /^\s*--/u;
 const SLASH_COMMENT = /^\s*(?:\/\/|\*(?:\s|\/|$)|\/\*(?!.*\*\/\s*\S))/u;
+const QUOTED_LANG = /\.(?:c|h|cc|cpp|cxx|hh|hpp|hxx|m|mm|java|kt|kts|go|rs|rb|php|dart|scala|sc|lua)$/u;
 const MACHINE_TEXT = /(['"`])((?:(?!\1)[^\\\n])*\.machine\.json)\1/gu;
-// A name with a variable or a joined piece in front of `.machine.json`, in Python and shell.
+// A name with a variable or a joined piece in front of `.machine.json`, in Python, shell and PowerShell.
 const BUILT_NAME = /(?:\{[^{}\n]*\}|\$\{?\w+\}?|%s|\+\s*['"])([\w.-]*\.machine\.json)/gu;
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+const commentFor = (file) => {
+  if (/\.(?:py|sh|bash|ps1|rb)$/u.test(file)) return (line) => HASH_COMMENT.test(line);
+  if (file.endsWith('.lua')) return (line) => LUA_COMMENT.test(line);
+  if (file.endsWith('.php')) return (line) => SLASH_COMMENT.test(line) || HASH_COMMENT.test(line);
+  return (line) => SLASH_COMMENT.test(line);
+};
 
 /** Takes out of `pending` each machine that this file loads; marks those it may load by a path the text does not show. */
 function readMachineLoads(file, source, pending, module, isAlias) {
-  const hash = /\.(?:py|sh|bash)$/u.test(file);
-  const comment = hash ? HASH_COMMENT : SLASH_COMMENT;
-  const text = source.split('\n').filter((line) => !comment.test(line)).join('\n');
+  const hash = /\.(?:py|sh|bash|ps1)$/u.test(file);
+  const isComment = commentFor(file);
+  const text = source.split('\n').filter((line) => !isComment(line)).join('\n');
   const own = [...pending].filter(([, entry]) => module !== undefined && entry.unit?.module === module);
   const doubt = (entry, reason) => { entry.doubt ??= { reason, file }; };
 
@@ -231,6 +246,12 @@ function readMachineLoads(file, source, pending, module, isAlias) {
   if (/\.(?:cs|swift)$/u.test(file)) {
     for (const [machine, entry] of own) {
       if (new RegExp(`["/]${escaped(entry.name)}"|\\bLoad\\(\\s*"${escaped(entry.stem)}"`, 'u').test(text)) pending.delete(machine);
+    }
+    return;
+  }
+  if (QUOTED_LANG.test(file)) {
+    for (const [machine, entry] of own) {
+      if (new RegExp(`["'\`/\\\\]${escaped(entry.name)}["'\`]`, 'u').test(text)) pending.delete(machine);
     }
     return;
   }
@@ -593,7 +614,7 @@ export async function compareDiagrams({ modelPath, checkout }) {
     else {
       found('machine_not_loaded', [machine.id], { module: machine.module ?? '', path: machine.file,
         detail: `no program file loads ${name}`,
-        write: `In module ${unit.module}, load "${name}" from the code that runs it (JavaScript and TypeScript: a relative path to the file; Python and shell: its name; C# and Swift: "${name}" or Load("${name.replace(/\.machine\.json$/u, '')}")), or remove the machine file.` });
+        write: `In module ${unit.module}, load "${name}" from the code that runs it (JavaScript and TypeScript: a relative path to the file; Python, shell and PowerShell: its name; C# and Swift: "${name}" or Load("${name.replace(/\.machine\.json$/u, '')}"); C, C++, Objective-C, Java, Kotlin, Go, Rust, Ruby, PHP, Dart, Scala and Lua: quoted "${name}"), or remove the machine file.` });
     }
   }
 
