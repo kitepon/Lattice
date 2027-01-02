@@ -16,3 +16,58 @@ unchanged (ADR 0127, ADR 0136, a32/a35); this command composes them for one row.
 Protected state: other tasks' recorded rows (kept as recorded), the independence
 artifact (written only by compile). No new judgement: what a task owns is the
 member's statement; the machine adds observation and digests only.
+
+## All open plans' declarations, finished tasks included (witness-list, design 2027-01-02, not built)
+
+Status: design for audit (requested by Flora for BellTeam `diagram-view`); the Store part waits for Ludmila's agreement.
+Owners: Plan (Alice) the command and who counts as declared; Store (Ludmila) the new file and its one writer.
+
+```mermaid
+flowchart LR
+  W["every witness set write: declare, scaffold --input, compile, witness migrate, split"] --> S["Store witness writer"]
+  S -- "row leaves the set while its task is done" --> K[("witness-done/&lt;plan&gt;.json")]
+  S --> L[("witness/&lt;plan&gt;.json")]
+  R["todo independence witness list --json"] -- "one Store read, no lock" --> T[("Store: plans and task states")]
+  R --> L
+  R --> K
+```
+
+### Keeping a finished task's row
+
+| Step | Rule |
+|---|---|
+| Where | `.lattice/todo/witness-done/<plan_key>.json`, `lattice.todo_witness_done.v1` `{schema, project_id, plan_key, tasks: {<task_id>: {owns: [path], reads: [path], writes: [path]}}}`, canonical JSON + LF. Paths only: no anchors, no observation, no digest of the set. A separate directory, because a plan key can contain `.`. The witness set and its schema do not change. |
+| Writer | The Store's witness set writer (`writeTodoWitnessSetUnderOperation`), the one point every write goes through. A row that is in the recorded set, is absent from the new one and whose task is `done` is merged into the kept file (a later row of the same task replaces it). Task states are read for that plan only, and only when a row leaves. No caller passes anything new. |
+| Direct write removed | `witness scaffold --input` writes the file itself today (`writeFile`); it moves to `writeTodoWitnessSet`. |
+| Order | Kept file first, then the witness set. A crash between them leaves the row in both; the set wins on read, and the retry rewrites the same bytes. |
+| Judgment | Compile, relations, `waiting_for`, enforced start, `todo show` and the draft template never read the kept file, so a kept row cannot change a verdict and needs no fresh observation (its files may be gone). |
+| Withdrawn row | A row removed while its task is unfinished (left out of a scaffold or compile draft) is not kept. |
+| Revision | Task ids that stay keep their row. A revision that removes a task hides its row (the list walks the plan's tasks). Shortcut: a revision that carries a done task to a new id leaves the row under the old id, so the task reads as undeclared; follow the migration here if such revisions appear. |
+| Lifetime | The file stays after the plan's last task finishes (as `witness/` does); the list skips the plan. Reopened task: only the live set counts for it. |
+| Compatibility | Older seats ignore the directory (as `relations/`). A write by an older version drops finished rows without keeping them; they read as undeclared. It is committed with the rest of `.lattice/todo`; offload leaves it, as it leaves `witness/`. |
+
+Rows dropped before this ships are not recovered.
+
+### `todo independence witness list --json`
+
+A read: no lock, no write, not in the write-command lists, listed in help. One `readTodoStoreReadOnly`, then at most two small files per plan that has an open task (a task neither `done` nor `retired`).
+
+```
+{ schema: "lattice.todo_witness_list_result.v1", project_id,
+  plans: [ { plan_key, plan_version,
+             tasks: [ { task_id, status, declaration: { owns, reads, writes } | null } ] } ],
+  unreadable: [ { plan_key, reason } ],
+  result_digest }
+```
+
+| Case | Answer |
+|---|---|
+| Task in the live set | Its row as paths. |
+| `done` task not in the live set | The kept row, else `null`. |
+| Any other task not in the live set | `null`. Never an empty declaration: `null` = no data, `[]` = the member declared none. |
+| Retired task | Left out. |
+| Plan with no open task | Left out. |
+| A plan's set or kept file damaged or newer | That plan is in `unreadable` (with the error reason) and not in `plans`; the others answer. |
+| The Store itself unreadable | The command fails as other reads do. |
+
+No filters, paging or function anchors.
