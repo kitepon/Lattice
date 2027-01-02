@@ -204,3 +204,93 @@ test('a machine is loaded only by program code, each language in its own way', a
   assert.deepEqual(doubted, ['computed_import a/built/run.machine.json (b/built.mjs)',
     'computed_import a/joined.machine.json (a/joined.mjs)', 'no_owner free/lost.machine.json']);
 });
+
+test('Python src/ layout resolves absolute imports nearest-first while keeping relative imports strict', async (t) => {
+  const { repo, git, run } = await fixture(t);
+  const pyFiles = {
+    'src/pkg/a/m.py': 'from pkg.b.m import f\nfrom pkg.c.m import g\n',
+    'src/pkg/r/rel.py': 'from ..d import missing\n',
+    'src/pkg/b/m.py': 'def f():\n    return 1\n',
+    'src/pkg/c/m.py': 'def g():\n    return 2\n',
+    'pkg/b/m.py': 'def f():\n    return 99\n',
+    'pkg/d.py': 'def missing():\n    return 3\n',
+  };
+  for (const [file, text] of Object.entries(pyFiles)) {
+    await mkdir(path.dirname(path.join(repo, file)), { recursive: true });
+    await writeFile(path.join(repo, file), text);
+  }
+  git('add', '-A');
+  const result = await run({
+    schema: 'diagrams.model.v1',
+    tests: ['test/**'],
+    modules: [
+      { id: 'pa', source: ['src/pkg/a'] },
+      { id: 'pr', source: ['src/pkg/r'] },
+      { id: 'pb', source: ['src/pkg/b'], ports: [{ id: 'pb.api', entry: ['src/pkg/b/m.py#f'] }] },
+      { id: 'pc', source: ['src/pkg/c'], ports: [{ id: 'pc.api', entry: ['src/pkg/c/m.py#g'] }] },
+      { id: 'rootb', source: ['pkg/b'], ports: [{ id: 'rootb.api', entry: ['pkg/b/m.py#f'] }] },
+      { id: 'rootd', source: ['pkg/d.py'] },
+    ],
+    connections: [
+      { from: 'pa', to: 'pb.api', kind: 'calls' },
+      { from: 'pa', to: 'rootb.api', kind: 'calls' },
+    ],
+  });
+  // Nearest-first: `from pkg.b.m import f` resolves to src/pkg/b/m.py (drawn, passes), not root pkg/b/m.py (not in code).
+  // Undrawn cross-module import under src/ (src/pkg/c/m.py) is caught.
+  assert.deepEqual(codes(result), [
+    'connection_not_drawn pa pc src/pkg/c/m.py',
+    'connection_not_in_code pa rootb.api',
+  ]);
+  // Relative import `from ..d import missing` must stay strictly relative and not walk up to root pkg/d.py.
+  assert.ok(result.unjudged.some((u) => u.reason === 'path_not_found' && u.examples.includes('src/pkg/r/rel.py:1')));
+});
+
+test('C++, multi-language and PowerShell machine loading', async (t) => {
+  const { repo, git, run } = await fixture(t);
+  const files = {
+    // Loads in C-family, JVM, Go, Rust, Ruby, PHP, Dart, Scala, Lua, and PowerShell.
+    'a/load.c': 'load("dir/c.machine.json");\n',
+    'a/load.cpp': 'load("cpp.machine.json");\n',
+    'a/sep.hpp': 'const char* p = "dir\\\\cpp-sep.machine.json";\n',
+    'a/load.mm': 'NSString *p = @"objc.machine.json";\n',
+    'a/Load.java': 'read("java.machine.json");\n',
+    'a/Load.kt': 'read("kt.machine.json");\n',
+    'a/load.go': 'p := `go.machine.json`\n',
+    'a/load.rs': 'let p = "rs.machine.json";\n',
+    'a/load.rb': "p = 'rb.machine.json'\n",
+    'a/load.php': "<?php $p = 'php.machine.json';\n",
+    'a/load.dart': "final p = 'dart.machine.json';\n",
+    'a/Load.scala': 'val p = "scala.machine.json"\n',
+    'a/load.lua': "local p = 'lua.machine.json'\n",
+    'a/load.ps1': '$p = Join-Path $PSScriptRoot "ps1.machine.json"\n',
+    // Not loads: comment-only lines, other module, bare stem, full path alone in ps1, unquoted mention.
+    'a/cmt.cpp': '// load("cmt-cpp.machine.json");\n/* "cmt-block.machine.json" */\n',
+    'a/cmt.rb': "# 'cmt-rb.machine.json'\n",
+    'a/cmt.lua': "-- 'cmt-lua.machine.json'\n",
+    'a/cmt.php': "<?php\n// 'cmt-php-slash.machine.json'\n# 'cmt-php-hash.machine.json'\n",
+    'a/cmt.ps1': '# "cmt-ps1.machine.json"\n',
+    'b/other.cpp': 'load("other-cpp.machine.json");\n',
+    'a/bare.cpp': 'Load("cpp-bare");\n',
+    'a/pack.ps1': '$files = @("a/ps1-pack.machine.json")\n',
+    'a/unquoted.cpp': 'int x = unquoted.machine.json;\n',
+    // Runtime-built name in PowerShell.
+    'a/built.ps1': '$p = "$dir/$name-built.machine.json"\n',
+  };
+  const loaded = ['c', 'cpp', 'cpp-sep', 'objc', 'java', 'kt', 'go', 'rs', 'rb', 'php', 'dart', 'scala', 'lua', 'ps1'];
+  const notLoaded = ['cmt-cpp', 'cmt-block', 'cmt-rb', 'cmt-lua', 'cmt-php-slash', 'cmt-php-hash', 'cmt-ps1',
+    'other-cpp', 'cpp-bare', 'ps1-pack', 'unquoted'];
+  const machines = [...loaded, ...notLoaded, 'ps1-built'].map((id) => `a/${id}.machine.json`);
+  for (const file of [...machines, ...Object.keys(files)]) {
+    await mkdir(path.dirname(path.join(repo, file)), { recursive: true });
+    await writeFile(path.join(repo, file), files[file] ?? '{}\n');
+  }
+  git('add', '-A');
+  const value = model();
+  value.machines = machines.map((file) => ({ id: path.posix.basename(file, '.machine.json'), module: 'a', file }));
+  const result = await run(value);
+  assert.deepEqual(codes(result).filter((c) => c.startsWith('machine_not_loaded')),
+    notLoaded.sort().map((id) => `machine_not_loaded ${id}`));
+  const doubted = result.unjudged.flatMap((u) => u.examples.filter((e) => e.includes('.machine.json')).map((e) => `${u.reason} ${e}`)).sort();
+  assert.deepEqual(doubted, ['computed_import a/ps1-built.machine.json (a/built.ps1)']);
+});
