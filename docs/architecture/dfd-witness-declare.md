@@ -58,7 +58,8 @@ A read: no lock, no write, not in the write-command lists, listed in help. One `
 ```
 { schema: "lattice.todo_witness_list_result.v1", project_id,
   plans: [ { plan_key, plan_version,
-             tasks: [ { task_id, status, declaration: { owns, reads, writes } | null } ] } ],
+             tasks: [ { task_id, status, declaration: { owns, reads, writes } | null,
+                        deletes: [ { path, symbol } ] | null } ] } ],
   unreadable: [ { plan_key, reason } ],
   result_digest }
 ```
@@ -73,4 +74,13 @@ A read: no lock, no write, not in the write-command lists, listed in help. One `
 | A plan's set or kept file damaged or newer | That plan is in `unreadable` (with the error reason) and not in `plans`; the others answer. |
 | The Store itself unreadable | The command fails as other reads do. |
 
-No filters, paging or function anchors.
+No filters, paging or function anchors in `declaration`.
+
+`deletes` (added for Flora, the consumer) is what the plan's recorded structure input marks with effect `delete`; it is not a declaration and never changes `declaration`.
+
+| Case | `deletes` |
+|---|---|
+| Source | One more read per plan with an open task, through the existing Store port `readTodoStructureSource`: `tasks[].planned.code_anchors` with effect `delete`, matched by task id. No new member input, no Store change, no git or sensor run. Realizations are not read, so this is the plan as recorded. |
+| Entry | `{path, symbol}`, sorted, no duplicates. `symbol: null` = the file; a name = only that symbol goes, so the file must not be shown as removed. |
+| Task in the input, nothing to delete | `[]`. |
+| No input for the plan, task not in it or `excluded`, or input missing, damaged or newer | `null`. It never fails the row or puts the plan in `unreadable`. |
