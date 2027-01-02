@@ -11,6 +11,7 @@ import { commitTodoStoreMutation } from '../src/todo-store-git-transaction.mjs';
 import {
   createTodoStoreWriter,
   initializeTodoStore,
+  writeTodoChartMeta,
 } from '../src/todo-store.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -495,4 +496,63 @@ test('holdStoreLocks lets only its own async context re-enter; a writer outside 
   assert.deepEqual(inside, { reentered: 'reentered', refused: inside.refused });
   assert.notEqual(inside.refused, 'wrote');
   assert.equal(await withStoreLock({ lockPath, createParent: false, waitMs: 0 }, async () => 'free'), 'free');
+});
+
+test('commitTodoStoreMutation refuses repo-bound charts before locks and leaves legacy manifest untouched', async (t) => {
+  const root = await workspace(t);
+  const manifestPath = path.join(root, '.lattice/todo/manifest.json');
+  const manifestBefore = await readFile(manifestPath, 'utf8');
+  await writeTodoChartMeta({
+    repoRoot: root,
+    patch: { repo: { url: 'https://example.invalid/org/repo.git', branch: 'main', accepted_tip: null } },
+  });
+  let ran = false;
+  await assert.rejects(
+    commitTodoStoreMutation({
+      repoRoot: root,
+      argv: ['start', '--plan', 'main', '--task', 'T1'],
+      env: cliEnv(),
+      action: async () => { ran = true; return { ok: true }; },
+    }),
+    { code: 'STORE_COMMIT_REPO_BOUND', message: 'todo_store_commit_refused_on_repo_bound_chart' },
+  );
+  assert.equal(ran, false);
+  assert.equal(await readFile(manifestPath, 'utf8'), manifestBefore);
+  for (const lockFile of ['.git/lattice-todo-store-commit.lock', '.lattice/.operation.lock', '.lattice/todo/.write.lock']) {
+    await assert.rejects(readFile(path.join(root, lockFile)), { code: 'ENOENT' });
+  }
+});
+
+test('commitTodoStoreMutation fails closed on malformed chart.json before locks', async (t) => {
+  const root = await workspace(t);
+  await writeFile(path.join(root, '.lattice/chart.json'), '{not-json\n');
+  let ran = false;
+  await assert.rejects(
+    commitTodoStoreMutation({
+      repoRoot: root,
+      argv: ['start', '--plan', 'main', '--task', 'T1'],
+      env: cliEnv(),
+      action: async () => { ran = true; return { ok: true }; },
+    }),
+    { code: 'STORE_INCONSISTENT', detail: { ref: '.lattice/chart.json', reason: 'chart_meta_invalid' } },
+  );
+  assert.equal(ran, false);
+  for (const lockFile of ['.git/lattice-todo-store-commit.lock', '.lattice/.operation.lock', '.lattice/todo/.write.lock']) {
+    await assert.rejects(readFile(path.join(root, lockFile)), { code: 'ENOENT' });
+  }
+});
+
+test('commitTodoStoreMutation continues working on a chart with meta.repo === null', async (t) => {
+  const root = await workspace(t);
+  await writeTodoChartMeta({ repoRoot: root, patch: { name: 'non-bound', repo: null } });
+  const result = await commitTodoStoreMutation({
+    repoRoot: root,
+    argv: ['start', '--plan', 'main', '--task', 'T1'],
+    env: cliEnv(),
+    action: async () => {
+      await writeFile(path.join(root, '.lattice/todo/non-bound.txt'), 'ok\n');
+      return { ok: true };
+    },
+  });
+  assert.equal(result.commit.paths.includes('.lattice/todo/non-bound.txt'), true);
 });

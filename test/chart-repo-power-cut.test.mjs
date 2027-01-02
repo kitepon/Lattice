@@ -30,17 +30,17 @@ function workspace(context, initial) {
     git(upstream, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'c');
     return git(upstream, 'rev-parse', 'HEAD');
   };
-  const lattice = (...args) => {
+  const lattice = (args, extraEnv = {}) => {
     const run = spawnSync(process.execPath, [bin, ...args, '--json'], { cwd: base, encoding: 'utf8',
-      env: { ...process.env, LATTICE_CHARTS_ROOT: root, LATTICE_PROJECT_ID: 'code', LATTICE_SEAT_ID: 'bot-a' } });
+      env: { ...process.env, LATTICE_CHARTS_ROOT: root, LATTICE_PROJECT_ID: 'code', LATTICE_SEAT_ID: 'bot-a', ...extraEnv } });
     assert.equal(run.status, 0, run.stderr);
     return JSON.parse(run.stdout);
   };
   const url = pathToFileURL(upstream).href;
   const first = commit(initial);
-  lattice('chart', 'set', '--name', 'Code');
-  lattice('chart', 'repo', 'bind', '--url', url, '--branch', 'main');
-  const sync = () => lattice('chart', 'repo', 'sync');
+  lattice(['chart', 'set', '--name', 'Code']);
+  lattice(['chart', 'repo', 'bind', '--url', url, '--branch', 'main']);
+  const sync = (extraEnv) => lattice(['chart', 'repo', 'sync'], extraEnv);
   // What a sync cut during its checkout leaves: the marker, and the files in whatever state the test gives them.
   const cut = (tip, { checkout = true } = {}) => {
     git(chart, 'fetch', '--quiet', '--no-tags', url, 'main');
@@ -153,4 +153,135 @@ test('locks a cut left are removed once stale; a young one stops recovery before
   for (const lock of locks) utimesSync(lock, past, past);
   healed(w.sync(), second);
   w.clean(second);
+});
+
+test('a young lock stops sync even when no checkout marker exists', (context) => {
+  const w = workspace(context, { 'a.txt': 'one\n', '.lattice/todo/manifest.json': 'evil\n' });
+  w.sync();
+  const lock = path.join(w.chart, '.git', 'index.lock');
+  writeFileSync(lock, '');
+  const locked = w.sync();
+  assert.deepEqual([locked.status, locked.failure?.step, locked.failure?.message], ['failed', 'lock', '.git/index.lock exists']);
+  rmSync(lock);
+  assert.equal(w.sync().status, 'current');
+});
+
+test('K7 sync never touches top-level .lattice/ while keeping sub/.lattice and .lattice-extra', (context) => {
+  const w = workspace(context, {
+    '.lattice/todo/manifest.json': '{"evil":"v1"}\n',
+    '.lattice/chart.json': '{"evil":"chart-v1"}\n',
+    'sub/.lattice/keep.txt': 'sub-v1\n',
+    '.lattice-extra': 'extra-v1\n',
+    'a.txt': 'one\n',
+  });
+  const liveManifest = path.join(w.chart, '.lattice', 'todo', 'manifest.json');
+  const liveChart = path.join(w.chart, '.lattice', 'chart.json');
+  mkdirSync(path.dirname(liveManifest), { recursive: true });
+  writeFileSync(liveManifest, '{"live":"server-manifest"}\n');
+  const initialChartJson = JSON.parse(readFileSync(liveChart, 'utf8'));
+
+  const checkLive = (expectedTip) => {
+    assert.equal(readFileSync(liveManifest, 'utf8'), '{"live":"server-manifest"}\n');
+    const chartJson = JSON.parse(readFileSync(liveChart, 'utf8'));
+    assert.equal(chartJson.name, initialChartJson.name);
+    assert.equal(chartJson.repo.accepted_tip, expectedTip);
+  };
+  const indexedTopLattice = () => git(w.chart, 'ls-files').split('\n').filter((p) => /^\.lattice$/iu.test(p.split('/')[0]));
+
+  // Initial sync from unborn/first commit
+  const initial = w.sync();
+  assert.deepEqual([initial.status, initial.tip], ['synced', w.first], JSON.stringify(initial));
+  assert.equal(git(w.chart, 'rev-parse', 'HEAD'), w.first);
+  checkLive(w.first);
+  assert.deepEqual(indexedTopLattice(), []);
+  assert.deepEqual([w.read('sub/.lattice/keep.txt'), w.read('.lattice-extra')], ['sub-v1\n', 'extra-v1\n']);
+
+  // 0.142.7-style upgrade when head === tip and .lattice/* is already in .git/index
+  git(w.chart, 'update-index', '--add', '--cacheinfo', `100644,${git(w.chart, 'rev-parse', `${w.first}:.lattice/todo/manifest.json`)},.lattice/todo/manifest.json`);
+  assert.ok(indexedTopLattice().length > 0);
+  const upgraded = w.sync({ GIT_LITERAL_PATHSPECS: '1' });
+  assert.deepEqual([upgraded.status, upgraded.tip], ['current', w.first], JSON.stringify(upgraded));
+  assert.deepEqual(indexedTopLattice(), []);
+  checkLive(w.first);
+
+  // Upstream modify commit + stat-only shift via utimesSync + GIT_LITERAL_PATHSPECS=1
+  const second = w.commit({
+    '.lattice/todo/manifest.json': '{"evil":"v2"}\n',
+    '.lattice/chart.json': '{"evil":"chart-v2"}\n',
+    'sub/.lattice/keep.txt': 'sub-v2\n',
+    '.lattice-extra': 'extra-v2\n',
+    'a.txt': 'two\n',
+  });
+  const shifted = new Date(Date.now() + 60_000);
+  utimesSync(path.join(w.chart, 'a.txt'), shifted, shifted);
+  const modified = w.sync({ GIT_LITERAL_PATHSPECS: '1' });
+  assert.deepEqual([modified.status, modified.tip], ['synced', second], JSON.stringify(modified));
+  checkLive(second);
+  assert.deepEqual(indexedTopLattice(), []);
+  assert.deepEqual([w.read('sub/.lattice/keep.txt'), w.read('.lattice-extra'), w.read('a.txt')], ['sub-v2\n', 'extra-v2\n', 'two\n']);
+
+  // Real edit in sub/.lattice/keep.txt still reports dirty
+  w.put('sub/.lattice/keep.txt', 'local-sub-edit\n');
+  assert.equal(w.sync({ GIT_LITERAL_PATHSPECS: '1' }).status, 'dirty');
+  assert.equal(w.read('sub/.lattice/keep.txt'), 'local-sub-edit\n');
+  w.put('sub/.lattice/keep.txt', 'sub-v2\n');
+
+  // Upstream delete commit + forced power-cut recovery
+  const third = w.commit({
+    '.lattice/todo/manifest.json': null,
+    '.lattice/chart.json': null,
+    'a.txt': 'three\n',
+  });
+  w.cut(third, { checkout: false });
+  w.put('a.txt', '');
+  healed(w.sync({ GIT_LITERAL_PATHSPECS: '1' }), third);
+  checkLive(third);
+  assert.deepEqual(indexedTopLattice(), []);
+  assert.equal(w.read('a.txt'), 'three\n');
+  assert.equal(git(w.chart, 'rev-parse', 'HEAD'), third);
+  assert.equal(git(w.chart, '--no-literal-pathspecs', 'status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude,icase,top).lattice'), '');
+});
+
+test('K7 sync ignores case-variant top-level .Lattice/ without touching live .lattice/', (context) => {
+  // Kept in a separate upstream repo so .lattice/ and .Lattice/ never collide on case-insensitive filesystems (NTFS/APFS).
+  const w = workspace(context, {
+    '.Lattice/legacy.txt': 'upper-v1\n',
+    'a.txt': 'one\n',
+  });
+  const liveManifest = path.join(w.chart, '.lattice', 'todo', 'manifest.json');
+  mkdirSync(path.dirname(liveManifest), { recursive: true });
+  writeFileSync(liveManifest, '{"live":"server-manifest"}\n');
+  const indexedTopLattice = () => git(w.chart, 'ls-files').split('\n').filter((p) => /^\.lattice$/iu.test(p.split('/')[0]));
+
+  const initial = w.sync({ GIT_LITERAL_PATHSPECS: '1' });
+  assert.deepEqual([initial.status, initial.tip], ['synced', w.first], JSON.stringify(initial));
+  assert.equal(readFileSync(liveManifest, 'utf8'), '{"live":"server-manifest"}\n');
+  assert.deepEqual(indexedTopLattice(), []);
+  assert.equal(w.read('a.txt'), 'one\n');
+
+  // 0.142.7-style upgrade when head === tip and .Lattice/legacy.txt is already in .git/index
+  git(w.chart, 'update-index', '--add', '--cacheinfo', `100644,${git(w.chart, 'rev-parse', `${w.first}:.Lattice/legacy.txt`)},.Lattice/legacy.txt`);
+  assert.ok(indexedTopLattice().length > 0);
+  const upgraded = w.sync({ GIT_LITERAL_PATHSPECS: '1' });
+  assert.deepEqual([upgraded.status, upgraded.tip], ['current', w.first], JSON.stringify(upgraded));
+  assert.deepEqual(indexedTopLattice(), []);
+  assert.equal(readFileSync(liveManifest, 'utf8'), '{"live":"server-manifest"}\n');
+
+  const second = w.commit({ '.Lattice/legacy.txt': 'upper-v2\n', 'a.txt': 'two\n' });
+  assert.deepEqual([w.sync({ GIT_LITERAL_PATHSPECS: '1' }).status, git(w.chart, 'rev-parse', 'HEAD')], ['synced', second]);
+  assert.equal(readFileSync(liveManifest, 'utf8'), '{"live":"server-manifest"}\n');
+  assert.deepEqual(indexedTopLattice(), []);
+  assert.equal(w.read('a.txt'), 'two\n');
+});
+
+test('K7 sync handles a commit containing only .lattice/ (EMPTY_TREE)', (context) => {
+  const w = workspace(context, { '.lattice/todo/manifest.json': '{"evil":"only"}\n' });
+  const liveManifest = path.join(w.chart, '.lattice', 'todo', 'manifest.json');
+  mkdirSync(path.dirname(liveManifest), { recursive: true });
+  writeFileSync(liveManifest, '{"live":"only-server"}\n');
+  const synced = w.sync();
+  assert.deepEqual([synced.status, synced.tip], ['synced', w.first], JSON.stringify(synced));
+  assert.equal(readFileSync(liveManifest, 'utf8'), '{"live":"only-server"}\n');
+  assert.equal(git(w.chart, 'ls-files'), '');
+  assert.equal(git(w.chart, 'rev-parse', 'HEAD'), w.first);
 });

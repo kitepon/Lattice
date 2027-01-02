@@ -48,6 +48,8 @@ const DURABLE_GIT = ['-c', 'core.fsync=all', '-c', 'core.fsyncMethod=fsync'];
 const CHECKOUT_MARKER = 'refs/lattice/checkout';
 const STALE_LOCK_MS = 10 * 60_000;
 const MAX_GIT_OUTPUT = 512 * 1024 * 1024;
+const EXCLUDE_LATTICE = ['--', '.', ':(exclude,icase,top).lattice'];
+const isTopLevelLattice = (entryPath) => /^\.lattice$/iu.test(entryPath.split('/')[0]);
 
 /** Remove our git locks no live sync can still hold; returns the first younger one, or null. */
 async function sweepStaleLocks(dir, branch) {
@@ -75,14 +77,15 @@ async function changedEntries(dir, from, to) {
       const tab = line.indexOf('\t');
       const [mode, , sha] = line.slice(0, tab).split(' ');
       return { path: line.slice(tab + 1), from: null, to: { mode, sha } };
-    });
+    }).filter((entry) => !isTopLevelLattice(entry.path));
   }
   const fields = await read(['diff-tree', '-r', '-z', '--no-renames', '--no-abbrev', from, to]);
   const side = (mode, sha) => (mode === '000000' ? null : { mode, sha });
   const entries = [];
   for (let index = 0; index < fields.length; index += 2) {
     const [oldMode, newMode, oldSha, newSha] = fields[index].slice(1).split(' ');
-    entries.push({ path: fields[index + 1], from: side(oldMode, oldSha), to: side(newMode, newSha) });
+    const entryPath = fields[index + 1];
+    if (!isTopLevelLattice(entryPath)) entries.push({ path: entryPath, from: side(oldMode, oldSha), to: side(newMode, newSha) });
   }
   return entries;
 }
@@ -125,8 +128,8 @@ async function holdsOnly(dir, relative, allowed) {
 async function judgeCheckout(dir, { from, to, head, entries }) {
   const names = async (args) => (await runGit(args, { cwd: dir, maxBuffer: MAX_GIT_OUTPUT })).stdout.split('\0').filter(Boolean);
   const paths = new Set(entries.map((entry) => entry.path));
-  const edited = [...await names(['diff', '--cached', '--name-only', '--no-renames', '-z']),
-    ...(head === null ? [] : await names(['diff', '--name-only', '--no-renames', '-z', 'HEAD']))];
+  const edited = [...await names(['--no-literal-pathspecs', 'diff', '--cached', '--name-only', '--no-renames', '-z', ...EXCLUDE_LATTICE]),
+    ...(head === null ? [] : await names(['--no-literal-pathspecs', 'diff', '--name-only', '--no-renames', '-z', 'HEAD', ...EXCLUDE_LATTICE]))];
   if (edited.some((file) => !paths.has(file))) return { verdict: 'dirty' };
   const index = new Map((await names(['ls-files', '-s', '-z'])).map((line) => {
     const tab = line.indexOf('\t');
@@ -537,6 +540,27 @@ async function chartRepoSync({ cwd, env }) {
       throw Object.assign(new Error(String(error?.stderr || error?.message).trim().split('\n')[0]), { step });
     }
   };
+  const gitInput = (step, args, input) => new Promise((resolve, reject) => {
+    const child = execFile(resolveGitExecutable(), [...DURABLE_GIT, ...args],
+      { cwd: dir, windowsHide: true, maxBuffer: MAX_GIT_OUTPUT }, (error, stdout, stderr) => {
+        if (error) reject(Object.assign(new Error(String(stderr || error.message).trim().split('\n')[0]), { step }));
+        else resolve(stdout.trim());
+      });
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+  });
+  const strippedTree = async (commit) => {
+    const { stdout } = await runGit([...DURABLE_GIT, 'ls-tree', '-z', commit], { cwd: dir, maxBuffer: MAX_GIT_OUTPUT });
+    const entries = stdout.split('\0').filter(Boolean);
+    if (!entries.some((entry) => isTopLevelLattice(entry.slice(entry.indexOf('\t') + 1)))) return `${commit}^{tree}`;
+    const kept = entries.filter((entry) => !isTopLevelLattice(entry.slice(entry.indexOf('\t') + 1)));
+    return kept.length === 0 ? EMPTY_TREE : gitInput('checkout', ['mktree', '-z'], `${kept.join('\0')}\0`);
+  };
+  const stripLatticeFromIndex = async () => {
+    const { stdout } = await runGit([...DURABLE_GIT, 'ls-files', '-z'], { cwd: dir, maxBuffer: MAX_GIT_OUTPUT });
+    const entries = [...new Set(stdout.split('\0').filter((entry) => entry && isTopLevelLattice(entry)))];
+    if (entries.length > 0) await gitInput('index', ['update-index', '--force-remove', '-z', '--stdin'], `${entries.join('\0')}\0`);
+  };
   const optional = (args) => git('git', args).then((output) => output || null, () => null);
   const holds = (args) => git('git', args).then(() => true, () => false);
   const commitOf = (ref) => optional(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
@@ -545,9 +569,18 @@ async function chartRepoSync({ cwd, env }) {
   const saveAccepted = async (tip) => {
     if (meta.repo.accepted_tip !== tip) await writeTodoChartMeta({ repoRoot: dir, patch: { repo: { url, branch, accepted_tip: tip } } });
   };
-  // Marker, checkout, fsync of the written files, accepted_tip, marker gone: each durable before the next.
-  const checkoutDurably = async ({ tip, entries, force = false }) => {
-    await git('checkout', ['checkout', '--quiet', ...(force ? ['-f'] : []), '-B', branch, tip]);
+  // Marker, stripped-tree read-tree, branch ref/HEAD, fsync of the written files, accepted_tip, marker gone: each durable before the next.
+  const checkoutDurably = async ({ tip, entries, head = null, force = false }) => {
+    const toTree = await strippedTree(tip);
+    if (force) {
+      await git('checkout', ['read-tree', '--reset', '-u', toTree]);
+    } else {
+      const fromTree = head === null ? EMPTY_TREE : await strippedTree(head);
+      await optional(['update-index', '-q', '--refresh']);
+      await git('checkout', ['read-tree', '-m', '-u', fromTree, toTree]);
+    }
+    await git('checkout', ['update-ref', `refs/heads/${branch}`, tip]);
+    await git('checkout', ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
     await fsyncCheckout(dir, entries);
     await saveAccepted(tip);
     await git('checkout', ['update-ref', '-d', CHECKOUT_MARKER]);
@@ -560,20 +593,23 @@ async function chartRepoSync({ cwd, env }) {
       await appendFile(exclude, `${excluded === '' || excluded.endsWith('\n') ? '' : '\n'}.lattice/\n`);
     }
     const lock = await sweepStaleLocks(dir, branch);
+    if (lock !== null) return result('failed', { failure: { step: 'lock', message: `${lock} exists` } });
+    // Unconditionally clear legacy top-level .lattice entries from .git/index (including on 0.142.7 upgrade when head === tip).
+    await stripLatticeFromIndex();
     // Charts moved before 0.101.0 kept the baseline in refs/remotes/origin/<branch>.
     let accepted = meta.repo.accepted_tip ?? await commitOf(`refs/remotes/origin/${branch}`);
     let marker = await commitOf(CHECKOUT_MARKER);
-    if (marker === null && await git('status', ['status', '--porcelain', '--untracked-files=no'])) {
+    if (marker === null && await git('status', ['--no-literal-pathspecs', 'status', '--porcelain', '--untracked-files=no', ...EXCLUDE_LATTICE])) {
       // A checkout an earlier Lattice left unfinished: index and work tree are FETCH_HEAD, HEAD has not moved.
       const interrupted = await commitOf('FETCH_HEAD');
       if (interrupted === null || accepted === null || accepted !== await commitOf('HEAD')
         || !await holds(['merge-base', '--is-ancestor', 'HEAD', interrupted])
-        || !await holds(['diff', '--cached', '--quiet', interrupted]) || !await holds(['diff', '--quiet'])) return result('dirty');
+        || !await holds(['--no-literal-pathspecs', 'diff', '--cached', '--quiet', interrupted, ...EXCLUDE_LATTICE])
+        || !await holds(['--no-literal-pathspecs', 'diff', '--quiet', ...EXCLUDE_LATTICE])) return result('dirty');
       await git('checkout', ['update-ref', CHECKOUT_MARKER, interrupted]);
       marker = interrupted;
     }
     if (marker !== null) {
-      if (lock !== null) return result('failed', { failure: { step: 'lock', message: `${lock} exists` } });
       const head = await headCommit();
       // Finished (M = accepted) or HEAD moved by someone else: the marker says nothing any more.
       if (marker === accepted || ![null, accepted, marker].includes(head)) {
@@ -591,7 +627,7 @@ async function chartRepoSync({ cwd, env }) {
         meta.repo.accepted_tip = marker;
       }
     }
-    if (await git('status', ['status', '--porcelain', '--untracked-files=no'])) return result('dirty');
+    if (await git('status', ['--no-literal-pathspecs', 'status', '--porcelain', '--untracked-files=no', ...EXCLUDE_LATTICE])) return result('dirty');
     // A lazily fetching (promisor) clone fetches each missing blob on every full object walk; never fetch lazily.
     for (const key of ['remote.origin.promisor', 'remote.origin.partialclonefilter', 'extensions.partialclone']) {
       await optional(['config', '--unset-all', key]);
@@ -608,7 +644,7 @@ async function chartRepoSync({ cwd, env }) {
     if (head === tip) await saveAccepted(tip);
     else {
       await git('checkout', ['update-ref', CHECKOUT_MARKER, tip]);
-      await checkoutDurably({ tip, entries: await changedEntries(dir, head, tip) });
+      await checkoutDurably({ tip, head, entries: await changedEntries(dir, head, tip) });
     }
     let sensor = await runSensor('sync', dir);
     if (sensor.code === 'LATTICE_SENSOR_NOT_INITIALIZED') sensor = await runSensor('init', dir);
