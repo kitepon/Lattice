@@ -3,10 +3,10 @@
 import { validateSeamProposal } from './seam-proposal-contracts.mjs';
 import { TODO_INDEPENDENCE_LEGACY_MARKER_SCHEMA, isTodoIndependenceLegacyArtifactIdentity, validateTodoIndependence, validateTodoWitnessSet } from './todo-independence-contracts.mjs';
 import path from 'node:path';
-import { STORE_ROOT_REF, TodoStoreError, atomicWrite, fail } from './todo-store-base.mjs';
+import { STORE_ROOT_REF, TODO_WITNESS_DONE_SCHEMA, TodoStoreError, atomicWrite, fail, validateTodoWitnessDone } from './todo-store-base.mjs';
 import { canonicalLine, readArtifact } from './todo-store-journal.mjs';
 import { operationManifest, publishTodoOperation, requireOperation, withTodoOperation } from './todo-store-operation.mjs';
-import { readTodoStore, readTodoStoreLocked } from './todo-store-read.mjs';
+import { readTodoStore, readTodoStoreLocked, readTodoStoreReadOnly } from './todo-store-read.mjs';
 import { withLock } from './todo-store-write.mjs';
 
 const INDEPENDENCE_ARTIFACT_NAME = 'independence.json';
@@ -216,6 +216,42 @@ export async function readTodoWitnessSet(options = {}) {
   });
 }
 
+const todoWitnessDoneRef = (planKey) => `${STORE_ROOT_REF}/witness-done/${planKey}.json`;
+
+/** Kept rows `{tasks: {<task_id>: {owns, reads, writes}}}` of finished tasks; null when absent, typed failure when damaged or newer. */
+export async function readTodoWitnessDone(options = {}) {
+  const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
+  return readArtifact(repoRoot, todoWitnessDoneRef(options.planKey), {
+    code: 'INVALID_TODO_WITNESS_DONE',
+    validate: validateTodoWitnessDone,
+    missing: true,
+  });
+}
+
+/** Copies the rows of `done` tasks that the new set drops into the kept file, before the set is published. */
+async function keepFinishedRows(repoRoot, witnessSet) {
+  const { plan_key: planKey, project_id: projectId } = witnessSet;
+  const recorded = await readTodoWitnessSet({ repoRoot, planKey }).catch((error) => {
+    // A damaged set holds nothing to keep and this rewrite is its repair; a newer one is refused.
+    if (error.code === 'INVALID_TODO_WITNESS_SET') return null;
+    throw error;
+  });
+  const leaving = Object.entries(recorded?.manual_witness ?? {})
+    .filter(([taskId]) => !Object.hasOwn(witnessSet.manual_witness, taskId));
+  if (leaving.length === 0) return;
+  if (!(await operationManifest(repoRoot))?.members.some((entry) => entry.plan_key === planKey)) return;
+  const [member] = (await readTodoStoreReadOnly({ repoRoot, planKeys: new Set([planKey]) })).members;
+  const done = new Set(member.tasks.filter(({ status }) => status === 'done').map(({ task_id: taskId }) => taskId));
+  const finished = leaving.filter(([taskId]) => done.has(taskId));
+  if (finished.length === 0) return;
+  const kept = await readTodoWitnessDone({ repoRoot, planKey });
+  const tasks = { ...kept?.tasks, ...Object.fromEntries(finished.map(([taskId, row]) => [taskId, {
+    owns: row.owns.filter(({ kind }) => kind === 'path').map(({ target }) => target), reads: row.reads, writes: row.writes,
+  }])) };
+  await atomicWrite(path.resolve(repoRoot, todoWitnessDoneRef(planKey)),
+    canonicalLine({ schema: TODO_WITNESS_DONE_SCHEMA, project_id: projectId, plan_key: planKey, tasks }));
+}
+
 /** witness setを書く。canonical JSON+LFで、契約を満たさないものは書かせない。 */
 export async function writeTodoWitnessSet(options = {}) {
   return withTodoOperation(options, writeTodoWitnessSetUnderOperation);
@@ -231,6 +267,7 @@ export async function writeTodoWitnessSetUnderOperation(options) {
   return withLock(repoRoot, async () => {
     const member = options.operation && (await operationManifest(repoRoot)).members.find((m) => m.plan_key === witnessSet.plan_key);
     if (options.operation) requireOperation(member);
+    await keepFinishedRows(repoRoot, witnessSet);
     await publishTodoOperation(options, path.resolve(repoRoot, ref), canonicalLine(witnessSet), 'witness',
       [{ ...witnessSet, plan_version: member?.active_plan_version }]);
     return { ref, witnessSet };

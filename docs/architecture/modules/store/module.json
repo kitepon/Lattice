@@ -14,6 +14,7 @@
     "readTodoPlanCreatedBy",
     "readTodoPlanCreatedAt and the member plan_created_at (plan creation time, immutable across plan versions)",
     "witness and task-relation artifacts",
+    "readTodoWitnessDone (declared paths of finished tasks kept across witness set rewrites)",
     "readWaitGraphIndex, observeChartWaitToken, chartWaitTokenOf, listChartsUnderRoot, swapWaitGraphChartSlice and replaceWaitGraphSlices (lattice.wait_graph.v1 index)",
     "archive of finished plans: finishedTodoArchivePlanKeys, archiveFinishedTodoTrees, readTodoArchiveIndex, readTodoArchiveSummary, readTodoArchivedPlan, assertTodoPlanNotArchived and isOpenTree",
     "offload of archived plans: listTodoArchivedPlans, exportTodoArchivedPlan, removeTodoArchivedPlan and restoreTodoArchivedPlan"
@@ -81,6 +82,7 @@
     "test/todo-store-readonly-receipts.test.mjs",
     "test/todo-store.test.mjs",
     "test/todo-verified-receipts.test.mjs",
-    "test/todo-wait-graph-store.test.mjs"
+    "test/todo-wait-graph-store.test.mjs",
+    "test/todo-witness-done-store.test.mjs"
   ]
 }

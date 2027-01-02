@@ -3,7 +3,7 @@
 import packageJson from '../package.json' with { type: 'json' };
 import { fsyncDirectory } from './fs-dir-sync.mjs';
 import { renamePublishedFile, syncPublishedFile } from './fs-publish.mjs';
-import { TODO_COORDINATION_MODES, TODO_EVENT_KINDS, exactRecord, isTodoDigest, todoSelfDigest, validateTodoManifest, validateTodoPlan } from './todo-contracts.mjs';
+import { TODO_COORDINATION_MODES, TODO_EVENT_KINDS, exactRecord, isTodoDigest, isTodoIdentifier, todoSelfDigest, validateTodoManifest, validateTodoPlan } from './todo-contracts.mjs';
 import { validateTodoWitnessSet } from './todo-independence-contracts.mjs';
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, open, readFile, readdir, realpath, rm } from 'node:fs/promises';
@@ -80,7 +80,7 @@ export function rejectUnsupportedRevisionSchema(value, { family, supportedSchema
 // Reader registration (newer-value-says-upgrade): the newest schema of each Store record family this
 // reader knows. Bump it in the same diff that teaches the validator a new version.
 export const NEWEST_KNOWN_TODO_SCHEMA = Object.freeze({ todo_event: 4, todo_plan: 10, todo_manifest: 2, todo_notice_acks: 2, todo_notice_waits: 1, chart_meta: 1,
-  todo_relation_event: 1, todo_relation_summary: 1, todo_witness_set: 6, todo_split_record: 1, todo_archive_plan: 2 });
+  todo_relation_event: 1, todo_relation_summary: 1, todo_witness_set: 6, todo_witness_done: 1, todo_split_record: 1, todo_archive_plan: 2 });
 /** `archive.json` in an archived plan's folder: the manifest descriptor it left with (dfd-store-archive.md). */
 export const validateTodoArchivePlan = (value) => typeof value?.plan_key === 'string'
   && value.descriptor?.plan_key === value.plan_key && Array.isArray(value.group)
@@ -89,8 +89,17 @@ export const validateTodoArchivePlan = (value) => typeof value?.plan_key === 'st
     : value.schema === 'lattice.todo_archive_plan.v2' && value.index_entry?.plan_key === value.plan_key
       && (['moving', 'archived'].includes(value.state) ? value.removed === null
         : ['offloaded', 'deleted'].includes(value.state) && typeof value.removed?.at === 'string'));
+/** `witness-done/<plan_key>.json`: the declared paths of finished tasks that left the witness set (dfd-witness-declare.md). */
+export const TODO_WITNESS_DONE_SCHEMA = 'lattice.todo_witness_done.v1';
+const pathList = (value) => Array.isArray(value) && value.every((entry) => typeof entry === 'string' && entry.length > 0);
+export const validateTodoWitnessDone = (value) => exactRecord(value, ['schema', 'project_id', 'plan_key', 'tasks'])
+  && value.schema === TODO_WITNESS_DONE_SCHEMA && isTodoIdentifier(value.project_id) && isTodoIdentifier(value.plan_key)
+  && value.tasks !== null && typeof value.tasks === 'object' && !Array.isArray(value.tasks)
+  && Object.entries(value.tasks).every(([taskId, row]) => isTodoIdentifier(taskId)
+    && exactRecord(row, ['owns', 'reads', 'writes']) && [row.owns, row.reads, row.writes].every(pathList));
 export const NEWER_SCHEMA_FAMILY = new Map([[validateTodoPlan, 'todo_plan'], [validateTodoManifest, 'todo_manifest'],
-  [validateTodoWitnessSet, 'todo_witness_set'], [validateTodoArchivePlan, 'todo_archive_plan']]);
+  [validateTodoWitnessSet, 'todo_witness_set'], [validateTodoWitnessDone, 'todo_witness_done'],
+  [validateTodoArchivePlan, 'todo_archive_plan']]);
 const vocabularyWord = (value) => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,63}$/u.test(value);
 
 export function newerSchema(value, family) {
